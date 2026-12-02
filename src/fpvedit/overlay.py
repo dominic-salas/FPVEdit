@@ -8,18 +8,25 @@ ends, its rating word and points show small in the top corner and fade, and the 
 total there counts up. The script is drawn on the recording's own picture before it is
 scaled (`render.build_filter_graph`), so the text stays inside a 4:3 picture and is as
 soft as the footage around it.
+
+It is loud on purpose, like a skating game: a chunky signage font (Bungee), sparks that
+burst out of each name as it lands, a split-colour glitch on the name and a flash of
+static lines across the picture, and points that shake harder as the multiplier climbs.
+The sparks and static are placed by a seeded generator, so the same flight always draws
+the same overlay.
 """
 
 from __future__ import annotations
 
 import math
+import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from fpvedit.combo import Combo, ComboRun, title
 
-FONT = "Instrument Sans"
+FONT = "Bungee"  # app/fonts/Bungee.ttf (SIL Open Font License)
 FONTS = Path(__file__).parent / "app" / "fonts"
 # Outline colours the trick names cycle through (RRGGBB).
 TRICK_COLOURS = ("FF2D95", "FFE135", "57FF6B", "7CF2FF", "FF7A1A", "B36BFF")
@@ -81,19 +88,19 @@ def _points(value: int) -> str:
 STYLES = (
     (
         "Trick",
-        "54,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,5,4,2,40,40,40,1",
+        "108,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,2,0,1,5,4,2,40,40,40,1",
     ),
     (
         "Combo",
-        "64,&H0035E1FF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,2,0,1,5,4,2,40,40,40,1",
+        "112,&H0035E1FF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,2,0,1,5,4,2,40,40,40,1",
     ),
     (
         "Chain",
-        "44,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,1,0,1,4,3,8,40,40,40,1",
+        "84,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,1,0,1,4,3,8,40,40,40,1",
     ),
     (
         "Total",
-        "52,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,2,0,1,5,3,9,50,50,40,1",
+        "92,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,2,0,1,5,3,9,50,50,40,1",
     ),
 )
 STYLE_FIELDS = ", ".join(
@@ -140,9 +147,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 SKEW = r"\fax-0.12"  # a forward lean on every word
 SOFT = r"\blur0.7"  # as soft as the footage, not crisper than it
-CHAIN_EM = 0.5  # about how wide one letter of the tally is, in font sizes
-CHAIN_SIZES = (44, 28)  # the tally's largest and smallest font size
+CHAIN_EM = 0.3  # about how wide one letter of the tally is, in font sizes (Bungee)
+CHAIN_SIZES = (84, 52)  # the tally's largest and smallest font size
 BAIL_COLOUR = "FF3B3B"
+SPARKS = 14  # sparks per landed trick
+STATIC_LINES = 7  # static lines across the picture as a trick lands
 
 
 @dataclass(frozen=True)
@@ -178,6 +187,59 @@ def _layout(config: OverlayConfig) -> tuple[int, int, int, int]:
     return x + width // 2, tally, tally - 10, tally - 86
 
 
+def _clip(config: OverlayConfig) -> str:
+    x, y, width, height = config.box
+    return rf"\clip({x},{y},{x + width},{y + height})"
+
+
+def _sparks(at: float, x: int, y: int, colour: str, config: OverlayConfig) -> list[Event]:
+    """Sparks bursting out from (x, y) as a trick lands, falling a little as they fade."""
+    rng = random.Random(round(at * 1000))  # noqa: S311 (placement, not security)
+    events = []
+    for _ in range(SPARKS):
+        angle = rng.uniform(math.pi * 1.05, math.pi * 1.95)  # upwards and to the sides
+        reach = rng.uniform(120, 340)
+        dx, dy = math.cos(angle) * reach, math.sin(angle) * reach * 0.6
+        x0, y0 = x + rng.randint(-160, 160), y - rng.randint(0, 30)
+        x1, y1 = round(x0 + dx), round(y0 + dy + rng.uniform(40, 120))
+        size = rng.randint(9, 18)
+        life = rng.randint(380, 700)
+        shape = f"m 0 0 l {size} {size // 2} l 0 {size} l {-size} {size // 2}"
+        tags = (
+            rf"\an5\move({x0},{y0},{x1},{y1},0,{life}){_clip(config)}"
+            rf"\bord0\shad0\blur1.5\1c{colour}\fad(0,{life // 2})\p1"
+        )
+        events.append(Event(6, at, at + life / 1000, "Trick", f"{{{tags}}}{shape}"))
+    return events
+
+
+def _static(at: float, config: OverlayConfig) -> list[Event]:
+    """A flash of thin static lines across the picture, like a bad video signal."""
+    rng = random.Random(round(at * 1000) + 7)  # noqa: S311 (placement, not security)
+    x, y, width, height = config.box
+    events = []
+    for _ in range(STATIC_LINES):
+        top = y + rng.randint(0, height - 8)
+        tall = rng.randint(2, 7)
+        left = x + rng.randint(0, width // 3)
+        long = rng.randint(width // 4, width - (left - x))
+        flash = rng.uniform(0.0, 0.12)
+        alpha = rng.choice(("60", "80", "A0"))
+        tags = rf"\an7\pos({left},{top}){_clip(config)}\bord0\shad0\1c&HFFFFFF&\1a&H{alpha}&\p1"
+        bar = f"m 0 0 l {long} 0 l {long} {tall} l 0 {tall}"
+        events.append(Event(7, at + flash, at + flash + 0.07, "Trick", f"{{{tags}}}{bar}"))
+    return events
+
+
+def _shake(multiplier: int) -> str:
+    """The points line shakes harder the higher the multiplier."""
+    if multiplier < 3:
+        return ""
+    angle = min(8, multiplier - 1)
+    steps = ((0, angle), (50, -angle), (100, angle / 2), (150, 0))
+    return "".join(rf"\t({t},{t + 50},\frz{a:g})" for t, a in steps)
+
+
 def _combo_events(combo: Combo, config: OverlayConfig) -> list[Event]:
     events: list[Event] = []
     tricks = combo.tricks
@@ -199,6 +261,15 @@ def _combo_events(combo: Combo, config: OverlayConfig) -> list[Event]:
         glow = rf"{{{pop}\bord12\blur8\3c{colour}\1a&HFF&}}"
         events.append(Event(1, start, until, "Trick", glow + name))
         events.append(Event(2, start, until, "Trick", rf"{{{pop}\3c{colour}}}" + name))
+        # A split-colour glitch on the name, the sparks and a flash of static.
+        for shift, tint in ((-9, "&H3B3BFF&"), (9, "&HFFF27C&")):
+            ghost = (
+                rf"{{\pos({middle + shift},{name_y}){SKEW}\bord0\shad0\1c{tint}\1a&H50&"
+                r"\t(0,60,\1a&HA0&)\t(60,120,\1a&H40&)\t(120,200,\1a&HFF&)}"
+            )
+            events.append(Event(0, start, min(start + 0.2, until), "Trick", ghost + name))
+        events.extend(_sparks(start, middle, name_y - 30, colour, config))
+        events.extend(_static(start, config))
         # The running points and the tally, growing as each trick lands.
         so_far = Combo(tricks[: k + 1], 0, "", "FFFFFF")
         base = sum(t.points for t in so_far.tricks)
@@ -216,6 +287,7 @@ def _combo_events(combo: Combo, config: OverlayConfig) -> list[Event]:
         else:
             fade = r"\fad(0,400)" if last else ""
             bump = r"\fscx80\fscy80\t(0,110,\fscx110\fscy110)\t(110,200,\fscx100\fscy100)"
+            bump += _shake(so_far.multiplier)
             events.append(Event(4, start, end, "Combo", rf"{{{place}{bump}{fade}}}" + running))
         size, chain = fit_chain(so_far.chain, width)
         fade = r"\fad(0,400)" if last else ""

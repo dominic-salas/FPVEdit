@@ -17,6 +17,7 @@ a recognised trick.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
@@ -30,6 +31,7 @@ from fpvedit.tricks import (
     TrickConfig,
     name_fast_turn,
     name_measured,
+    name_turn,
     power_loop_frames,
     tic_toc_frames,
     trippy_frames,
@@ -79,6 +81,12 @@ class ComboConfig:
     clean_dip: float = 0.5  # a turn whose rate falls below this share of its peak ...
     clean_rise: float = 0.8  # ... and rises again above this share is not clean
     bail_after_s: float = 2.5  # a crash this soon after a combo's last trick bails it
+    # One trick, not two: a turn that pauses and goes on the same way within `join_gap_s`,
+    # or a part turn (under `part_turns`) that is finished within `finish_gap_s`.
+    join_gap_s: float = 0.35
+    finish_gap_s: float = 0.8
+    part_turns: float = 0.8
+    same_way: float = 0.7  # cosine between the two turns' axes
 
 
 @dataclass(frozen=True)
@@ -195,6 +203,28 @@ def is_clean(rate: FloatArray, config: ComboConfig) -> bool:
     return True
 
 
+def joined_turns(
+    spans: Sequence[tuple[int, int]], rotation: FloatArray, fps: float, config: ComboConfig
+) -> list[tuple[int, int, bool]]:
+    """``spans`` (fast turns, in order) with each turn that pauses and goes on the same way
+    joined into one: (start, end, joined). A pilot finishing a roll they stalled in makes
+    one roll, not two."""
+    out: list[tuple[int, int, bool]] = []
+    for start, end in spans:
+        if out:
+            low, high, _ = out[-1]
+            before, after = rotation[low:high].sum(axis=0), rotation[start:end].sum(axis=0)
+            size = float(np.linalg.norm(before)) * float(np.linalg.norm(after))
+            same = size > 0 and float(before @ after) / size >= config.same_way
+            gap = (start - high) / fps
+            part = float(np.linalg.norm(before)) / fps / config.full_turn_deg < config.part_turns
+            if same and (gap <= config.join_gap_s or (part and gap <= config.finish_gap_s)):
+                out[-1] = (low, end, True)
+                continue
+        out.append((start, end, False))
+    return out
+
+
 def find_tricks(
     signals: ClipSignals,
     usable: BoolArray,
@@ -223,12 +253,19 @@ def find_tricks(
         if inside(start, end) and not taken[start:end].any():
             found.append((start / fps, end / fps, "tic-toc", 0.0, True))
             taken[start:end] = True
-    for start, end in fast_turns(rotation, fps):
+    for start, end, joined in joined_turns(fast_turns(rotation, fps), rotation, fps, config):
         if not inside(start, end) or taken[start:end].any():
             continue
         peak = start + int(np.argmax(rate[start:end]))
         turn = signals.attitude.turn_at(peak / fps) if signals.attitude else None
-        if turn is not None and turn.checked and signals.attitude is not None:
+        if joined:
+            # Gravity measured each part on its own; the whole is named from the picture.
+            pitch, yaw, roll = (rotation[start:end].sum(axis=0) / fps).tolist()
+            sure = float(np.mean(confidence[start:end])) >= trick_config.min_confidence
+            name = name_turn(pitch, yaw, roll, trick_config) if sure else "flip"
+            turns = float(np.linalg.norm(rotation[start:end].sum(axis=0))) / fps
+            turns /= config.full_turn_deg
+        elif turn is not None and turn.checked and signals.attitude is not None:
             name = name_measured(turn, signals.attitude, trick_config)
             turns = turn.degrees / 360.0
         else:

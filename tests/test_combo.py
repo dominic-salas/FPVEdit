@@ -28,6 +28,7 @@ from fpvedit.combo import (
     word_for,
 )
 from fpvedit.overlay import (
+    CHAIN_EM,
     CHAIN_SIZES,
     OverlayConfig,
     _time,
@@ -294,14 +295,14 @@ def test_a_long_chain_shows_its_end() -> None:
 def test_a_long_tally_shrinks_then_wraps() -> None:
     largest, smallest = CHAIN_SIZES
     assert fit_chain("Back flip 250", 1000) == (largest, "Back flip 250")
-    size, text = fit_chain("Back flip 250 + Roll 250 + Yaw spin 250", 600)
+    size, text = fit_chain("Back flip 250 + Roll 250 + Yaw spin 250", 800)
     assert smallest <= size < largest and r"\N" not in text
     long = " + ".join(f"Trick number {i} 250" for i in range(12))
     size, text = fit_chain(long, 1000)
     assert size == smallest
     lines = text.split(r"\N")
     assert len(lines) > 1
-    assert all(len(line) * 0.5 * smallest <= 1000 for line in lines)
+    assert all(len(line) * CHAIN_EM * smallest <= 1000 for line in lines)
 
 
 def test_everything_is_drawn_inside_a_4_3_picture() -> None:
@@ -318,3 +319,16 @@ def test_the_points_show_the_capped_multiplier() -> None:
     script = ass_script(scored(flight(seconds=40.0, flips=flips)))
     assert f"  x{MAX_MULTIPLIER + 1}" not in script
     assert f"  x{MAX_MULTIPLIER}" in script
+
+
+def test_a_stalled_roll_that_is_finished_is_one_trick() -> None:
+    from fpvedit.combo import joined_turns
+
+    rotation = np.zeros((300, 3))
+    rotation[30:42, 2] = 450.0  # most of a roll, a stall, then the rest of it
+    rotation[49:58, 2] = 400.0
+    rotation[150:162, 2] = 450.0  # a roll, then a roll the other way: two tricks
+    rotation[168:180, 2] = -450.0
+    spans = [(30, 42), (49, 58), (150, 162), (168, 180)]
+    joined = joined_turns(spans, rotation, FPS, ComboConfig())
+    assert joined == [(30, 58, True), (150, 162, False), (168, 180, False)]
