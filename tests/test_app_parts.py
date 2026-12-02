@@ -382,7 +382,7 @@ def test_pilot_page_shows_the_best_combo_and_offers_its_replay(tmp_path: Path) -
     assert page._columns["combo"].isVisible()
     assert page._stats["combo"].text() == "1,000"
     assert "Roll x2" in page._combo_chain.text()
-    assert "NEW BEST" in page._combo.text()
+    assert "YOUR BEST" in page._combo_chain.text()
     assert page._replay.isVisible()
     asked: list[object] = []
     page.replay.connect(asked.append)

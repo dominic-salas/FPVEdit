@@ -150,6 +150,16 @@ def title(name: str) -> str:
     return name[:1].upper() + name[1:]
 
 
+def shorten_chain(chain: str, limit: int) -> str:
+    """The end of a combo's chain that fits on one line of ``limit`` letters."""
+    if len(chain) <= limit:
+        return chain
+    parts = chain.split(" + ")
+    while len(parts) > 1 and len(" + ".join(["...", *parts])) > limit:
+        parts.pop(0)
+    return " + ".join(["...", *parts])
+
+
 def size_points(turns: float) -> int:
     """Points for a turn of ``turns`` whole turns (rounded down to a half)."""
     points = 0

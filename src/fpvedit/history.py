@@ -13,6 +13,7 @@ import sqlite3
 import statistics
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from fpvedit.combo import Combo, ComboRun, run_from_json, run_to_json
@@ -59,7 +60,8 @@ CREATE TABLE IF NOT EXISTS flights (
     count_anyway INTEGER NOT NULL DEFAULT 0,
     longest_line_s REAL,
     combos TEXT,
-    source TEXT
+    source TEXT,
+    scored_on TEXT
 )
 """
 
@@ -88,6 +90,7 @@ class Flight:
     longest_line_s: float | None = None  # the longest line found in this recording
     combos: str | None = None  # its combo score (`combo.run_to_json`)
     source: str | None = None  # where the recording was when it was scored
+    scored_on: str | None = None  # the day it was first scored (ISO date)
 
     @property
     def combo_run(self) -> ComboRun | None:
@@ -122,7 +125,12 @@ class FlightHistory:
     def _migrate(self) -> None:
         """Add the columns a database made by an older version lacks."""
         columns = {row["name"] for row in self._db.execute("PRAGMA table_info(flights)")}
-        for column, kind in (("longest_line_s", "REAL"), ("combos", "TEXT"), ("source", "TEXT")):
+        for column, kind in (
+            ("longest_line_s", "REAL"),
+            ("combos", "TEXT"),
+            ("source", "TEXT"),
+            ("scored_on", "TEXT"),
+        ):
             if column not in columns:
                 self._db.execute(f"ALTER TABLE flights ADD COLUMN {column} {kind}")
 
@@ -134,7 +142,7 @@ class FlightHistory:
         rows = self._db.execute(f"SELECT {', '.join(_FIELDS)} FROM flights ORDER BY id")  # noqa: S608 - fixed column names
         return [_flight(row) for row in rows]
 
-    def record(self, scored: Iterable[tuple[Path, FlightScore]]) -> int:
+    def record(self, scored: Iterable[tuple[Path, FlightScore]], today: date | None = None) -> int:
         """Save one import of scored recordings; returns how many were new or re-scored.
 
         A flight already saved by this scorer is left alone, and a re-scored one keeps its
@@ -154,7 +162,7 @@ class FlightHistory:
                     continue
                 before = int(row["id"]) if row is not None else None
                 reason = disqualify(score, self._earlier(before), self._config) or ""
-                self._save(key, path.name, batch, score, reason, before)
+                self._save(key, path.name, batch, score, reason, before, today or date.today())
                 changed += 1
         return changed
 
@@ -190,7 +198,14 @@ class FlightHistory:
         ]
 
     def _save(
-        self, key: str, name: str, batch: int, score: FlightScore, reason: str, existing: int | None
+        self,
+        key: str,
+        name: str,
+        batch: int,
+        score: FlightScore,
+        reason: str,
+        existing: int | None,
+        today: date,
     ) -> None:
         values = (
             score.conditions,
@@ -209,9 +224,19 @@ class FlightHistory:
             names = ", ".join(COLUMNS)
             marks = ", ".join("?" * len(COLUMNS))
             self._db.execute(
-                f"INSERT INTO flights (key, name, batch, version, status, disqualified, {names}) "  # noqa: S608 - fixed column names
-                f"VALUES (?, ?, ?, ?, ?, ?, {marks})",
-                (key, name, batch, score.version, score.status.value, reason, *values),
+                "INSERT INTO flights "  # noqa: S608 - fixed column names
+                f"(key, name, batch, version, status, disqualified, scored_on, {names}) "
+                f"VALUES (?, ?, ?, ?, ?, ?, ?, {marks})",
+                (
+                    key,
+                    name,
+                    batch,
+                    score.version,
+                    score.status.value,
+                    reason,
+                    today.isoformat(),
+                    *values,
+                ),
             )
         else:
             sets = ", ".join(f"{column} = ?" for column in COLUMNS)

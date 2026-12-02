@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from fpvedit.combo import Combo, ComboRun, Trick, title
+from fpvedit.combo import Combo, ComboRun, Trick, shorten_chain, title
 
 FONT = "Instrument Sans"
 FONTS = Path(__file__).parent / "app" / "fonts"
@@ -161,16 +161,6 @@ def _event(layer: int, start: float, end: float, style: str, text: str) -> Event
 CHAIN_CHAR_PX = 30  # about how wide one letter of the chain is on the canvas
 
 
-def _tail(chain: str, limit: int) -> str:
-    """The end of a combo's chain that fits on one line of ``limit`` letters."""
-    if len(chain) <= limit:
-        return chain
-    parts = chain.split(" + ")
-    while len(parts) > 1 and len(" + ".join(["...", *parts])) > limit:
-        parts.pop(0)
-    return " + ".join(["...", *parts])
-
-
 def _trick_events(trick: Trick, index: int, until: float, config: OverlayConfig) -> list[Event]:
     start = trick.start - config.lead_s
     end = min(trick.end + config.name_hold_s, until)
@@ -211,7 +201,7 @@ def _combo_events(combo: Combo, total_before: int, config: OverlayConfig) -> lis
         part = Combo(tricks[: k + 1], 0, "", "FFFFFF")
         base = sum(t.points for t in tricks[: k + 1])
         bump = r"{\fscx70\fscy70\t(0,120,\fscx112\fscy112)\t(120,220,\fscx100\fscy100)}"
-        chain = _tail(part.chain, round(config.width / CHAIN_CHAR_PX))
+        chain = shorten_chain(part.chain, round(config.width / CHAIN_CHAR_PX))
         events.append(_event(4, start, end, "Chain", bump + _escape(chain)))
         running = rf"{{{SKEW}\fscx70\fscy70\t(0,120,\fscx118\fscy118)\t(120,220,\fscx100\fscy100)}}"
         events.append(_event(4, start, end, "Combo", running + f"{_points(base)}  x{k + 1}"))

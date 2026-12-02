@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
@@ -21,6 +22,8 @@ from PySide6.QtWidgets import (
 )
 
 from fpvedit.app.widgets import button, plural
+from fpvedit.badges import challenge_done, earned, recap, weekly_challenge
+from fpvedit.combo import shorten_chain
 from fpvedit.history import (
     Flight,
     FlightHistory,
@@ -205,12 +208,19 @@ class PilotPage(QWidget):
             stats.addWidget(holder)
         stats.addStretch(1)
 
+        self._recap = _label("", "hint")
+        self._recap.setWordWrap(True)
+        self._badges = _label("", "hint")
+        self._badges.setWordWrap(True)
+        self._challenge = _label("", "hint")
+        self._challenge.setWordWrap(True)
         self._chart = TrendChart()
         self._insight = _label("", "hint")
         self._insight.setWordWrap(True)
         note = _label(
             "An estimate from the motion in your recordings, compared only with your own "
-            "flights. It does not name tricks.",
+            "flights. Trick names describe how the camera turned; they are not recognised "
+            "tricks.",
             "hint",
         )
         note.setWordWrap(True)
@@ -296,6 +306,9 @@ class PilotPage(QWidget):
         layout.setSpacing(12)
         layout.addLayout(top)
         layout.addLayout(stats)
+        layout.addWidget(self._recap)
+        layout.addWidget(self._badges)
+        layout.addWidget(self._challenge)
         layout.addWidget(self._chart, 1)
         layout.addWidget(self._insight)
         layout.addLayout(lower, 1)
@@ -315,7 +328,24 @@ class PilotPage(QWidget):
             insight(self._shown) if summary else "Find shots in some clips to score your flights."
         )
         self._show_stats(summary)
+        self._show_extras(date.today())
         self._fill_list()
+
+    def _show_extras(self, today: date) -> None:
+        """The last import's recap, the badges earned and this week's challenge, from all
+        the flights whatever the filter."""
+        self._recap.setText(recap(self._flights))
+        got = earned(self._flights)
+        self._badges.setText("BADGES  " + "  ·  ".join(e.badge.name for e in got) if got else "")
+        self._badges.setToolTip(
+            "\n".join(f"{e.badge.name}: {e.badge.how} (first in {e.flight.name})" for e in got)
+        )
+        challenge = weekly_challenge(today)
+        done = challenge_done(self._flights, today)
+        self._challenge.setText(
+            f"THIS WEEK  {challenge.text}"
+            + (f"  ·  DONE in {done.name}" if done is not None else "")
+        )
 
     def _fill_list(self) -> None:
         """The flights newest first, or the leaderboard: the flights that count, best first."""
@@ -414,10 +444,10 @@ class PilotPage(QWidget):
             self._combo_chain.setText("")
         else:
             record = best_combo(self._flights)
-            mark = "  NEW BEST" if record is not None and record[0].id == flight.id else ""
-            self._combo.setText(f"{top.points:,} {top.word}{mark}")
+            mark = "  ·  YOUR BEST" if record is not None and record[0].id == flight.id else ""
+            self._combo.setText(f"{top.points:,}")
             self._combo_chain.setText(
-                f"Best combo: {top.chain}. "
+                f"BEST COMBO  {top.word}{mark}\n{shorten_chain(top.chain, 55)}\n"
                 f"{plural(len(run.combos), 'combo')}, {run.total:,} points in all."
             )
         self._replay.setVisible(run is not None and bool(flight.source))

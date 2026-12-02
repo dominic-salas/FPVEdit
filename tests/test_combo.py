@@ -17,6 +17,7 @@ from fpvedit.combo import (
     run_from_json,
     run_to_json,
     score_combos,
+    shorten_chain,
     size_points,
     word_for,
 )
@@ -247,11 +248,9 @@ def test_segments_are_cut_and_moved_to_where_they_land() -> None:
 
 
 def test_a_long_chain_shows_its_end() -> None:
-    from fpvedit.overlay import _tail
-
     chain = "Roll + Yaw spin + Back flip + Yaw spin + Back flip + Close pass"
-    assert _tail(chain, 100) == chain
-    short = _tail(chain, 36)
+    assert shorten_chain(chain, 100) == chain
+    short = shorten_chain(chain, 36)
     assert len(short) <= 36
     assert short.startswith("... + ")
     assert short.endswith("Close pass")
