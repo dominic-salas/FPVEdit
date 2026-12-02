@@ -17,7 +17,8 @@ a recognised trick.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import json
+from dataclasses import asdict, dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
@@ -313,3 +314,29 @@ def score_combos(
         word, colour = (BAIL, "FF3B3B") if bailed else word_for(points)
         combos.append(Combo(tuple(group), points, word, colour, bailed))
     return ComboRun(COMBO_VERSION, tuple(combos))
+
+
+def run_to_json(run: ComboRun) -> str:
+    """A flight's combos as text, to keep with its score."""
+    return json.dumps(asdict(run), separators=(",", ":"))
+
+
+def run_from_json(text: str) -> ComboRun | None:
+    """The combos `run_to_json` wrote; None when they were written by another version."""
+    try:
+        data = json.loads(text)
+        if data.get("version") != COMBO_VERSION:
+            return None
+        combos = tuple(
+            Combo(
+                tricks=tuple(Trick(**trick) for trick in combo["tricks"]),
+                points=int(combo["points"]),
+                word=str(combo["word"]),
+                colour=str(combo["colour"]),
+                bailed=bool(combo["bailed"]),
+            )
+            for combo in data["combos"]
+        )
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return ComboRun(COMBO_VERSION, combos)

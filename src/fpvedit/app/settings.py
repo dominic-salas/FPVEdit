@@ -92,6 +92,15 @@ class AppSettings:
         self._store.setValue("export/vertical", "true" if value else "false")
 
     @property
+    def score_overlay(self) -> bool:
+        """Draw trick names and combo points over the exported shots (off by default)."""
+        return str(self._store.value("export/score_overlay", "false")).lower() == "true"
+
+    @score_overlay.setter
+    def score_overlay(self, value: bool) -> None:
+        self._store.setValue("export/score_overlay", "true" if value else "false")
+
+    @property
     def open_folder_after_export(self) -> bool:
         return str(self._store.value("export/open_folder", "true")).lower() == "true"
 

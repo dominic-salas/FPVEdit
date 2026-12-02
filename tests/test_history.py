@@ -122,3 +122,37 @@ def test_best_line_skips_disqualified_flights_and_is_none_without_values(tmp_pat
     history.set_longest_line(paths[0], 30.0)
     history.set_longest_line(paths[1], 90.0)
     assert best_line(history.flights()) == 30.0
+
+
+def test_combos_are_kept_with_the_flight_and_the_best_found(tmp_path: Path) -> None:
+    from fpvedit.combo import Combo, ComboRun, Trick
+    from fpvedit.history import best_combo
+
+    history = FlightHistory(":memory:")
+    first, second = clip(tmp_path, "a.mp4", b"1"), clip(tmp_path, "b.mp4", b"2")
+    history.record([(first, GOOD), (second, GOOD)])
+    roll = Trick(1.0, 1.5, "roll", 1.0, True, 250)
+    small = ComboRun(1, (Combo((roll,), 250, "OK!", "7CF2FF"),))
+    big = ComboRun(1, (Combo((roll, roll), 1000, "NICE!", "57FF6B"),))
+    history.set_combos(first, small)
+    history.set_combos(second, big)
+    flights = history.flights()
+    assert flights[0].combo_run == small
+    assert flights[0].source == str(first)
+    found = best_combo(flights)
+    assert found is not None
+    assert found[0].name == "b.mp4"
+    assert found[1].points == 1000
+
+
+def test_a_database_from_before_combos_gains_the_columns(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tmp_path / "flights.sqlite"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE flights (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE)")
+    old.commit()
+    old.close()
+    FlightHistory(path).close()
+    columns = {row[1] for row in sqlite3.connect(path).execute("PRAGMA table_info(flights)")}
+    assert {"longest_line_s", "combos", "source"} <= columns

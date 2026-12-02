@@ -14,11 +14,13 @@ from fpvedit.combo import (
     ComboRun,
     Trick,
     is_clean,
+    run_from_json,
+    run_to_json,
     score_combos,
     size_points,
     word_for,
 )
-from fpvedit.overlay import _time, ass_filter, ass_script, starburst
+from fpvedit.overlay import _time, ass_filter, ass_for_segments, ass_script, starburst
 from fpvedit.rating import ClipSignals
 
 FPS = 30.0
@@ -217,3 +219,28 @@ def test_filter_escapes_windows_paths(tmp_path: Path) -> None:
     assert r"\'" in text
     assert ":fontsdir='" in text
     assert "\\:" in text or ":" not in script.resolve().as_posix()
+
+
+def test_combos_survive_a_round_trip_as_text() -> None:
+    run = scored(flight(flips=(5.0, 6.5, 14.0), crashes=(16.0,)))
+    assert run_from_json(run_to_json(run)) == run
+
+
+def test_combos_from_another_version_or_broken_text_are_ignored() -> None:
+    run = scored(flight(flips=(5.0,)))
+    other = run_to_json(run).replace('"version":1', '"version":99')
+    assert run_from_json(other) is None
+    assert run_from_json("not json") is None
+    assert run_from_json('{"version": 1}') is None
+
+
+def test_segments_are_cut_and_moved_to_where_they_land() -> None:
+    trick = Trick(10.0, 10.5, "roll", 1.0, True, 250)
+    run = ComboRun(1, (Combo((trick,), 250, "OK!", "7CF2FF"),))
+    script = ass_for_segments(run, [(0.0, 2.0), (9.0, 12.0)], total=False)
+    events = [line for line in script.splitlines() if line.startswith("Dialogue:")]
+    # The trick at 10 s of the flight lands 1 s into the second segment, 3 s into the video.
+    assert any(",0:00:02.85," in line and "ROLL" in line for line in events)
+    assert all("SCORE" not in line for line in events)
+    # Nothing is shown after the video ends (5 s).
+    assert all(line.split(",")[2] <= "0:00:05.00" for line in events)

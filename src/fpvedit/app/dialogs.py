@@ -220,6 +220,7 @@ class ExportChoice:
     encoder: str
     open_folder: bool
     vertical: bool = False  # 9:16 for phones
+    score_overlay: bool = False  # trick names and combo points drawn over the shots
 
 
 SHORT_FORM_LIMIT_S = 180.0
@@ -269,6 +270,8 @@ class ExportDialog(QDialog):
         self._length_note.setWordWrap(True)
         self._too_long = duration > SHORT_FORM_LIMIT_S
         self._shape.currentIndexChanged.connect(self._show_length_note)
+        self._score = QCheckBox("Score overlay: trick names and combo points over the shots")
+        self._score.setChecked(settings.score_overlay)
         self._open = QCheckBox("Open the folder when it is done")
         self._open.setChecked(settings.open_folder_after_export)
         music_label = QLabel(music)
@@ -287,6 +290,7 @@ class ExportDialog(QDialog):
         self._show_length_note()
         form.addRow("Encoding", self._encoder)
         form.addRow("Music", music_label)
+        form.addRow("", self._score)
         form.addRow("", self._open)
         form.addRow(buttons)
 
@@ -323,5 +327,7 @@ class ExportDialog(QDialog):
         self._settings.open_folder_after_export = self._open.isChecked()
         vertical = bool(self._shape.currentData())
         self._settings.vertical_export = vertical
-        self.choice = ExportChoice(path, replace, encoder, self._open.isChecked(), vertical)
+        score = self._score.isChecked()
+        self._settings.score_overlay = score
+        self.choice = ExportChoice(path, replace, encoder, self._open.isChecked(), vertical, score)
         self.accept()

@@ -25,6 +25,7 @@ from fpvedit.history import (
     Flight,
     FlightHistory,
     Summary,
+    best_combo,
     best_line,
     insight,
     leaderboard,
@@ -155,6 +156,7 @@ class PilotPage(QWidget):
     """``back`` when the user leaves."""
 
     back = Signal()
+    replay = Signal(object)  # a Flight whose replay the user wants made
 
     def __init__(
         self, history: FlightHistory, show_back: bool = True, parent: QWidget | None = None
@@ -186,6 +188,7 @@ class PilotPage(QWidget):
             ("flow", "FLOW"),
             ("best", "BEST FREESTYLE / FLOW"),
             ("line", "BEST LINE"),
+            ("combo", "BEST COMBO"),
             ("flights", "FLIGHTS COUNTED"),
         ):
             holder = QWidget()
@@ -235,6 +238,16 @@ class PilotPage(QWidget):
         }
         self._facts = _label("", "hint")
         self._facts.setWordWrap(True)
+        self._combo = _label("", "stat")
+        self._combo_chain = _label("", "hint")
+        self._combo_chain.setWordWrap(True)
+        self._replay = QPushButton("SAVE REPLAY")
+        self._replay.setToolTip(
+            "Makes a video of the whole flight with the tricks and combo points drawn over "
+            "it. The recording itself is not changed."
+        )
+        self._replay.clicked.connect(self._ask_replay)
+        self._replay.hide()
         self._anyway = QPushButton("COUNT IT ANYWAY")
         self._anyway.clicked.connect(self._toggle_anyway)
         self._anyway.hide()
@@ -255,7 +268,10 @@ class PilotPage(QWidget):
         for bar in self._bars.values():
             card_layout.addWidget(bar)
         card_layout.addWidget(self._facts)
+        card_layout.addWidget(self._combo)
+        card_layout.addWidget(self._combo_chain)
         card_layout.addWidget(self._anyway)
+        card_layout.addWidget(self._replay)
         card_layout.addWidget(self._share)
         card_layout.addStretch(1)
 
@@ -309,6 +325,11 @@ class PilotPage(QWidget):
             self._clear_card()
 
     def _show_stats(self, summary: Summary | None) -> None:
+        best = best_combo(self._shown)
+        self._columns["combo"].setVisible(best is not None)
+        if best is not None:
+            self._stats["combo"].setText(f"{best[1].points:,}")
+            self._changes["combo"].setText(best[1].word)
         if summary is None:
             self._columns["line"].hide()
             for label in self._stats.values():
@@ -371,12 +392,36 @@ class PilotPage(QWidget):
             if scored
             else f"{minutes}:{seconds:02d} of flying, {flight.conditions}."
         )
+        self._show_combo(flight)
         self._anyway.setVisible(bool(flight.disqualified))
         self._share.setVisible(flight.counts)
         self._anyway.setText("STOP COUNTING IT" if flight.count_anyway else "COUNT IT ANYWAY")
 
+    def _show_combo(self, flight: Flight) -> None:
+        run = flight.combo_run
+        top = run.best if run is not None else None
+        if run is None or top is None:
+            self._combo.setText("")
+            self._combo_chain.setText("")
+        else:
+            record = best_combo(self._flights)
+            mark = "  NEW BEST" if record is not None and record[0].id == flight.id else ""
+            self._combo.setText(f"{top.points:,} {top.word}{mark}")
+            self._combo_chain.setText(
+                f"Best combo: {top.chain}. "
+                f"{plural(len(run.combos), 'combo')}, {run.total:,} points in all."
+            )
+        self._replay.setVisible(run is not None and bool(flight.source))
+
+    def _ask_replay(self) -> None:
+        if self._current is not None:
+            self.replay.emit(self._current)
+
     def _clear_card(self) -> None:
         self._current = None
+        self._combo.setText("")
+        self._combo_chain.setText("")
+        self._replay.hide()
         self._card_title.setText("")
         self._card_scores.setText("")
         self._reason.setText("")
@@ -396,7 +441,7 @@ class PilotPage(QWidget):
 
     def save_card(self, path: Path) -> bool:
         """The selected flight's card as a picture, without the buttons on it."""
-        buttons = [b for b in (self._anyway, self._share) if b.isVisible()]
+        buttons = [b for b in (self._anyway, self._share, self._replay) if b.isVisible()]
         for item in buttons:
             item.hide()
         saved = self._card.grab().save(str(path))

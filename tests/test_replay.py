@@ -1,0 +1,84 @@
+"""A replay is the whole recording with its combo score drawn over it, and the recording
+is only read."""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from fpvedit.combo import Combo, ComboRun, Trick
+from fpvedit.errors import OutputExistsError
+from fpvedit.highlights import Interval
+from fpvedit.media import find_tools, probe
+from fpvedit.pipeline import render_replay
+from fpvedit.render import EncodeConfig, build_filter_graph
+from media_fixtures import ffmpeg_available, make_clip
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg/ffprobe not on PATH"),
+]
+
+FAST = EncodeConfig(preset="ultrafast")
+ROLL = Trick(0.5, 1.0, "roll", 1.0, True, 312)
+RUN = ComboRun(1, (Combo((ROLL, ROLL), 1248, "NICE!", "57FF6B"),))
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_the_overlay_is_drawn_after_the_frames_are_fitted() -> None:
+    graph = build_filter_graph(
+        [Interval(0.0, 1.0)], video_index=0, rate=Fraction(30), overlay="ass=x"
+    )
+    assert ",ass=x,scale=in_range" in graph
+
+
+def test_replay_keeps_the_whole_recording_and_draws_on_it(tmp_path: Path) -> None:
+    tools = find_tools()
+    source = make_clip(
+        tmp_path / "flight.mp4", width=640, height=360, fps=30, seconds=3.0, audio=True
+    )
+    before = digest(source)
+    plain = tmp_path / "plain.mp4"
+    replay = tmp_path / "replay.mp4"
+    empty = ComboRun(1)
+    length = render_replay(tools, source, RUN, replay, force=False, encode=FAST)
+    render_replay(tools, source, empty, plain, force=False, encode=FAST)
+    assert digest(source) == before
+    assert length == pytest.approx(3.0, abs=0.05)
+    info = probe(tools, replay)
+    assert info.audio is not None
+    assert info.duration == pytest.approx(3.0, abs=0.1)
+    # The drawn frames differ from the plain ones while the combo is on screen.
+    frame = _frame(tools.ffmpeg, replay, 0.8)
+    clean = _frame(tools.ffmpeg, plain, 0.8)
+    assert np.abs(frame.astype(int) - clean.astype(int)).mean() > 1.0
+
+
+def test_replay_does_not_replace_an_existing_file(tmp_path: Path) -> None:
+    tools = find_tools()
+    source = make_clip(tmp_path / "flight.mp4", width=320, height=180, fps=30, seconds=1.0)
+    replay = tmp_path / "replay.mp4"
+    replay.write_bytes(b"keep")
+    with pytest.raises(OutputExistsError):
+        render_replay(tools, source, RUN, replay, force=False, encode=FAST)
+    assert replay.read_bytes() == b"keep"
+
+
+def _frame(ffmpeg: str, path: Path, at: float) -> np.ndarray:
+    raw = subprocess.run(
+        [
+            *(ffmpeg, "-v", "error", "-ss", str(at), "-i", str(path), "-frames:v", "1"),
+            *("-vf", "scale=160:90", "-f", "rawvideo", "-pix_fmt", "gray", "-"),
+        ],
+        check=True,
+        capture_output=True,
+    ).stdout
+    return np.frombuffer(raw, dtype=np.uint8)

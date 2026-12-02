@@ -240,6 +240,7 @@ def build_filter_graph(
     rate: Fraction,
     fit: Fit | None = None,
     origin: float | None = None,
+    overlay: str | None = None,
 ) -> str:
     """Filter graph that keeps ``intervals`` of input 0 as one continuous ``[v]``.
 
@@ -249,6 +250,7 @@ def build_filter_graph(
     ``fit.fill``: scaled to fill it, the middle kept).
     ``origin`` is the first frame's timestamp in seconds, for input that was seeked with
     ``-copyts`` (its first frame is then not the recording's).
+    ``overlay`` is a filter drawn on the finished frames (`overlay.ass_filter`).
     """
     if not intervals:
         raise ValueError("at least one interval is required")
@@ -282,7 +284,8 @@ def build_filter_graph(
         f"setpts=N*{rate.denominator}/{rate.numerator}/TB,fps={rate.numerator}/{rate.denominator}"
     )
     start = "PTS-STARTPTS" if origin is None else f"PTS-{origin:.6f}/TB"
-    return f"[0:{video_index}]setpts={start},select='{keep}',{retime},{crop},{colour}[v]"
+    drawn = f"{overlay}," if overlay else ""
+    return f"[0:{video_index}]setpts={start},select='{keep}',{retime},{crop},{drawn}{colour}[v]"
 
 
 AUDIO_RATE = 48000
@@ -365,6 +368,7 @@ def render(
     seek: bool = True,
     sound: Path | None = None,
     length: float | None = None,
+    overlay: str | None = None,
 ) -> None:
     """Encode frame-snapped ``intervals`` to ``destination`` (picture only), a temporary
     path the caller owns; with ``sound``, also write their sound there as PCM WAV,
@@ -374,12 +378,18 @@ def render(
     ``on_frames`` is called with the number of frames written so far; if it raises, the
     encode stops. With ``seek``, intervals late in the recording are reached by seeking
     instead of decoding everything before them; the frames kept are the same.
+    ``overlay`` is drawn on the frames (`build_filter_graph`).
     """
     rate = output_rate(info)
     first, last = min(i.start for i in intervals), max(i.end for i in intervals)
     origin = first_frame_time(tools, info) if seek and first > SEEK_AFTER_S else None
     graph = build_filter_graph(
-        intervals, video_index=info.video.index, rate=rate, fit=fit, origin=origin
+        intervals,
+        video_index=info.video.index,
+        rate=rate,
+        fit=fit,
+        origin=origin,
+        overlay=overlay,
     )
     script = work_dir / f"{destination.stem}.filter_graph.txt"
     script.write_text(graph, encoding="utf-8")

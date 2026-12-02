@@ -123,6 +123,20 @@ def test_reordered_shots_render_in_the_new_order(clips: tuple[Path, Path], tmp_p
     assert not list(tmp_path.glob("*.partial.mp4"))
 
 
+def test_score_overlay_keeps_every_frame(clips: tuple[Path, Path], tmp_path: Path) -> None:
+    tools = find_tools()
+    infos = [probe(tools, clip) for clip in clips]
+    plan = plan_montage(tools, infos, config=FAST)
+    output = tmp_path / "scored.mp4"
+    length = render_montage(
+        tools, plan.clips, plan.shots, output, force=False, encode=FAST.encode, score_overlay=True
+    )
+    measured = probe(tools, output, count_frames=True)
+    rate = measured.video.nominal_rate
+    assert rate is not None and measured.video.frame_count is not None
+    assert length == pytest.approx(measured.video.frame_count / rate, abs=1e-6)
+
+
 def test_cancelled_render_leaves_no_output(clips: tuple[Path, Path], tmp_path: Path) -> None:
     tools = find_tools()
     plan = plan_montage(tools, [probe(tools, clip) for clip in clips], config=FAST)

@@ -359,6 +359,37 @@ def test_pilot_page_shows_the_best_line_only_when_there_is_one(tmp_path: Path) -
     assert page._stats["line"].text() == "1:23"
 
 
+def test_pilot_page_shows_the_best_combo_and_offers_its_replay(tmp_path: Path) -> None:
+    from fpvedit.app.pilotpage import PilotPage
+    from fpvedit.combo import Combo, ComboRun, Trick
+    from fpvedit.history import FlightHistory
+    from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
+
+    _ = QApplication.instance() or QApplication([])
+    good = FlightScore(Status.SCORED, SCORER_VERSION, 60.0, "daylight", freestyle=40.0, flow=50.0)
+    history = FlightHistory(":memory:")
+    flight = tmp_path / "a.mp4"
+    flight.write_bytes(b"1")
+    history.record([(flight, good)])
+    page = PilotPage(history, show_back=False)
+    page.show()
+    page.refresh()
+    assert not page._columns["combo"].isVisible()
+    assert not page._replay.isVisible()
+    roll = Trick(1.0, 1.5, "roll", 1.0, True, 250)
+    history.set_combos(flight, ComboRun(1, (Combo((roll, roll), 1000, "NICE!", "57FF6B"),)))
+    page.refresh()
+    assert page._columns["combo"].isVisible()
+    assert page._stats["combo"].text() == "1,000"
+    assert "Roll x2" in page._combo_chain.text()
+    assert "NEW BEST" in page._combo.text()
+    assert page._replay.isVisible()
+    asked: list[object] = []
+    page.replay.connect(asked.append)
+    page._replay.click()
+    assert len(asked) == 1
+
+
 def lines_page(tmp_path: Path):  # type: ignore[no-untyped-def]
     from fpvedit.app.model import ShotList
     from fpvedit.app.review import ReviewPage

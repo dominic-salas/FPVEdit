@@ -10,6 +10,7 @@ corner. A bailed combo shakes and drops in red. It is meant to be loud.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -139,15 +140,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 SKEW = r"\fax-0.18"  # a forward lean on every word
 
 
-def _event(layer: int, start: float, end: float, style: str, text: str) -> str:
-    return f"Dialogue: {layer},{_time(start)},{_time(end)},{style},,0,0,0,,{text}"
+@dataclass(frozen=True)
+class Event:
+    layer: int
+    start: float  # seconds on the flight's own timeline
+    end: float
+    style: str
+    text: str
 
 
-def _trick_events(
-    trick: Trick, index: int, until: float, config: OverlayConfig, shift: float
-) -> list[str]:
-    start = trick.start - config.lead_s - shift
-    end = min(trick.end + config.name_hold_s, until) - shift
+def _event(layer: int, start: float, end: float, style: str, text: str) -> Event:
+    return Event(layer, start, end, style, text)
+
+
+def _trick_events(trick: Trick, index: int, until: float, config: OverlayConfig) -> list[Event]:
+    start = trick.start - config.lead_s
+    end = min(trick.end + config.name_hold_s, until)
     if end <= start:
         return []
     colour = TRICK_COLOURS[index % len(TRICK_COLOURS)]
@@ -163,7 +171,7 @@ def _trick_events(
         _event(1, start, end, "Trick", glow + name),
         _event(2, start, end, "Trick", crisp + name),
     ]
-    landed = trick.end - shift
+    landed = trick.end
     gain = f"+{_points(trick.points)}" + (" CLEAN" if trick.clean and trick.turns else "")
     fly = (
         rf"{{\move({x},{y + 190},{x},{y + 115},0,500){SKEW}\fscx40\fscy40"
@@ -173,23 +181,21 @@ def _trick_events(
     return events
 
 
-def _combo_events(
-    combo: Combo, total_before: int, run_end: float, config: OverlayConfig, shift: float
-) -> list[str]:
-    events: list[str] = []
+def _combo_events(combo: Combo, total_before: int, config: OverlayConfig) -> list[Event]:
+    events: list[Event] = []
     tricks = combo.tricks
     word_at = combo.end + config.word_delay_s
     # The chain and running points along the bottom, growing as each trick lands.
     for k, trick in enumerate(tricks):
-        start = trick.end - shift
-        end = (tricks[k + 1].end if k + 1 < len(tricks) else word_at) - shift
+        start = trick.end
+        end = tricks[k + 1].end if k + 1 < len(tricks) else word_at
         part = Combo(tricks[: k + 1], 0, "", "FFFFFF")
         base = sum(t.points for t in tricks[: k + 1])
         bump = r"{\fscx70\fscy70\t(0,120,\fscx112\fscy112)\t(120,220,\fscx100\fscy100)}"
         events.append(_event(4, start, end, "Chain", bump + _escape(part.chain)))
         running = rf"{{{SKEW}\fscx70\fscy70\t(0,120,\fscx118\fscy118)\t(120,220,\fscx100\fscy100)}}"
         events.append(_event(4, start, end, "Combo", running + f"{_points(base)}  x{k + 1}"))
-    start, end = word_at - shift, word_at + config.word_hold_s - shift
+    start, end = word_at, word_at + config.word_hold_s
     colour = combo.colour
     centre = rf"\pos({PLAY_W // 2},{PLAY_H // 2 - 20})"
     if combo.bailed:
@@ -239,11 +245,68 @@ def _combo_events(
     steps = max(1, config.count_steps)
     for k in range(steps):
         a = start + 0.3 + k * 0.5 / steps
-        b = start + 0.3 + (k + 1) * 0.5 / steps if k + 1 < steps else run_end - shift
+        b = start + 0.3 + (k + 1) * 0.5 / steps if k + 1 < steps else math.inf
         value = total_before + round(combo.points * (k + 1) / steps)
         pulse = r"{\1c&H35E1FF&\t(0,300,\1c&HFFFFFF&)}" if k + 1 == steps else r"{\1c&H35E1FF&}"
         events.append(_event(8, a, b, "Total", pulse + f"SCORE {_points(value)}"))
     return events
+
+
+def flight_events(
+    run: ComboRun, *, total: bool = True, config: OverlayConfig | None = None
+) -> list[Event]:
+    """Every overlay event of a flight, on its own timeline. With ``total``, the flight's
+    running score in the corner."""
+    config = config or OverlayConfig()
+    events: list[Event] = []
+    before = 0
+    for combo in run.combos:
+        for k, trick in enumerate(combo.tricks):
+            following = (
+                combo.tricks[k + 1].start - config.lead_s
+                if k + 1 < len(combo.tricks)
+                else combo.end + config.word_delay_s
+            )
+            events.extend(_trick_events(trick, k, following, config))
+        events.extend(_combo_events(combo, before, config))
+        before += combo.points
+    if not total:
+        return [e for e in events if e.style != "Total"]
+    # Each new total holds until the next combo starts banking, the first from the start.
+    totals = [e for e in events if e.style == "Total"]
+    others = [e for e in events if e.style != "Total"]
+    first_bank = totals[0].start if totals else math.inf
+    held = [_event(8, -math.inf, first_bank, "Total", "SCORE 0")]
+    for k, event in enumerate(totals):
+        following = totals[k + 1].start if k + 1 < len(totals) else math.inf
+        held.append(Event(event.layer, event.start, min(event.end, following), "Total", event.text))
+    return others + held
+
+
+def ass_for_segments(
+    run: ComboRun,
+    segments: Sequence[tuple[float, float]],
+    *,
+    total: bool = True,
+    config: OverlayConfig | None = None,
+) -> str:
+    """The overlay for a video made of ``segments`` (start, end seconds on the flight's
+    timeline) played one after another: each event is cut to its segment and moved to
+    where that segment lands in the video."""
+    lines = [HEADER.rstrip()]
+    events = flight_events(run, total=total, config=config)
+    offset = 0.0
+    for low, high in segments:
+        for event in events:
+            start, end = max(event.start, low), min(event.end, high)
+            if end - start >= 0.01:
+                lines.append(
+                    f"Dialogue: {event.layer},{_time(start - low + offset)},"
+                    f"{_time(end - low + offset)},{event.style},,0,0,0,,{event.text}"
+                )
+        offset += high - low
+    lines.append("")
+    return "\n".join(lines)
 
 
 def ass_script(
@@ -251,37 +314,13 @@ def ass_script(
     *,
     start: float = 0.0,
     end: float | None = None,
+    total: bool = True,
     config: OverlayConfig | None = None,
 ) -> str:
-    """The overlay for the part of the flight from ``start`` to ``end`` (seconds), timed
-    from ``start``: the script for a video cut from there."""
-    config = config or OverlayConfig()
-    stop = end if end is not None else (run.combos[-1].end + 10.0 if run.combos else start)
-    lines = [HEADER.rstrip("\n")]
-    total = 0
-    first = True
-    for combo in run.combos:
-        shown = combo.end + config.word_delay_s + config.word_hold_s
-        if combo.start - config.lead_s > stop or shown < start:
-            total += combo.points
-            continue
-        if first:
-            # The total so far, held until this combo banks.
-            bank = combo.end + config.word_delay_s + 0.3
-            lines.append(_event(8, 0.0, bank - start, "Total", f"SCORE {_points(total)}"))
-            first = False
-        for k, trick in enumerate(combo.tricks):
-            following = (
-                combo.tricks[k + 1].start - config.lead_s
-                if k + 1 < len(combo.tricks)
-                else combo.end + config.word_delay_s
-            )
-            lines.extend(_trick_events(trick, k, following, config, start))
-        lines.extend(_combo_events(combo, total, stop, config, start))
-        total += combo.points
-    if first:
-        lines.append(_event(8, 0.0, stop - start, "Total", f"SCORE {_points(total)}"))
-    return "\n".join(lines) + "\n"
+    """The overlay for the part of the flight from ``start`` to ``end`` (seconds, by
+    default until shortly after the last combo), timed from ``start``."""
+    stop = end if end is not None else (run.combos[-1].end + 10.0 if run.combos else start + 10.0)
+    return ass_for_segments(run, [(start, stop)], total=total, config=config)
 
 
 def ass_filter(script: Path) -> str:

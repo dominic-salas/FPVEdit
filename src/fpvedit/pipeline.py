@@ -27,6 +27,7 @@ from numpy.typing import NDArray
 
 from fpvedit import __version__, attitude, osd
 from fpvedit.analysis import Analysis, AnalysisConfig, analysis_document, analyze, cache_path
+from fpvedit.combo import ComboRun, score_combos
 from fpvedit.errors import (
     CancelledError,
     FPVEditError,
@@ -61,6 +62,7 @@ from fpvedit.montage import (
     find_moments,
     pick_shots,
 )
+from fpvedit.overlay import ass_filter, ass_for_segments
 from fpvedit.picture import PictureConfig, decoded_size
 from fpvedit.rating import rate_shot
 from fpvedit.render import (
@@ -965,12 +967,14 @@ def render_montage(
     progress: Progress | None = None,
     music: Sequence[AudioFile] = (),
     vertical: bool = False,
+    score_overlay: bool = False,
 ) -> float:
     """Render ``shots`` in the order given to ``final`` and validate it; returns its duration.
 
     ``music`` tracks play one after another as the soundtrack, in place of the
     recordings' own sound (kept otherwise). ``vertical`` makes a 9:16 video for phones
-    (`montage_fit`)."""
+    (`montage_fit`). ``score_overlay`` draws each recording's combo score over its shots
+    (`combo.py`, `overlay.py`)."""
     if not shots:
         raise InvalidInputError("no shots to render")
     fit = montage_fit(clips, shots, vertical=vertical)
@@ -986,6 +990,13 @@ def render_montage(
                 text = f"Rendering part {number + 1} of {len(parts)} ({clip.info.path.name})"
                 part = work_dir / f"part{number:03d}.mp4"
                 sound = None if music else work_dir / f"part{number:03d}.wav"
+                drawn = None
+                if score_overlay and clip.cuts is not None:
+                    script = work_dir / f"part{number:03d}.ass"
+                    run = score_combos(clip.cuts.signals, clip.cuts.usable)
+                    spans = [(s.start, s.end) for s in segments]
+                    script.write_text(ass_for_segments(run, spans, total=False), encoding="utf-8")
+                    drawn = ass_filter(script)
                 render(
                     tools,
                     clip.info,
@@ -997,6 +1008,7 @@ def render_montage(
                     on_frames=_frame_progress(progress, text, sum(sizes[:number]), frames),
                     sound=sound,
                     length=sizes[number] / float(fit.rate),
+                    overlay=drawn,
                 )
                 files.append(part)
                 if sound is not None:
@@ -1143,7 +1155,11 @@ def render_trim(
     config: PipelineConfig,
     times: NDArray[np.float64] | None = None,
     encode: EncodeConfig | None = None,
+    scores: ComboRun | None = None,
+    on_frames: Callable[[int], None] | None = None,
 ) -> None:
+    """Render ``segments`` of one recording, with its sound, to ``final`` and validate it.
+    With ``scores``, its combo score is drawn over the picture (`overlay.py`)."""
     rate = output_rate(info)
     frames = expected_frame_count(segments, rate, times)
     temporary = temporary_output(final)
@@ -1151,6 +1167,12 @@ def render_trim(
         with tempfile.TemporaryDirectory(prefix="fpvedit-", ignore_cleanup_errors=True) as work:
             work_dir = Path(work)
             picture, sound = work_dir / "edit.mp4", work_dir / "edit.wav"
+            drawn = None
+            if scores is not None:
+                script = work_dir / "edit.ass"
+                spans = [(segment.start, segment.end) for segment in segments]
+                script.write_text(ass_for_segments(scores, spans), encoding="utf-8")
+                drawn = ass_filter(script)
             render(
                 tools,
                 info,
@@ -1160,6 +1182,8 @@ def render_trim(
                 work_dir=work_dir,
                 sound=sound,
                 length=frames / float(rate),
+                overlay=drawn,
+                on_frames=on_frames,
             )
             join_parts(tools, [picture], temporary, work_dir, [sound])
         validate_output(
@@ -1197,3 +1221,41 @@ def _write_analysis(path: Path, analysis: Analysis, tools: Tools, config: Pipeli
         "crf": config.encode.crf,
     }
     path.write_text(json.dumps(document, indent=1), encoding="utf-8")
+
+
+def render_replay(
+    tools: Tools,
+    source: Path,
+    scores: ComboRun,
+    final: Path,
+    *,
+    force: bool,
+    encode: EncodeConfig,
+    progress: Progress | None = None,
+) -> float:
+    """The whole recording with its combo score drawn over it, to ``final``; returns its
+    duration. The recording itself is only read."""
+    info = probe(tools, source)
+    times = frame_times(tools, info)
+    rate = output_rate(info)
+    if times is not None and len(times):
+        end = float(times[-1]) + 1.0 / float(rate)
+    else:
+        end = info.duration or 0.0
+    if end <= 0:
+        raise InvalidInputError(f"{source.name} has no frames to show")
+    segments = snap_to_frames([Interval(0.0, end)], rate)
+    frames = expected_frame_count(segments, rate, times)
+    render_trim(
+        tools,
+        info,
+        tuple(segments),
+        final,
+        force=force,
+        config=PipelineConfig(),
+        times=times,
+        encode=encode,
+        scores=scores,
+        on_frames=_frame_progress(progress, f"Making the replay of {source.name}", 0, frames),
+    )
+    return frames / float(rate)

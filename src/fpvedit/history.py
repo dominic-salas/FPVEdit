@@ -15,6 +15,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from fpvedit.combo import Combo, ComboRun, run_from_json, run_to_json
 from fpvedit.scoring import FlightScore, ScoringConfig, Status, disqualify
 
 SAMPLE_BYTES = 1 << 20
@@ -56,7 +57,9 @@ CREATE TABLE IF NOT EXISTS flights (
     turns INTEGER NOT NULL,
     disqualified TEXT NOT NULL,
     count_anyway INTEGER NOT NULL DEFAULT 0,
-    longest_line_s REAL
+    longest_line_s REAL,
+    combos TEXT,
+    source TEXT
 )
 """
 
@@ -83,6 +86,12 @@ class Flight:
     disqualified: str
     count_anyway: bool
     longest_line_s: float | None = None  # the longest line found in this recording
+    combos: str | None = None  # its combo score (`combo.run_to_json`)
+    source: str | None = None  # where the recording was when it was scored
+
+    @property
+    def combo_run(self) -> ComboRun | None:
+        return run_from_json(self.combos) if self.combos else None
 
     @property
     def counts(self) -> bool:
@@ -113,8 +122,9 @@ class FlightHistory:
     def _migrate(self) -> None:
         """Add the columns a database made by an older version lacks."""
         columns = {row["name"] for row in self._db.execute("PRAGMA table_info(flights)")}
-        if "longest_line_s" not in columns:
-            self._db.execute("ALTER TABLE flights ADD COLUMN longest_line_s REAL")
+        for column, kind in (("longest_line_s", "REAL"), ("combos", "TEXT"), ("source", "TEXT")):
+            if column not in columns:
+                self._db.execute(f"ALTER TABLE flights ADD COLUMN {column} {kind}")
 
     def close(self) -> None:
         self._db.close()
@@ -165,6 +175,15 @@ class FlightHistory:
                 "UPDATE flights SET longest_line_s = ? WHERE key = ?", (seconds, flight_key(path))
             )
 
+    def set_combos(self, path: Path, run: ComboRun) -> None:
+        """Keep a recording's combo score, and where it is so its replay can be made;
+        nothing happens if it was never scored."""
+        with self._db:
+            self._db.execute(
+                "UPDATE flights SET combos = ?, source = ? WHERE key = ?",
+                (run_to_json(run), str(path), flight_key(path)),
+            )
+
     def _earlier(self, before: int | None) -> list[float]:
         return [
             f.freestyle for f in self.flights() if f.counts and (before is None or f.id < before)
@@ -204,6 +223,18 @@ class FlightHistory:
 
 
 _FIELDS = tuple(Flight.__dataclass_fields__)
+
+
+def best_combo(flights: Sequence[Flight]) -> tuple[Flight, Combo] | None:
+    """The best combo among the flights that count, and its flight."""
+    found = [
+        (flight, best)
+        for flight in flights
+        if flight.counts
+        and (run := flight.combo_run) is not None
+        and (best := run.best) is not None
+    ]
+    return max(found, key=lambda item: item[1].points) if found else None
 
 
 def best_line(flights: Sequence[Flight]) -> float | None:

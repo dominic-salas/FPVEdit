@@ -79,8 +79,9 @@ from fpvedit.app.ratepage import RatePage
 from fpvedit.app.review import ReviewPage, describe_music
 from fpvedit.app.settings import AppSettings
 from fpvedit.app.widgets import button, plural, timecode
+from fpvedit.combo import score_combos
 from fpvedit.errors import CancelledError, FPVEditError
-from fpvedit.history import FlightHistory, summarise
+from fpvedit.history import Flight, FlightHistory, summarise
 from fpvedit.lines import Line, no_lines_message
 from fpvedit.media import MediaInfo, Tools, find_tools, run_tool
 from fpvedit.montage import Shot, pick_shots
@@ -93,6 +94,7 @@ from fpvedit.pipeline import (
     combine_clips,
     keep_rated,
     render_montage,
+    render_replay,
 )
 from fpvedit.render import (
     NVENC,
@@ -388,6 +390,7 @@ class MainWindow(QMainWindow):
         self._pilot = PilotPage(self._history, not self._product.modes) if self._history else None
         if self._pilot is not None:
             self._pilot.back.connect(lambda: self._show_page(self.CLIPS))
+            self._pilot.replay.connect(self._make_replay)
             self._pages.addWidget(self._pilot)
         else:
             self._pages.addWidget(QWidget())  # keeps the page numbers
@@ -770,8 +773,53 @@ class MainWindow(QMainWindow):
                 if clip.cuts is not None and clip.lines:
                     longest = max(line.duration for line in clip.lines)
                     self._history.set_longest_line(clip.info.path, longest)
+                if clip.cuts is not None:
+                    combos = score_combos(clip.cuts.signals, clip.cuts.usable)
+                    self._history.set_combos(clip.info.path, combos)
         except (OSError, sqlite3.Error) as error:
             logging.getLogger("fpvedit.app").warning("could not save flight scores: %s", error)
+
+    def _make_replay(self, flight: Flight) -> None:
+        """Save the flight's replay: the whole recording with its combo score over it."""
+        run = flight.combo_run
+        if self._busy() or run is None or not flight.source:
+            return
+        source = Path(flight.source)
+        if not source.is_file():
+            QMessageBox.warning(
+                self, "Recording not found", f"The recording is no longer at {source}."
+            )
+            return
+        folder = self._settings.output_folder or source.parent
+        name, _ = QFileDialog.getSaveFileName(
+            self, "Save replay", str(folder / f"{source.stem} replay.mp4"), "MP4 video (*.mp4)"
+        )
+        if not name:
+            return
+        final = Path(name).with_suffix(".mp4")
+        if final.resolve() == source.resolve():
+            QMessageBox.warning(self, "Save replay", "The replay cannot replace the recording.")
+            return
+        tools, device = self._tools, self._settings.encoder
+        force = final.exists()  # the save dialog already asked before replacing it
+
+        def work(progress: Progress) -> object:
+            choices = encoders(tools, device, EncodeConfig())
+            with_fallback(
+                choices,
+                lambda encode: render_replay(
+                    tools, source, run, final, force=force, encode=encode, progress=progress
+                ),
+            )
+            return final
+
+        self._run(work, self._replay_saved, self.PILOT, "FLOWFLIGHT", "Making the replay")
+
+    def _replay_saved(self, result: object) -> None:
+        if not isinstance(result, Path):
+            raise TypeError(f"expected the replay's path, got {type(result).__name__}")
+        self._show_page(self.PILOT)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.parent)))
 
     def _go_to_step(self, step: int) -> None:
         """A click on a step in the header."""
@@ -1326,6 +1374,7 @@ class MainWindow(QMainWindow):
         self._refresh_output()
         plan, shots = self._plan, self._shots.shots
         tools, force, device, vertical = self._tools, self._force, choice.encoder, choice.vertical
+        score_overlay = choice.score_overlay
         try:
             final = resolve_output_path(
                 [info.path for info in plan.infos],
@@ -1354,6 +1403,7 @@ class MainWindow(QMainWindow):
                     progress=progress,
                     music=music,
                     vertical=vertical,
+                    score_overlay=score_overlay,
                 ),
             )
             where = "the GPU (NVENC)" if used == NVENC else "the CPU"
