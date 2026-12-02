@@ -388,6 +388,11 @@ def test_pilot_page_shows_the_best_combo_and_offers_its_replay(tmp_path: Path) -
     page.replay.connect(asked.append)
     page._replay.click()
     assert len(asked) == 1
+    assert page._clip.isVisible()
+    clips: list[object] = []
+    page.score_clip.connect(clips.append)
+    page._clip.click()
+    assert len(clips) == 1
 
 
 def lines_page(tmp_path: Path):  # type: ignore[no-untyped-def]

@@ -244,3 +244,14 @@ def test_segments_are_cut_and_moved_to_where_they_land() -> None:
     assert all("SCORE" not in line for line in events)
     # Nothing is shown after the video ends (5 s).
     assert all(line.split(",")[2] <= "0:00:05.00" for line in events)
+
+
+def test_a_long_chain_shows_its_end() -> None:
+    from fpvedit.overlay import _tail
+
+    chain = "Roll + Yaw spin + Back flip + Yaw spin + Back flip + Close pass"
+    assert _tail(chain, 100) == chain
+    short = _tail(chain, 36)
+    assert len(short) <= 36
+    assert short.startswith("... + ")
+    assert short.endswith("Close pass")

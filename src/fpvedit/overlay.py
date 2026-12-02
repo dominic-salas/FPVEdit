@@ -16,7 +16,6 @@ from pathlib import Path
 
 from fpvedit.combo import Combo, ComboRun, Trick, title
 
-PLAY_W, PLAY_H = 1920, 1080  # the script's own canvas; libass scales it to the video
 FONT = "Instrument Sans"
 FONTS = Path(__file__).parent / "app" / "fonts"
 # Outline colours the trick names cycle through (RRGGBB).
@@ -30,6 +29,12 @@ class OverlayConfig:
     word_delay_s: float = 0.25  # after a combo's last trick
     word_hold_s: float = 1.8
     count_steps: int = 12  # the flight total rolls up in this many steps
+    # The script's own canvas, the video's shape; libass scales it to the video's size.
+    width: int = 1920
+    height: int = 1080
+
+
+VERTICAL = OverlayConfig(width=1080, height=1920)
 
 
 def _time(seconds: float) -> str:
@@ -122,16 +127,16 @@ STYLE_FIELDS = ", ".join(
         "Encoding",
     )
 )
-HEADER = f"""[Script Info]
+HEADER = """[Script Info]
 ScriptType: v4.00+
-PlayResX: {PLAY_W}
-PlayResY: {PLAY_H}
+PlayResX: {width}
+PlayResY: {height}
 WrapStyle: 2
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
-Format: {STYLE_FIELDS}
-{chr(10).join(f"Style: {name},{FONT},{rest}" for name, rest in STYLES)}
+Format: {fields}
+{styles}
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -153,6 +158,19 @@ def _event(layer: int, start: float, end: float, style: str, text: str) -> Event
     return Event(layer, start, end, style, text)
 
 
+CHAIN_CHAR_PX = 30  # about how wide one letter of the chain is on the canvas
+
+
+def _tail(chain: str, limit: int) -> str:
+    """The end of a combo's chain that fits on one line of ``limit`` letters."""
+    if len(chain) <= limit:
+        return chain
+    parts = chain.split(" + ")
+    while len(parts) > 1 and len(" + ".join(["...", *parts])) > limit:
+        parts.pop(0)
+    return " + ".join(["...", *parts])
+
+
 def _trick_events(trick: Trick, index: int, until: float, config: OverlayConfig) -> list[Event]:
     start = trick.start - config.lead_s
     end = min(trick.end + config.name_hold_s, until)
@@ -160,7 +178,8 @@ def _trick_events(trick: Trick, index: int, until: float, config: OverlayConfig)
         return []
     colour = TRICK_COLOURS[index % len(TRICK_COLOURS)]
     name = _escape(title(trick.name).upper())
-    x, y = PLAY_W // 2 + (60 if index % 2 else -60), 300
+    x = config.width // 2 + (60 if index % 2 else -60)
+    y = round(config.height * 0.28)
     pop = (
         rf"\pos({x},{y}){SKEW}\frz{-9 if index % 2 else 9}\fscx15\fscy15"
         r"\t(0,110,\fscx140\fscy140\frz0)\t(110,230,\fscx100\fscy100)\fad(0,220)"
@@ -192,12 +211,14 @@ def _combo_events(combo: Combo, total_before: int, config: OverlayConfig) -> lis
         part = Combo(tricks[: k + 1], 0, "", "FFFFFF")
         base = sum(t.points for t in tricks[: k + 1])
         bump = r"{\fscx70\fscy70\t(0,120,\fscx112\fscy112)\t(120,220,\fscx100\fscy100)}"
-        events.append(_event(4, start, end, "Chain", bump + _escape(part.chain)))
+        chain = _tail(part.chain, round(config.width / CHAIN_CHAR_PX))
+        events.append(_event(4, start, end, "Chain", bump + _escape(chain)))
         running = rf"{{{SKEW}\fscx70\fscy70\t(0,120,\fscx118\fscy118)\t(120,220,\fscx100\fscy100)}}"
         events.append(_event(4, start, end, "Combo", running + f"{_points(base)}  x{k + 1}"))
     start, end = word_at, word_at + config.word_hold_s
     colour = combo.colour
-    centre = rf"\pos({PLAY_W // 2},{PLAY_H // 2 - 20})"
+    middle, level = config.width // 2, config.height // 2
+    centre = rf"\pos({middle},{level - 20})"
     if combo.bailed:
         shake = "".join(
             rf"\t({t},{t + 40},\frz{a})"
@@ -208,7 +229,7 @@ def _combo_events(combo: Combo, total_before: int, config: OverlayConfig) -> lis
         )
         events.append(_event(6, start, end, "Word", text + combo.word))
         lost = sum(t.points for t in tricks) * len(tricks)
-        strike = rf"{{\pos({PLAY_W // 2},{PLAY_H // 2 + 130})\s1\1c{_colour(colour)}\fad(0,300)}}"
+        strike = rf"{{\pos({middle},{level + 130})\s1\1c{_colour(colour)}\fad(0,300)}}"
         events.append(_event(6, start, end, "Combo", strike + _points(lost)))
         return events
     burst = (
@@ -237,7 +258,7 @@ def _combo_events(combo: Combo, total_before: int, config: OverlayConfig) -> lis
     )
     events.append(_event(7, start, end, "Word", rf"{{{slam}\1c{_colour(colour)}}}" + combo.word))
     points = (
-        rf"{{\pos({PLAY_W // 2},{PLAY_H // 2 + 150}){SKEW}\fscx20\fscy20"
+        rf"{{\pos({middle},{level + 150}){SKEW}\fscx20\fscy20"
         r"\t(80,220,\fscx120\fscy120)\t(220,320,\fscx100\fscy100)\fad(0,300)}"
     )
     events.append(_event(7, start, end, "Combo", points + _points(combo.points)))
@@ -293,7 +314,12 @@ def ass_for_segments(
     """The overlay for a video made of ``segments`` (start, end seconds on the flight's
     timeline) played one after another: each event is cut to its segment and moved to
     where that segment lands in the video."""
-    lines = [HEADER.rstrip()]
+    config = config or OverlayConfig()
+    styles = "\n".join(f"Style: {name},{FONT},{rest}" for name, rest in STYLES)
+    header = HEADER.format(
+        width=config.width, height=config.height, fields=STYLE_FIELDS, styles=styles
+    )
+    lines = [header.rstrip()]
     events = flight_events(run, total=total, config=config)
     offset = 0.0
     for low, high in segments:

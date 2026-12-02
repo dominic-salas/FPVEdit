@@ -27,7 +27,7 @@ from numpy.typing import NDArray
 
 from fpvedit import __version__, attitude, osd
 from fpvedit.analysis import Analysis, AnalysisConfig, analysis_document, analyze, cache_path
-from fpvedit.combo import ComboRun, score_combos
+from fpvedit.combo import Combo, ComboRun, score_combos
 from fpvedit.errors import (
     CancelledError,
     FPVEditError,
@@ -62,7 +62,7 @@ from fpvedit.montage import (
     find_moments,
     pick_shots,
 )
-from fpvedit.overlay import ass_filter, ass_for_segments
+from fpvedit.overlay import VERTICAL, ass_filter, ass_for_segments
 from fpvedit.picture import PictureConfig, decoded_size
 from fpvedit.rating import rate_shot
 from fpvedit.render import (
@@ -1155,11 +1155,16 @@ def render_trim(
     config: PipelineConfig,
     times: NDArray[np.float64] | None = None,
     encode: EncodeConfig | None = None,
-    scores: ComboRun | None = None,
+    draw: Callable[[list[tuple[float, float]]], str] | None = None,
     on_frames: Callable[[int], None] | None = None,
+    fit: Fit | None = None,
 ) -> None:
     """Render ``segments`` of one recording, with its sound, to ``final`` and validate it.
-    With ``scores``, its combo score is drawn over the picture (`overlay.py`)."""
+
+    ``draw`` makes an overlay script (`overlay.ass_for_segments`) for the segments, drawn
+    over the picture. ``fit`` reshapes the picture (at the recording's own frame rate)."""
+    if fit is not None and fit.rate != output_rate(info):
+        raise ValueError("a trim keeps the recording's own frame rate")
     rate = output_rate(info)
     frames = expected_frame_count(segments, rate, times)
     temporary = temporary_output(final)
@@ -1168,10 +1173,10 @@ def render_trim(
             work_dir = Path(work)
             picture, sound = work_dir / "edit.mp4", work_dir / "edit.wav"
             drawn = None
-            if scores is not None:
+            if draw is not None:
                 script = work_dir / "edit.ass"
                 spans = [(segment.start, segment.end) for segment in segments]
-                script.write_text(ass_for_segments(scores, spans), encoding="utf-8")
+                script.write_text(draw(spans), encoding="utf-8")
                 drawn = ass_filter(script)
             render(
                 tools,
@@ -1184,6 +1189,7 @@ def render_trim(
                 length=frames / float(rate),
                 overlay=drawn,
                 on_frames=on_frames,
+                fit=fit,
             )
             join_parts(tools, [picture], temporary, work_dir, [sound])
         validate_output(
@@ -1237,25 +1243,111 @@ def render_replay(
     duration. The recording itself is only read."""
     info = probe(tools, source)
     times = frame_times(tools, info)
-    rate = output_rate(info)
+    end = _recording_end(info, times)
+    return _render_scored(
+        tools,
+        info,
+        times,
+        (0.0, end),
+        final,
+        lambda spans: ass_for_segments(scores, spans),
+        force=force,
+        encode=encode,
+        progress=progress,
+        text=f"Making the replay of {source.name}",
+    )
+
+
+SCORE_CLIP_S = (15.0, 30.0)  # shortest and longest score clip
+SCORE_CLIP_AFTER_S = 2.5  # kept after the combo's last trick, for its rating word
+
+
+def score_clip_span(combo: Combo, length: float) -> tuple[float, float]:
+    """The part of a recording ``length`` seconds long that its score clip shows: the
+    combo with its rating word, and lead-in up to the shortest clip, at most the longest
+    (then the combo's end is kept)."""
+    shortest, longest = SCORE_CLIP_S
+    start, end = combo.start - 2.0, min(length, combo.end + SCORE_CLIP_AFTER_S)
+    if end - start < shortest:
+        extra = shortest - (end - start)
+        start -= extra * 0.75
+        end = min(length, end + extra * 0.25)
+    start = max(0.0, max(start, end - longest))
+    end = min(length, max(end, start + min(shortest, length)))
+    return start, end
+
+
+def render_score_clip(
+    tools: Tools,
+    source: Path,
+    scores: ComboRun,
+    final: Path,
+    *,
+    force: bool,
+    encode: EncodeConfig,
+    progress: Progress | None = None,
+) -> float:
+    """A vertical 1080x1920 video of the flight's best combo with its score drawn over it,
+    to post; returns its length. The recording itself is only read."""
+    best = scores.best
+    if best is None:
+        raise InvalidInputError(f"{source.name} has no combo to show")
+    info = probe(tools, source)
+    times = frame_times(tools, info)
+    span = score_clip_span(best, _recording_end(info, times))
+    run = ComboRun(scores.version, (best,))
+    return _render_scored(
+        tools,
+        info,
+        times,
+        span,
+        final,
+        lambda spans: ass_for_segments(run, spans, total=False, config=VERTICAL),
+        force=force,
+        encode=encode,
+        progress=progress,
+        text=f"Making the score clip of {source.name}",
+        fit=Fit(*VERTICAL_SIZE, output_rate(info), fill=True),
+    )
+
+
+def _recording_end(info: MediaInfo, times: NDArray[np.float64] | None) -> float:
+    """Where the recording's last frame ends, on the analysis timeline."""
     if times is not None and len(times):
-        end = float(times[-1]) + 1.0 / float(rate)
-    else:
-        end = info.duration or 0.0
-    if end <= 0:
-        raise InvalidInputError(f"{source.name} has no frames to show")
-    segments = snap_to_frames([Interval(0.0, end)], rate)
+        return float(times[-1]) + 1.0 / float(output_rate(info))
+    return info.duration or 0.0
+
+
+def _render_scored(
+    tools: Tools,
+    info: MediaInfo,
+    times: NDArray[np.float64] | None,
+    span: tuple[float, float],
+    final: Path,
+    draw: Callable[[list[tuple[float, float]]], str],
+    *,
+    force: bool,
+    encode: EncodeConfig,
+    progress: Progress | None,
+    text: str,
+    fit: Fit | None = None,
+) -> float:
+    if span[1] - span[0] <= 0:
+        raise InvalidInputError(f"{info.path.name} has no frames to show")
+    rate = output_rate(info)
+    segments = tuple(snap_to_frames([Interval(*span)], rate))
     frames = expected_frame_count(segments, rate, times)
     render_trim(
         tools,
         info,
-        tuple(segments),
+        segments,
         final,
         force=force,
         config=PipelineConfig(),
         times=times,
         encode=encode,
-        scores=scores,
-        on_frames=_frame_progress(progress, f"Making the replay of {source.name}", 0, frames),
+        draw=draw,
+        on_frames=_frame_progress(progress, text, 0, frames),
+        fit=fit,
     )
     return frames / float(rate)

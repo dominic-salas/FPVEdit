@@ -157,6 +157,7 @@ class PilotPage(QWidget):
 
     back = Signal()
     replay = Signal(object)  # a Flight whose replay the user wants made
+    score_clip = Signal(object)  # a Flight whose best combo the user wants as a clip
 
     def __init__(
         self, history: FlightHistory, show_back: bool = True, parent: QWidget | None = None
@@ -248,6 +249,13 @@ class PilotPage(QWidget):
         )
         self._replay.clicked.connect(self._ask_replay)
         self._replay.hide()
+        self._clip = QPushButton("SAVE SCORE CLIP")
+        self._clip.setToolTip(
+            "Makes a 15 to 30 second vertical video of the best combo, to post if you want "
+            "to. Nothing is uploaded."
+        )
+        self._clip.clicked.connect(self._ask_clip)
+        self._clip.hide()
         self._anyway = QPushButton("COUNT IT ANYWAY")
         self._anyway.clicked.connect(self._toggle_anyway)
         self._anyway.hide()
@@ -272,6 +280,7 @@ class PilotPage(QWidget):
         card_layout.addWidget(self._combo_chain)
         card_layout.addWidget(self._anyway)
         card_layout.addWidget(self._replay)
+        card_layout.addWidget(self._clip)
         card_layout.addWidget(self._share)
         card_layout.addStretch(1)
 
@@ -412,16 +421,22 @@ class PilotPage(QWidget):
                 f"{plural(len(run.combos), 'combo')}, {run.total:,} points in all."
             )
         self._replay.setVisible(run is not None and bool(flight.source))
+        self._clip.setVisible(top is not None and bool(flight.source))
 
     def _ask_replay(self) -> None:
         if self._current is not None:
             self.replay.emit(self._current)
+
+    def _ask_clip(self) -> None:
+        if self._current is not None:
+            self.score_clip.emit(self._current)
 
     def _clear_card(self) -> None:
         self._current = None
         self._combo.setText("")
         self._combo_chain.setText("")
         self._replay.hide()
+        self._clip.hide()
         self._card_title.setText("")
         self._card_scores.setText("")
         self._reason.setText("")
@@ -441,7 +456,8 @@ class PilotPage(QWidget):
 
     def save_card(self, path: Path) -> bool:
         """The selected flight's card as a picture, without the buttons on it."""
-        buttons = [b for b in (self._anyway, self._share, self._replay) if b.isVisible()]
+        every = (self._anyway, self._share, self._replay, self._clip)
+        buttons = [b for b in every if b.isVisible()]
         for item in buttons:
             item.hide()
         saved = self._card.grab().save(str(path))

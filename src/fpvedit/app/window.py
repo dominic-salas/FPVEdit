@@ -95,6 +95,7 @@ from fpvedit.pipeline import (
     keep_rated,
     render_montage,
     render_replay,
+    render_score_clip,
 )
 from fpvedit.render import (
     NVENC,
@@ -390,7 +391,8 @@ class MainWindow(QMainWindow):
         self._pilot = PilotPage(self._history, not self._product.modes) if self._history else None
         if self._pilot is not None:
             self._pilot.back.connect(lambda: self._show_page(self.CLIPS))
-            self._pilot.replay.connect(self._make_replay)
+            self._pilot.replay.connect(lambda flight: self._make_replay(flight, clip=False))
+            self._pilot.score_clip.connect(lambda flight: self._make_replay(flight, clip=True))
             self._pages.addWidget(self._pilot)
         else:
             self._pages.addWidget(QWidget())  # keeps the page numbers
@@ -779,10 +781,11 @@ class MainWindow(QMainWindow):
         except (OSError, sqlite3.Error) as error:
             logging.getLogger("fpvedit.app").warning("could not save flight scores: %s", error)
 
-    def _make_replay(self, flight: Flight) -> None:
-        """Save the flight's replay: the whole recording with its combo score over it."""
+    def _make_replay(self, flight: Flight, *, clip: bool) -> None:
+        """Save the flight's replay (the whole recording with its combo score over it), or
+        with ``clip`` its score clip (the best combo, vertical)."""
         run = flight.combo_run
-        if self._busy() or run is None or not flight.source:
+        if self._busy() or run is None or not flight.source or (clip and run.best is None):
             return
         source = Path(flight.source)
         if not source.is_file():
@@ -791,29 +794,32 @@ class MainWindow(QMainWindow):
             )
             return
         folder = self._settings.output_folder or source.parent
+        what = "score clip" if clip else "replay"
         name, _ = QFileDialog.getSaveFileName(
-            self, "Save replay", str(folder / f"{source.stem} replay.mp4"), "MP4 video (*.mp4)"
+            self, f"Save {what}", str(folder / f"{source.stem} {what}.mp4"), "MP4 video (*.mp4)"
         )
         if not name:
             return
         final = Path(name).with_suffix(".mp4")
         if final.resolve() == source.resolve():
-            QMessageBox.warning(self, "Save replay", "The replay cannot replace the recording.")
+            QMessageBox.warning(self, f"Save {what}", f"The {what} cannot replace the recording.")
             return
         tools, device = self._tools, self._settings.encoder
         force = final.exists()  # the save dialog already asked before replacing it
+
+        make = render_score_clip if clip else render_replay
 
         def work(progress: Progress) -> object:
             choices = encoders(tools, device, EncodeConfig())
             with_fallback(
                 choices,
-                lambda encode: render_replay(
+                lambda encode: make(
                     tools, source, run, final, force=force, encode=encode, progress=progress
                 ),
             )
             return final
 
-        self._run(work, self._replay_saved, self.PILOT, "FLOWFLIGHT", "Making the replay")
+        self._run(work, self._replay_saved, self.PILOT, "FLOWFLIGHT", f"Making the {what}")
 
     def _replay_saved(self, result: object) -> None:
         if not isinstance(result, Path):

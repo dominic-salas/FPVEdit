@@ -12,10 +12,10 @@ import numpy as np
 import pytest
 
 from fpvedit.combo import Combo, ComboRun, Trick
-from fpvedit.errors import OutputExistsError
+from fpvedit.errors import InvalidInputError, OutputExistsError
 from fpvedit.highlights import Interval
 from fpvedit.media import find_tools, probe
-from fpvedit.pipeline import render_replay
+from fpvedit.pipeline import render_replay, render_score_clip, score_clip_span
 from fpvedit.render import EncodeConfig, build_filter_graph
 from media_fixtures import ffmpeg_available, make_clip
 
@@ -82,3 +82,54 @@ def _frame(ffmpeg: str, path: Path, at: float) -> np.ndarray:
         capture_output=True,
     ).stdout
     return np.frombuffer(raw, dtype=np.uint8)
+
+
+def combo_between(start: float, end: float) -> Combo:
+    return Combo(
+        (
+            Trick(start, start + 0.5, "roll", 1.0, True, 250),
+            Trick(end - 0.5, end, "roll", 1.0, True, 250),
+        ),
+        1000,
+        "NICE!",
+        "57FF6B",
+    )
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "length", "expected"),
+    [
+        (10.0, 11.0, 100.0, (0.875, 15.875)),  # short: lead-in added, at least 15 s
+        (143.9, 165.4, 300.0, (141.9, 167.9)),  # fits as it is
+        (0.5, 2.0, 100.0, (0.0, 15.0)),  # at the start of the recording
+        (20.0, 80.0, 100.0, (52.5, 82.5)),  # too long: the end is kept
+        (1.0, 3.0, 8.0, (0.0, 8.0)),  # a recording shorter than a clip
+    ],
+)
+def test_score_clip_shows_the_combo_within_15_to_30_s(
+    start: float, end: float, length: float, expected: tuple[float, float]
+) -> None:
+    assert score_clip_span(combo_between(start, end), length) == pytest.approx(expected)
+
+
+def test_score_clip_is_vertical_and_reads_only_the_recording(tmp_path: Path) -> None:
+    tools = find_tools()
+    source = make_clip(
+        tmp_path / "flight.mp4", width=640, height=360, fps=30, seconds=3.0, audio=True
+    )
+    before = digest(source)
+    clip = tmp_path / "clip.mp4"
+    length = render_score_clip(tools, source, RUN, clip, force=False, encode=FAST)
+    assert digest(source) == before
+    info = probe(tools, clip)
+    assert (info.video.width, info.video.height) == (1080, 1920)
+    assert length == pytest.approx(3.0, abs=0.05)
+
+
+def test_no_combo_means_no_score_clip(tmp_path: Path) -> None:
+    tools = find_tools()
+    source = make_clip(tmp_path / "flight.mp4", width=320, height=180, fps=30, seconds=1.0)
+    with pytest.raises(InvalidInputError):
+        render_score_clip(
+            tools, source, ComboRun(1), tmp_path / "clip.mp4", force=False, encode=FAST
+        )
