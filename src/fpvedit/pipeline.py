@@ -16,7 +16,7 @@ import queue
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,7 +80,7 @@ from fpvedit.render import (
 )
 from fpvedit.source import AUTO, Source
 from fpvedit.taste import RatedShot, Ratings, Taste
-from fpvedit.tricks import name_measured
+from fpvedit.tricks import PATTERNS, TRIPPY, name_measured
 
 DEFAULT_MIN_STARS = 3  # shots rated below this are left out of a montage (can be added)
 
@@ -664,6 +664,9 @@ def keep_rated(
     )
 
 
+SPIN_LOOKS_S = (-0.5, 0.0, 0.5)  # where to read gravity around a slow lens spin
+
+
 def measure_turns(
     tools: Tools,
     plan: MontagePlan,
@@ -675,23 +678,47 @@ def measure_turns(
     """Measure each clip's fast turns with gravity (`attitude.py`, in its own process), then
     name the flips by what was measured and rate their shots again."""
     clips = [(c, c.cuts) for c in plan.clips if c.cuts is not None]
+    everything = (*plan.shots, *plan.candidates, *plan.left_out)
     wanted = []
+    spun: dict[int, set[float]] = {}
     for clip, cuts in clips:
         spans = attitude.fast_turns(cuts.signals.rotation, cuts.fps)
-        wanted.append((clip.info, attitude.anchor_times(spans, cuts.fps)))
+        # A slow spin about the lens is a trippy spin when the camera looks up and a
+        # tornado dive when it looks down: read gravity through each one too.
+        spins = {
+            round(m.time + offset, 2)
+            for shot in everything
+            if shot.clip == clip.index
+            for m in shot.moments
+            if m.trick == TRIPPY
+            for offset in SPIN_LOOKS_S
+            if m.time + offset >= 0
+        }
+        spun[clip.index] = spins
+        wanted.append((clip.info, sorted({*attitude.anchor_times(spans, cuts.fps), *spins})))
     if not any(times for _, times in wanted):
         return plan
     readings = attitude.read_gravity_in_process(
         tools, wanted, cache_dir=cache_dir, device=device, progress=progress
     )
     measured: dict[int, CutMap] = {}
+    looks: dict[int, Mapping[float, attitude.Gravity | None]] = {}
     for (clip, cuts), gravity in zip(clips, readings, strict=True):
         found = attitude.measure(cuts.signals.rotation, cuts.fps, gravity)
         signals = dataclasses.replace(cuts.signals, attitude=found)
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
+        looks[clip.index] = gravity
 
-    def named(moment: Moment, found: attitude.Attitude) -> Moment:
-        if moment.kind is not MomentKind.FLIP or moment.trick == "power loop":
+    def named(moment: Moment, found: attitude.Attitude, clip: int) -> Moment:
+        if moment.trick == TRIPPY:
+            # Every reading through the spin, so the moments of one spin share a name.
+            seen, near = looks.get(clip, {}), max(SPIN_LOOKS_S) * 2
+            times = (t for t in spun.get(clip, ()) if abs(t - moment.time) <= near)
+            ups = [u for t in times if (u := seen.get(t))]
+            if ups and attitude.looks_down(ups):
+                return dataclasses.replace(moment, trick="tornado dive")
+            return moment
+        if moment.kind is not MomentKind.FLIP or moment.trick in PATTERNS:
             return moment
         turn = found.turn_at(moment.time)
         if turn is None or not turn.checked:
@@ -706,7 +733,7 @@ def measure_turns(
             if cuts is None or found is None or shot.quality is None:
                 result.append(shot)
                 continue
-            moments = tuple(named(m, found) for m in shot.moments)
+            moments = tuple(named(m, found, shot.clip) for m in shot.moments)
             quality = rate_shot(
                 shot.start, shot.end, [(m.time, m.name) for m in moments], cuts.signals
             )

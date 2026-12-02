@@ -6,9 +6,11 @@ just before one stays usable) and re-arm churn are never usable. What remains is
 for *moments*:
 
 - flips and rolls: the camera turns 180 degrees or more within a second (a big flip,
-  330 degrees or more, counts extra); `tricks.py` names each one by its axis (back or
-  front flip, roll, yaw spin, doubles), and a slow full pitch turn away from any flip
-  is a power loop;
+  330 degrees or more, counts extra); `tricks.py` names each one by its axes (back or
+  front flip, roll, yaw spin, doubles, combos such as a rodeo flip, a corkscrew). Some
+  tricks are found by their shape instead: a slow full pitch turn away from any flip is
+  a power loop, quarter turns rocking back and forth are a tic-toc, and a slow steady
+  spin about the lens is a trippy spin;
 - spins and orbits: turning sustained over four seconds, well above the clip's usual
   level and at least ``spin_floor`` on average (a flip in calm flying also counts as
   one);
@@ -54,7 +56,14 @@ from fpvedit.measure import Measurements
 from fpvedit.motion import CONFIDENCE
 from fpvedit.osd import Throttle
 from fpvedit.rating import ClipSignals, Quality, rate_shot
-from fpvedit.tricks import TrickConfig, name_fast_turn, power_loop_frames
+from fpvedit.tricks import (
+    TRIPPY,
+    TrickConfig,
+    name_fast_turn,
+    power_loop_frames,
+    tic_toc_frames,
+    trippy_frames,
+)
 
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
@@ -237,9 +246,24 @@ def find_moments(
     loops[near_flip] = 0.0
     for index in _peaks(loops, TrickConfig().loop_deg, config.loop_gap_s, fps):
         moments.append(Moment(index / fps, MomentKind.FLIP, config.flip_weight, "power loop"))
+    # A tic-toc's quarter turns are too small to be flips, so it is a moment of its own.
+    for start, end in tic_toc_frames(motion.rotation, fps):
+        middle = (start + end) // 2
+        if usable[start:end].all():
+            moments.append(Moment(middle / fps, MomentKind.FLIP, config.flip_weight, "tic-toc"))
     spin = max(config.spin_floor, config.spin_factor * float(np.median(sustained[usable])))
     for index in _peaks(np.where(usable, sustained, 0.0), spin, config.spin_gap_s, fps):
         moments.append(Moment(index / fps, MomentKind.SPIN, config.spin_weight, "spin"))
+    # The turns of a trippy spin are the spin, so they take its name.
+    trippy = trippy_frames(motion.rotation, confidence, motion.divergence, fps) & usable
+    for k, moment in enumerate(moments):
+        index = min(round(moment.time * fps), len(trippy) - 1)
+        if trippy[index] and moment.trick in ("roll", "double roll", "yaw spin", "flip", "spin"):
+            moments[k] = dataclasses.replace(moment, trick=TRIPPY)
+    for start, end in runs(trippy):
+        if not any(start <= round(m.time * fps) < end for m in moments):
+            middle = (start + end) // 2
+            moments.append(Moment(middle / fps, MomentKind.SPIN, config.spin_weight, TRIPPY))
     close = max(config.pass_floor, float(np.quantile(approach[usable], config.pass_quantile)))
     baseline = rolling_median(approach, max(1, round(config.pass_baseline_s * fps)))
     sudden = usable & (approach - baseline >= config.pass_prominence)

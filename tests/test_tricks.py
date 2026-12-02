@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import numpy as np
 
-from fpvedit.tricks import name_fast_turn, name_turn, power_loop_frames
+from fpvedit.tricks import (
+    name_fast_turn,
+    name_turn,
+    power_loop_frames,
+    tic_toc_frames,
+    trippy_frames,
+)
 
 
 def test_turns_are_named_by_their_axis() -> None:
@@ -16,7 +22,27 @@ def test_turns_are_named_by_their_axis() -> None:
     assert name_turn(-50, -153, 91) == "yaw spin"  # opposite ways: a yaw spin
     assert name_turn(500, 10, 10) == "double back flip"
     assert name_turn(0, 300, 340) == "double roll"
-    assert name_turn(139, 239, 41) == "flip"  # mixed axes: no claim about which
+    assert name_turn(100, 120, 20) == "flip"  # mixed axes, neither enough: no claim
+
+
+def test_two_axes_turned_together_are_a_combo() -> None:
+    assert name_turn(150, -10, 140) == "rodeo flip"  # a back flip and a roll at once
+    assert name_turn(-150, 10, 140) == "hurricane flip"  # a front flip and a roll
+    assert name_turn(180, -200, 60) == "inverted yaw spin"  # a back flip and a yaw spin
+    assert name_turn(500, 10, 120) == "double back flip"  # a little roll is not a combo
+
+
+def test_three_rolls_in_a_row_are_a_corkscrew() -> None:
+    assert name_turn(0, 500, 600) == "corkscrew"
+    assert name_turn(0, 300, 340) == "double roll"
+
+
+def test_a_turn_is_named_without_the_turn_after_it() -> None:
+    fps = 30
+    rotation = np.zeros((90, 3))
+    rotation[30:45, 0] = 600  # a back flip ...
+    rotation[49:58, 1] = -500  # ... and a separate yaw a moment later
+    assert name_fast_turn(rotation, np.ones(90), 44, fps) == "back flip"
 
 
 def test_an_unsure_fit_keeps_the_plain_name() -> None:
@@ -39,3 +65,33 @@ def test_a_slow_full_pitch_turn_is_a_power_loop_a_fast_one_is_not() -> None:
     assert float(np.max(power_loop_frames(fast, usable, fps))) == 0
     usable[120] = False
     assert power_loop_frames(slow, usable, fps)[137] == 0  # not across unusable footage
+
+
+def rocking(signs: list[int], gap: int, fps: int = 30) -> np.ndarray:
+    """Quarter-ish rolls of 120 degrees in ``signs`` directions, ``gap`` frames apart."""
+    rotation = np.zeros((300, 3))
+    for k, sign in enumerate(signs):
+        start = 30 + k * (9 + gap)
+        rotation[start : start + 9, 2] = sign * 400
+    return rotation
+
+
+def test_rocking_back_and_forth_is_a_tic_toc() -> None:
+    assert len(tic_toc_frames(rocking([1, -1, 1], gap=9), 30)) == 1
+    assert tic_toc_frames(rocking([1, 1, 1], gap=9), 30) == []  # the same way: not rocking
+    assert tic_toc_frames(rocking([1, -1], gap=9), 30) == []  # two is not enough
+    assert tic_toc_frames(rocking([1, -1, 1], gap=60), 30) == []  # too far apart
+
+
+def test_a_slow_steady_spin_about_the_lens_with_nothing_closing_in_is_a_trippy_spin() -> None:
+    fps = 30
+    spin = np.zeros((150, 3))
+    spin[:, 2] = 130  # steady, about the lens axis
+    sure, still = np.ones(150), np.zeros(150)
+    assert trippy_frames(spin, sure, still, fps).any()
+    assert not trippy_frames(spin, sure, np.full(150, 2.0), fps).any()  # closing in fast
+    assert not trippy_frames(spin * 4, sure, still, fps).any()  # rolling fast
+    assert not trippy_frames(spin, sure * 0.3, still, fps).any()  # the fit was unsure
+    flip = np.zeros((150, 3))
+    flip[:, 0] = 130
+    assert not trippy_frames(flip, sure, still, fps).any()  # about another axis

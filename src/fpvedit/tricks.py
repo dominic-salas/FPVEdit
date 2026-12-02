@@ -16,6 +16,22 @@ full pitch turn away from any flip).
 When gravity measured a turn (`attitude.py`), `name_measured` names it from the quad's own
 axes and its real angle instead: whole turns by count ("double back flip"), part turns by
 how far they went ("half roll", "3/4 front flip").
+
+The names follow a trick dictionary of 93 freestyle tricks, each measured with these
+signals (`docs/tricks.md`). Besides single turns, the signals tell apart:
+
+- combos, one turn about two axes at once: a back flip with a roll (rodeo flip), a front
+  flip with a roll (hurricane flip), a back flip with a yaw spin (inverted yaw spin) and,
+  when gravity separates roll from yaw, a roll with a yaw spin (makita flip). Rubix cube
+  and laser flips measure the same as these, so they get the nearest of these names;
+- a corkscrew: three or more rolls in a row;
+- a tic-toc: three or more quarter turns rocking back and forth on one axis;
+- a trippy spin: a slow, steady spin about the lens axis with nothing coming closer (the
+  camera looks up into open sky or treetops). The same spin with the camera looking down
+  is a tornado dive; only gravity can tell the two apart (`pipeline.measure_turns`).
+
+Tricks defined by where the quad goes rather than how it turns (plain dives, wall rides,
+taps, perches, skids, gaps, orbits) are not named.
 """
 
 from __future__ import annotations
@@ -25,7 +41,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from fpvedit.attitude import Attitude, Turn
+from fpvedit.attitude import Attitude, AttitudeConfig, Turn, fast_turns
 
 FloatArray = NDArray[np.float64]
 
@@ -40,23 +56,83 @@ class TrickConfig:
     loop_s: float = 2.5
     loop_fast_deg: float = 180.0  # ... while no single second turns this far (not a flip)
     measured_dominant: float = 1.5  # with the up-tilt taken out, the axes separate better
+    # A combo: the second axis turned at least `combo_deg` and the first less than
+    # `combo_ratio` times as far (the dictionary's combos measured 1.05-3.0, its single
+    # flips and rolls 3.9 and more).
+    combo_deg: float = 120.0
+    combo_ratio: float = 3.5
+    corkscrew_deg: float = 700.0  # measured roll of three rolls in a row (a single ~250)
+    corkscrew_whole: int = 3  # ... or about this many rolls by gravity
+    # A tic-toc: at least `tic_toc_count` turns on one axis, each `tic_toc_deg` and
+    # rocking the other way from the last, at most `tic_toc_gap_s` apart.
+    tic_toc_deg: tuple[float, float] = (50.0, 160.0)
+    tic_toc_gap_s: float = 1.5
+    tic_toc_count: int = 3
+    # A trippy spin: over `trippy_window_s`, the lens axis turned `trippy_deg` or more,
+    # `trippy_share` times more than each other axis, steadily (at least
+    # `trippy_steady_rate` in `trippy_steady` of the frames, a median rate at most
+    # `trippy_max_rate`), with almost no approach (median |divergence| below
+    # `trippy_approach`) and a sure motion fit.
+    trippy_window_s: float = 2.5
+    trippy_deg: float = 300
+    trippy_share: float = 1.5
+    trippy_steady: float = 0.6
+    trippy_steady_rate: float = 40.0
+    trippy_max_rate: float = 300.0
+    trippy_approach: float = 0.8
+    trippy_confidence: float = 0.6
+
+
+# Names of a pattern found over several turns or a slow one, not of a single fast turn:
+# gravity measuring one of its turns does not rename it.
+TRIPPY = "trippy spin"
+PATTERNS = frozenset({"power loop", "tic-toc", TRIPPY})
+
+COMBOS = {
+    ("back flip", "roll"): "rodeo flip",
+    ("front flip", "roll"): "hurricane flip",
+    ("back flip", "yaw spin"): "inverted yaw spin",
+    ("roll", "yaw spin"): "makita flip",
+}
+
+
+def _lateral_kind(yaw: float, roll: float, config: TrickConfig) -> str:
+    """Whether a sideways turn is a roll or a yaw spin, from the camera's yaw and roll."""
+    small = min(abs(yaw), abs(roll)) < config.lateral_partner * max(abs(yaw), abs(roll))
+    # Without a partner axis the larger one decides; with one, the same direction is the
+    # up-tilt seen in a roll, the opposite direction a yaw spin.
+    is_roll = abs(roll) >= abs(yaw) if small else (yaw > 0) == (roll > 0)
+    return "roll" if is_roll else "yaw spin"
+
+
+def _combo(first: float, second: float, kinds: tuple[str, str], config: TrickConfig) -> str | None:
+    """The combo name for a turn of ``first`` and ``second`` degrees about two axes, if it
+    is one (``kinds``: the larger axis's name, then the smaller's)."""
+    if second < config.combo_deg or first >= config.combo_ratio * second:
+        return None
+    return COMBOS.get(kinds) or COMBOS.get((kinds[1], kinds[0]))
 
 
 def name_turn(pitch: float, yaw: float, roll: float, config: TrickConfig | None = None) -> str:
     """Name one fast turn from the net degrees it turned on each camera axis."""
     config = config or TrickConfig()
     lateral = float(np.hypot(yaw, roll))
+    flip = "back flip" if pitch > 0 else "front flip"
+    side = _lateral_kind(yaw, roll, config)
+    if abs(pitch) >= lateral:
+        combo = _combo(abs(pitch), lateral, (flip, side), config)
+    else:
+        combo = _combo(lateral, abs(pitch), (side, flip), config)
+    if combo is not None:
+        return combo
     if abs(pitch) >= config.dominant * lateral:
-        kind = "back flip" if pitch > 0 else "front flip"
-        return f"double {kind}" if abs(pitch) >= config.double_deg else kind
+        return f"double {flip}" if abs(pitch) >= config.double_deg else flip
     if lateral >= config.dominant * abs(pitch):
-        small = min(abs(yaw), abs(roll)) < config.lateral_partner * max(abs(yaw), abs(roll))
-        # Without a partner axis the larger one decides; with one, the same direction is
-        # the up-tilt seen in a roll, the opposite direction a yaw spin.
-        is_roll = abs(roll) >= abs(yaw) if small else (yaw > 0) == (roll > 0)
-        if is_roll:
-            return "double roll" if lateral >= config.double_deg else "roll"
-        return "yaw spin"
+        if side == "yaw spin":
+            return side
+        if lateral >= config.corkscrew_deg:
+            return "corkscrew"
+        return "double roll" if lateral >= config.double_deg else "roll"
     return "flip"  # pitch and a sideways turn together: the axis is unclear
 
 
@@ -69,16 +145,94 @@ def name_fast_turn(
 ) -> str:
     """Name the turn peaking at frame ``index`` of ``rotation`` (deg/s: pitch, yaw, roll).
 
-    When the motion fit was unsure through most of the turn (blur), or the axes mix, the
-    name stays a plain "flip".
+    The whole fast turn around ``index`` is named, and only it, so a combo or a corkscrew
+    that lasts two seconds gets one name and a turn just before or after does not mix in.
+    A peak outside any fast turn is named from the second around it. When the motion fit
+    was unsure through most of the turn (blur), or the axes mix, the name stays a plain
+    "flip".
     """
     config = config or TrickConfig()
     half = max(1, round(0.5 * fps))
     low, high = max(0, index - half), index + half
+    turn = low, high
+    for start, end in fast_turns(rotation, fps):
+        if start <= index < end:
+            low, high, turn = min(low, start), max(high, end), (start, end)
+            break
+    # The fit is judged over the second around the turn too: the fastest frames blur.
     if float(np.mean(confidence[low:high])) < config.min_confidence:
         return "flip"
-    pitch, yaw, roll = (rotation[low:high].sum(axis=0) / fps).tolist()
+    pitch, yaw, roll = (rotation[turn[0] : turn[1]].sum(axis=0) / fps).tolist()
     return name_turn(pitch, yaw, roll, config)
+
+
+def tic_toc_frames(
+    rotation: FloatArray, fps: float, config: TrickConfig | None = None
+) -> list[tuple[int, int]]:
+    """Frame spans [start, end) of tic-tocs: quarter turns rocking back and forth on one
+    axis (`TrickConfig`), from the first turn's start to the last one's end."""
+    config = config or TrickConfig()
+    low, high = config.tic_toc_deg
+    turns = []
+    rocking = AttitudeConfig(min_turn_deg=low)  # the usual fast turns need 90 degrees
+    for start, end in fast_turns(rotation, fps, rocking):
+        net = rotation[start:end].sum(axis=0) / fps
+        axis = int(np.argmax(np.abs(net)))
+        if low <= abs(net[axis]) <= high:
+            turns.append((start, end, axis, bool(net[axis] > 0)))
+    found: list[tuple[int, int]] = []
+    run: list[tuple[int, int, int, bool]] = []
+    for turn in turns:
+        rocks = (
+            bool(run)
+            and turn[2] == run[-1][2]
+            and turn[3] != run[-1][3]
+            and (turn[0] - run[-1][1]) / fps <= config.tic_toc_gap_s
+        )
+        if not rocks:
+            if len(run) >= config.tic_toc_count:
+                found.append((run[0][0], run[-1][1]))
+            run = []
+        run.append(turn)
+    if len(run) >= config.tic_toc_count:
+        found.append((run[0][0], run[-1][1]))
+    return found
+
+
+def trippy_frames(
+    rotation: FloatArray,
+    confidence: FloatArray,
+    divergence: FloatArray,
+    fps: float,
+    config: TrickConfig | None = None,
+) -> NDArray[np.bool_]:
+    """Per frame: whether it is inside a trippy spin (`TrickConfig`)."""
+    config = config or TrickConfig()
+    count = len(rotation)
+    width = max(2, round(config.trippy_window_s * fps))
+    result = np.zeros(count, dtype=bool)
+    if count < width:
+        return result
+    windows = np.lib.stride_tricks.sliding_window_view
+    net = windows(rotation, width, axis=0).sum(axis=2) / fps  # (count - width + 1, 3)
+    lens = np.abs(net[:, 2])
+    others = np.maximum(np.abs(net[:, 0]), np.abs(net[:, 1]))
+    rate = np.abs(rotation[:, 2])
+    steady = windows(rate >= config.trippy_steady_rate, width).mean(axis=1)
+    typical = np.median(windows(rate, width), axis=1)
+    approach = np.median(windows(np.abs(divergence), width), axis=1)
+    sure = windows(confidence, width).mean(axis=1)
+    spinning = (
+        (lens >= config.trippy_deg)
+        & (lens >= config.trippy_share * others)
+        & (steady >= config.trippy_steady)
+        & (typical <= config.trippy_max_rate)
+        & (approach < config.trippy_approach)
+        & (sure >= config.trippy_confidence)
+    )
+    for start in np.flatnonzero(spinning):
+        result[start : start + width] = True
+    return result
 
 
 def power_loop_frames(
@@ -118,14 +272,16 @@ def name_measured(turn: Turn, attitude: Attitude, config: TrickConfig | None = N
     """Name a turn that gravity checked, from the quad's axes and its measured angle."""
     config = config or TrickConfig()
     pitch, yaw, roll = attitude.body_axis(turn)
-    sizes = sorted(((abs(pitch), "pitch"), (abs(yaw), "yaw"), (abs(roll), "roll")), reverse=True)
-    (top, axis), (second, _) = sizes[0], sizes[1]
+    flip = "back flip" if pitch > 0 else "front flip"
+    sizes = sorted(((abs(pitch), flip), (abs(yaw), "yaw spin"), (abs(roll), "roll")), reverse=True)
+    (top, kind), (second, partner) = sizes[0], sizes[1]
+    combo = _combo(top * turn.flow_deg, second * turn.flow_deg, (kind, partner), config)
+    if combo is not None:
+        return combo
     if top < config.measured_dominant * second:
         kind = "flip"  # the axes mix: the kind is unclear
-    elif axis == "pitch":
-        kind = "back flip" if pitch > 0 else "front flip"
-    else:
-        kind = "roll" if axis == "roll" else "yaw spin"
+    if kind == "roll" and turn.degrees >= (config.corkscrew_whole - 0.25) * 360:
+        return "corkscrew"
     if turn.whole:
         return f"{COUNTS.get(turn.whole, f'{turn.whole}x ')}{kind}"
     quarters = round(turn.degrees / 90)

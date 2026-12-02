@@ -62,9 +62,14 @@ you are editing.
   second), spins and orbits, and sudden close passes, measured from the picture's motion.
   A short flight between two crashes can be a shot of its own; the moment just before a
   crash is kept, the impact is not.
-- **What it does not do**: it does not recognise named tricks or gates beyond these motion
-  patterns, and its star ratings are estimates, not judgements. You always have the final
-  say in the montage page.
+- **Trick names**: each flip or roll gets a name from the axes it turned about (back flip,
+  roll, yaw spin, combos such as a rodeo or hurricane flip, corkscrew, tic-toc, power loop,
+  trippy spin). [docs/tricks.md](docs/tricks.md) lists 93 freestyle tricks, what each looks
+  like on camera and which name the app gives it.
+- **What it does not do**: it does not recognise tricks the way a person does, or gates;
+  tricks defined by where the quad is (wall rides, taps, perches, orbits) are not named.
+  Its star ratings are estimates, not judgements. You always have the final say in the
+  montage page.
 
 ## Supported recordings
 
