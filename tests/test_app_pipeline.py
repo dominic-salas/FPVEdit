@@ -12,6 +12,7 @@ import pytest
 from fpvedit.errors import CancelledError
 from fpvedit.media import find_tools, probe, run_tool_with_progress
 from fpvedit.montage import Shot
+from fpvedit.pairing import Alignment, Pair
 from fpvedit.pipeline import (
     ClipJob,
     PipelineConfig,
@@ -20,6 +21,7 @@ from fpvedit.pipeline import (
     plan_in_worker,
     plan_montage,
     render_montage,
+    shown_from_camera,
 )
 from fpvedit.render import EncodeConfig
 from media_fixtures import Span, ffmpeg_available, make_flight, make_line_clips
@@ -135,6 +137,35 @@ def test_score_overlay_keeps_every_frame(clips: tuple[Path, Path], tmp_path: Pat
     rate = measured.video.nominal_rate
     assert rate is not None and measured.video.frame_count is not None
     assert length == pytest.approx(measured.video.frame_count / rate, abs=1e-6)
+
+
+def test_a_paired_goggle_recording_is_shown_from_its_camera_file(
+    clips: tuple[Path, Path], tmp_path: Path
+) -> None:
+    tools = find_tools()
+    infos = [probe(tools, clip) for clip in clips]
+    plan = plan_montage(tools, infos, config=FAST)
+    goggle, camera = plan.clips
+    pair = Pair(goggle.index, camera.index, Alignment(6.0, 0.9, 0.5))
+    inside, outside = Shot(goggle.index, 1, 5, 1.0, ()), Shot(goggle.index, 14, 18, 1.0, ())
+    moved = shown_from_camera(plan.clips, [inside, outside], [pair])
+    assert (moved[0].clip, moved[0].start, moved[0].end) == (camera.index, 7, 11)
+    assert moved[1] == outside  # past the end of the camera file: stays on the goggles
+    output = tmp_path / "paired.mp4"
+    length = render_montage(
+        tools,
+        plan.clips,
+        [inside, outside],
+        output,
+        force=False,
+        encode=FAST.encode,
+        score_overlay=True,
+        pairs=[pair],
+    )
+    measured = probe(tools, output, count_frames=True)
+    rate = measured.video.nominal_rate
+    assert rate is not None and measured.video.frame_count is not None
+    assert length == pytest.approx(8.0, abs=2 / float(rate))
 
 
 def test_cancelled_render_leaves_no_output(clips: tuple[Path, Path], tmp_path: Path) -> None:

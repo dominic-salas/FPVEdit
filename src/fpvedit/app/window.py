@@ -1410,6 +1410,7 @@ class MainWindow(QMainWindow):
                     music=music,
                     vertical=vertical,
                     score_overlay=score_overlay,
+                    pairs=plan.pairs,
                 ),
             )
             where = "the GPU (NVENC)" if used == NVENC else "the CPU"

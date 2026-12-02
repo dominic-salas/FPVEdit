@@ -62,7 +62,8 @@ from fpvedit.montage import (
     find_moments,
     pick_shots,
 )
-from fpvedit.overlay import VERTICAL, ass_filter, ass_for_segments
+from fpvedit.overlay import VERTICAL, ass_filter, ass_for_parts, ass_for_segments
+from fpvedit.pairing import Pair, Recording, pair_recordings, turning
 from fpvedit.picture import PictureConfig, decoded_size
 from fpvedit.rating import rate_shot
 from fpvedit.render import (
@@ -80,7 +81,7 @@ from fpvedit.render import (
     validate_output,
     with_fallback,
 )
-from fpvedit.source import AUTO, Source
+from fpvedit.source import AUTO, Source, SourceKind
 from fpvedit.taste import RatedShot, Ratings, Taste
 from fpvedit.tricks import PATTERNS, TRIPPY, name_measured
 
@@ -254,6 +255,8 @@ class MontagePlan:
     config: MontageConfig
     warnings: tuple[str, ...]
     left_out: tuple[Shot, ...] = ()  # shots rated below the minimum, offered to add back
+    # Goggle recordings rendered from the camera file filmed with them (`pairing.py`).
+    pairs: tuple[Pair, ...] = ()
 
     @property
     def footage_duration(self) -> float:
@@ -322,6 +325,7 @@ def run_montage(
                 encode=encode,
                 music=tracks,
                 vertical=vertical,
+                pairs=plan.pairs,
             ),
         )
         encoder = used.video_codec
@@ -412,6 +416,7 @@ def run_lines(
                 encode=encode,
                 music=tracks,
                 vertical=vertical,
+                pairs=plan.pairs,
             ),
         )
         encoder = used.video_codec
@@ -508,6 +513,16 @@ def combine_clips(
             clips.append(result.clip)
         candidates.extend(result.candidates)
     clips.sort(key=lambda clip: clip.index)
+    pairs = tuple(pair_recordings([r for clip in clips if (r := _recording(clip)) is not None]))
+    # A paired camera file is the goggle recording's better picture, not more shots.
+    shown = {pair.camera for pair in pairs}
+    candidates = [shot for shot in candidates if shot.clip not in shown]
+    for pair in pairs:
+        names = infos[pair.goggle].path.name, infos[pair.camera].path.name
+        notes.setdefault(pair.goggle, []).append(
+            f"{names[0]} is shown from {names[1]}, filmed on the same flight "
+            f"({pair.alignment.offset:+.2f} s)"
+        )
     return MontagePlan(
         infos=tuple(infos),
         clips=tuple(clips),
@@ -515,7 +530,52 @@ def combine_clips(
         shots=pick_shots(candidates, len(infos), config),
         config=config,
         warnings=tuple(note for index in sorted(notes) for note in notes[index]),
+        pairs=pairs,
     )
+
+
+def _recording(clip: Clip) -> Recording | None:
+    """What pairing needs from an analysed clip; None without measurements or a kind."""
+    if clip.cuts is None or clip.source is None:
+        return None
+    signals = clip.cuts.signals
+    try:
+        start: float | None = clip.info.path.stat().st_mtime - clip.analysed_duration
+    except OSError:
+        start = None
+    return Recording(
+        clip.index,
+        clip.source.kind is SourceKind.ACTION_CAM,
+        start,
+        clip.analysed_duration,
+        turning(signals.rotation),
+        signals.fps,
+    )
+
+
+def shown_from_camera(
+    clips: Sequence[Clip], shots: Sequence[Shot], pairs: Sequence[Pair]
+) -> list[Shot]:
+    """``shots`` with every shot of a paired goggle recording moved to its camera file,
+    where the camera filmed it; a shot the camera did not cover stays on the goggles."""
+    by_index = {clip.index: clip for clip in clips}
+    moved = []
+    for shot in shots:
+        pair = next((p for p in pairs if p.goggle == shot.clip), None)
+        camera = by_index.get(pair.camera) if pair is not None else None
+        if pair is None or camera is None:
+            moved.append(shot)
+            continue
+        offset = pair.alignment.offset
+        start, end = shot.start + offset, shot.end + offset
+        if start < 0 or end > camera.analysed_duration:
+            moved.append(shot)
+            continue
+        moments = tuple(dataclasses.replace(m, time=m.time + offset) for m in shot.moments)
+        moved.append(
+            dataclasses.replace(shot, clip=camera.index, start=start, end=end, moments=moments)
+        )
+    return moved
 
 
 def is_cached(tools: Tools, info: MediaInfo, cache_dir: Path, config: PipelineConfig) -> bool:
@@ -956,6 +1016,37 @@ def montage_parts(
     ]
 
 
+def _scored_parts(
+    clip: Clip,
+    segments: Sequence[Interval],
+    clips: Mapping[int, Clip],
+    pairs: Sequence[Pair],
+    runs: dict[int, ComboRun],
+) -> list[tuple[ComboRun, float, float]]:
+    """Each segment of a part with the combos it shows, on the timeline they were measured
+    on: a camera file's segment takes the score of the goggle recording it shows."""
+    parts = []
+    for segment in segments:
+        pair = next(
+            (
+                p
+                for p in pairs
+                if p.camera == clip.index
+                and p.alignment.offset <= segment.start
+                and segment.end <= p.alignment.offset + clips[p.goggle].analysed_duration
+            ),
+            None,
+        )
+        measured = clips[pair.goggle] if pair is not None else clip
+        shift = pair.alignment.offset if pair is not None else 0.0
+        if measured.cuts is None:
+            continue
+        if measured.index not in runs:
+            runs[measured.index] = score_combos(measured.cuts.signals, measured.cuts.usable)
+        parts.append((runs[measured.index], segment.start - shift, segment.end - shift))
+    return parts
+
+
 def render_montage(
     tools: Tools,
     clips: Sequence[Clip],
@@ -968,15 +1059,20 @@ def render_montage(
     music: Sequence[AudioFile] = (),
     vertical: bool = False,
     score_overlay: bool = False,
+    pairs: Sequence[Pair] = (),
 ) -> float:
     """Render ``shots`` in the order given to ``final`` and validate it; returns its duration.
 
     ``music`` tracks play one after another as the soundtrack, in place of the
     recordings' own sound (kept otherwise). ``vertical`` makes a 9:16 video for phones
     (`montage_fit`). ``score_overlay`` draws each recording's combo score over its shots
-    (`combo.py`, `overlay.py`)."""
+    (`combo.py`, `overlay.py`). Shots of a goggle recording in ``pairs`` are rendered from
+    its camera file (`shown_from_camera`)."""
     if not shots:
         raise InvalidInputError("no shots to render")
+    scored = {clip.index: clip for clip in clips}  # whose measurements give the score
+    runs: dict[int, ComboRun] = {}
+    shots = shown_from_camera(clips, shots, pairs)
     fit = montage_fit(clips, shots, vertical=vertical)
     parts = montage_parts(clips, shots)
     sizes = [_fitted_frames(clip, segments, fit) for clip, segments in parts]
@@ -991,11 +1087,10 @@ def render_montage(
                 part = work_dir / f"part{number:03d}.mp4"
                 sound = None if music else work_dir / f"part{number:03d}.wav"
                 drawn = None
-                if score_overlay and clip.cuts is not None:
+                if score_overlay:
                     script = work_dir / f"part{number:03d}.ass"
-                    run = score_combos(clip.cuts.signals, clip.cuts.usable)
-                    spans = [(s.start, s.end) for s in segments]
-                    script.write_text(ass_for_segments(run, spans, total=False), encoding="utf-8")
+                    shown = _scored_parts(clip, segments, scored, pairs, runs)
+                    script.write_text(ass_for_parts(shown, total=False), encoding="utf-8")
                     drawn = ass_filter(script)
                 render(
                     tools,

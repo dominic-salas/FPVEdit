@@ -54,6 +54,7 @@ from fpvedit.errors import FPVEditError
 from fpvedit.lines import Line, LineEnd
 from fpvedit.media import MUSIC_SUFFIXES, AudioFile, MediaInfo, Tools, probe_audio
 from fpvedit.montage import Moment, MomentKind, Shot
+from fpvedit.trickbook import PICKS
 
 THUMB_HEIGHT = 144  # grabbed once, drawn at timeline, list and panel sizes
 TRIM_STEPS = (-0.5, 0.5)
@@ -212,32 +213,8 @@ def describe(shot: Shot) -> str:
     return ", ".join(names) or "flying"
 
 
-# Names offered under "Other" for a trick the app named wrong.
-TRICK_NAMES = (
-    "back flip",
-    "front flip",
-    "double back flip",
-    "double front flip",
-    "roll",
-    "half roll",
-    "double roll",
-    "corkscrew",
-    "yaw spin",
-    "inverted yaw spin",
-    "rodeo flip",
-    "hurricane flip",
-    "makita flip",
-    "power loop",
-    "split-S",
-    "Matty flip",
-    "juicy flick",
-    "tic-toc",
-    "trippy spin",
-    "orbit",
-    "dive",
-    "tornado dive",
-    "not a trick",
-)
+# Names offered under "Other" for a trick the app named wrong: the trick book's list.
+TRICK_NAMES = PICKS
 
 
 def asked_about(shot: Shot) -> Moment | None:

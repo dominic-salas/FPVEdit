@@ -304,16 +304,29 @@ def ass_for_segments(
     """The overlay for a video made of ``segments`` (start, end seconds on the flight's
     timeline) played one after another: each event is cut to its segment and moved to
     where that segment lands in the video."""
+    return ass_for_parts([(run, low, high) for low, high in segments], total=total, config=config)
+
+
+def ass_for_parts(
+    parts: Sequence[tuple[ComboRun, float, float]],
+    *,
+    total: bool = True,
+    config: OverlayConfig | None = None,
+) -> str:
+    """`ass_for_segments` for segments that may come from different flights: each part is
+    (the flight's combos, start, end on that flight's timeline)."""
     config = config or OverlayConfig()
     styles = "\n".join(f"Style: {name},{FONT},{rest}" for name, rest in STYLES)
     header = HEADER.format(
         width=config.width, height=config.height, fields=STYLE_FIELDS, styles=styles
     )
     lines = [header.rstrip()]
-    events = flight_events(run, total=total, config=config)
+    events: dict[int, list[Event]] = {}
     offset = 0.0
-    for low, high in segments:
-        for event in events:
+    for run, low, high in parts:
+        if id(run) not in events:
+            events[id(run)] = flight_events(run, total=total, config=config)
+        for event in events[id(run)]:
             start, end = max(event.start, low), min(event.end, high)
             if end - start >= 0.01:
                 lines.append(
