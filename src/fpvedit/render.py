@@ -250,12 +250,17 @@ def build_filter_graph(
     ``fit.fill``: scaled to fill it, the middle kept).
     ``origin`` is the first frame's timestamp in seconds, for input that was seeked with
     ``-copyts`` (its first frame is then not the recording's).
-    ``overlay`` is a filter drawn on the finished frames (`overlay.ass_filter`).
+    ``overlay`` is a filter that draws on the frames (`overlay.ass_filter`): on the
+    recording's own picture, with square pixels, before it is scaled to ``fit`` (so the
+    text stays inside the picture and is no sharper than it), or on the finished frames
+    when ``fit.fill`` crops the picture.
     """
     if not intervals:
         raise ValueError("at least one interval is required")
     margin = BOUNDARY_FRAMES / float(rate)
     keep = "+".join(f"between(t,{i.start - margin:.6f},{i.end - margin:.6f})" for i in intervals)
+    drawn = f"{overlay}," if overlay else ""
+    early = fit is not None and not fit.fill
     if fit is None:
         # yuv420p H.264 needs even dimensions; uses the post-rotation size, so it is
         # safe for footage with rotation metadata.
@@ -264,6 +269,7 @@ def build_filter_graph(
         crop = (
             "scale=trunc(iw*sar/2)*2:ih,setsar=1,"  # square pixels first
             f"fps={fit.rate.numerator}/{fit.rate.denominator},"
+            + (drawn if early else "")
             + (
                 f"scale={fit.width}:{fit.height}:force_original_aspect_ratio=increase:"
                 "flags=lanczos,"
@@ -284,8 +290,8 @@ def build_filter_graph(
         f"setpts=N*{rate.denominator}/{rate.numerator}/TB,fps={rate.numerator}/{rate.denominator}"
     )
     start = "PTS-STARTPTS" if origin is None else f"PTS-{origin:.6f}/TB"
-    drawn = f"{overlay}," if overlay else ""
-    return f"[0:{video_index}]setpts={start},select='{keep}',{retime},{crop},{drawn}{colour}[v]"
+    late = "" if early else drawn
+    return f"[0:{video_index}]setpts={start},select='{keep}',{retime},{crop},{late}{colour}[v]"
 
 
 AUDIO_RATE = 48000

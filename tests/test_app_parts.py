@@ -361,7 +361,7 @@ def test_pilot_page_shows_the_best_line_only_when_there_is_one(tmp_path: Path) -
 
 def test_pilot_page_shows_the_best_combo_and_offers_its_replay(tmp_path: Path) -> None:
     from fpvedit.app.pilotpage import PilotPage
-    from fpvedit.combo import Combo, ComboRun, Trick
+    from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
     from fpvedit.history import FlightHistory
     from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
 
@@ -377,11 +377,13 @@ def test_pilot_page_shows_the_best_combo_and_offers_its_replay(tmp_path: Path) -
     assert not page._columns["combo"].isVisible()
     assert not page._replay.isVisible()
     roll = Trick(1.0, 1.5, "roll", 1.0, True, 250)
-    history.set_combos(flight, ComboRun(1, (Combo((roll, roll), 1000, "NICE!", "57FF6B"),)))
+    history.set_combos(
+        flight, ComboRun(COMBO_VERSION, (Combo((roll, roll), 1000, "NICE!", "57FF6B"),))
+    )
     page.refresh()
     assert page._columns["combo"].isVisible()
     assert page._stats["combo"].text() == "1,000"
-    assert "Roll x2" in page._combo_chain.text()
+    assert "Roll 250 x2" in page._combo_chain.text()
     assert "YOUR BEST" in page._combo_chain.text()
     assert page._replay.isVisible()
     asked: list[object] = []

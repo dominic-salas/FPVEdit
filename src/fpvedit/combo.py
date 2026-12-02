@@ -2,13 +2,12 @@
 rating word per chain, in the spirit of skateboarding games.
 
 A trick is a fast turn (named by `tricks.py`, or by gravity when `attitude.py` measured
-it), a power loop, a tic-toc, a trippy spin or a close pass. Tricks that follow each other
-within ``link_gap_s`` with no reset between them (hovering, cruising with nothing turning,
-lost footage) form one combo. A combo is worth the sum of its tricks times how many there
-are, up to ``max_multiplier``. Close passes add to a combo but never make one alone. A
-crash before the next trick bails it and it scores nothing. The same trick is worth less
-each time it comes back in a flight, so variety pays, and a trick flown as one
-smooth rotation earns a bonus.
+it), a power loop, a tic-toc or a trippy spin. Close passes are left out: the approach
+signal fires too often to score. Tricks that follow each other within ``link_gap_s`` with
+no reset between them (hovering, cruising with nothing turning, lost footage) form one
+combo. A trick's points come from its name alone, so every back flip is worth the same and
+the tally on screen adds up; a combo is worth that tally times how many tricks it has, up
+to ``MAX_MULTIPLIER``. A crash before the next trick bails it and it scores nothing.
 
 Every number here comes from the motion the analysis measured, so the same recording
 always gives the same score. The names are descriptions of the rotation (`tricks.py`), not
@@ -24,7 +23,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from fpvedit.attitude import fast_turns
-from fpvedit.flight import rolling_median, runs
+from fpvedit.flight import runs
 from fpvedit.rating import ClipSignals
 from fpvedit.tricks import (
     TRIPPY,
@@ -39,7 +38,7 @@ from fpvedit.tricks import (
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 
-COMBO_VERSION = 1
+COMBO_VERSION = 2
 # Points for a turn by how many whole turns it went: half, full, one and a half, double...
 SIZE_POINTS = ((0.5, 100), (1.0, 250), (1.5, 400), (2.0, 600), (2.5, 900), (3.0, 1200))
 # Tricks whose points do not come from their size.
@@ -48,7 +47,6 @@ FIXED_POINTS = {
     "tic-toc": 300,
     TRIPPY: 350,
     "tornado dive": 450,
-    "close pass": 150,
 }
 # Two axes at once, or rolls strung together, are worth more than a plain turn that size.
 STYLE_BONUS = {
@@ -67,6 +65,7 @@ WORDS = (
     (None, "INSANE!!", "FF2D95"),
 )
 BAIL = "BAIL!"
+MAX_MULTIPLIER = 10  # a combo's points are its tricks' sum times at most this
 
 
 @dataclass(frozen=True)
@@ -77,17 +76,9 @@ class ComboConfig:
     idle_speed: float = 0.12  # picture widths/s
     full_turn_deg: float = 240.0  # what a full flip measures from the picture (blur)
     min_turns: float = 0.5  # smaller turns are not tricks
-    repeat_values: tuple[float, ...] = (1.0, 0.75, 0.5, 0.25)  # the same trick again
-    clean_bonus: float = 0.25
     clean_dip: float = 0.5  # a turn whose rate falls below this share of its peak ...
     clean_rise: float = 0.8  # ... and rises again above this share is not clean
     bail_after_s: float = 2.5  # a crash this soon after a combo's last trick bails it
-    pass_floor: float = 1.0  # close pass: approach rate (1/s) above this ...
-    pass_quantile: float = 0.95  # ... and above this quantile of the flight ...
-    pass_prominence: float = 0.75  # ... and this far above the median over ...
-    pass_baseline_s: float = 4.0  # ... this long around it
-    pass_gap_s: float = 1.5
-    max_multiplier: int = 10  # a combo's points are its tricks' sum times at most this
 
 
 @dataclass(frozen=True)
@@ -97,7 +88,7 @@ class Trick:
     name: str
     turns: float  # how many whole turns (0 for tricks scored by kind)
     clean: bool
-    points: int  # after repeats and the clean bonus
+    points: int  # the same for every trick of the same name
 
 
 @dataclass(frozen=True)
@@ -117,17 +108,25 @@ class Combo:
         return self.tricks[-1].end
 
     @property
-    def chain(self) -> str:
-        """The tricks in order, repeats grouped: "Back flip x3 + Roll x2"."""
-        parts: list[tuple[str, int]] = []
+    def tally(self) -> tuple[tuple[str, int, int], ...]:
+        """Each trick once, in the order first landed: (name, points each, how many)."""
+        found: dict[str, tuple[int, int]] = {}
         for trick in self.tricks:
-            if parts and parts[-1][0] == trick.name:
-                parts[-1] = (trick.name, parts[-1][1] + 1)
-            else:
-                parts.append((trick.name, 1))
+            points, count = found.get(trick.name, (trick.points, 0))
+            found[trick.name] = (points, count + 1)
+        return tuple((name, points, count) for name, (points, count) in found.items())
+
+    @property
+    def chain(self) -> str:
+        """The tally as text: "Back flip 250 x3 + Yaw spin 250"."""
         return " + ".join(
-            f"{title(name)} x{count}" if count > 1 else title(name) for name, count in parts
+            f"{title(name)} {points:,}" + (f" x{count}" if count > 1 else "")
+            for name, points, count in self.tally
         )
+
+    @property
+    def multiplier(self) -> int:
+        return min(len(self.tricks), MAX_MULTIPLIER)
 
 
 @dataclass(frozen=True)
@@ -246,26 +245,35 @@ def find_tricks(
         if not taken[start:end].any():
             found.append((start / fps, end / fps, "power loop", 0.0, True))
             taken[start:end] = True
-    approach = np.nan_to_num(signals.approach)
-    if usable.any():
-        # As the montage finds them: fast, and sudden against the flying around it.
-        close = max(config.pass_floor, float(np.quantile(approach[usable], config.pass_quantile)))
-        baseline = rolling_median(approach, max(1, round(config.pass_baseline_s * fps)))
-        sudden = usable & ~taken & (approach - baseline >= config.pass_prominence)
-        sudden &= approach >= close
-        gap = max(1, round(config.pass_gap_s * fps))
-        for start, end in runs(sudden):
-            index = start + int(np.argmax(approach[start:end]))
-            time = index / fps
-            if not found or all(abs(time - f[0]) * fps >= gap for f in found):
-                found.append((time - 0.25, time + 0.25, "close pass", 0.0, True))
     return sorted(found)
 
 
-def _points(name: str, turns: float) -> int:
+_SIZES = {"double": 2.0, "triple": 3.0, "half": 0.5, "quarter": 0.25, "3/4": 0.75}
+
+
+def name_turns(name: str) -> float:
+    """How many whole turns a trick's name says: "double back flip" 2, "1 1/2 rolls" 1.5."""
+    words = name.split()
+    first = words[0] if words else ""
+    if first in _SIZES:
+        return _SIZES[first]
+    if first.endswith("x") and first[:-1].isdigit():
+        return float(first[:-1])
+    if first.isdigit() and len(words) > 1 and "/" in words[1]:
+        top, bottom = words[1].split("/")
+        return int(first) + int(top) / int(bottom)
+    return 1.0
+
+
+def trick_points(name: str) -> int:
+    """A trick's points, from its name alone, so every trick of one name is worth the
+    same and the tally on screen adds up."""
     if name in FIXED_POINTS:
         return FIXED_POINTS[name]
-    return round(size_points(turns) * STYLE_BONUS.get(name, 1.0))
+    base = name
+    for size in (*_SIZES, "1x", "2x", "3x", "4x"):
+        base = base.removeprefix(f"{size} ")
+    return round(size_points(name_turns(name)) * STYLE_BONUS.get(base, 1.0))
 
 
 def _reset_between(
@@ -292,14 +300,10 @@ def score_combos(
     """The combos of one recording, in time order."""
     config = config or ComboConfig()
     found = find_tricks(signals, usable, config)
-    seen: dict[str, int] = {}
-    tricks: list[Trick] = []
-    for start, end, name, turns, clean in found:
-        count = seen.get(name, 0)
-        seen[name] = count + 1
-        repeat = config.repeat_values[min(count, len(config.repeat_values) - 1)]
-        value = _points(name, turns) * repeat * (1.0 + config.clean_bonus * clean)
-        tricks.append(Trick(start, end, name, turns, clean, round(value)))
+    tricks = [
+        Trick(start, end, name, turns, clean, trick_points(name))
+        for start, end, name, turns, clean in found
+    ]
     groups: list[list[Trick]] = []
     for trick in tricks:
         last = groups[-1][-1] if groups else None
@@ -315,11 +319,9 @@ def score_combos(
             groups.append([trick])
     combos = []
     for group in groups:
-        if all(t.name == "close pass" for t in group):
-            continue  # passes add to a combo but do not make one on their own
         end = group[-1].end
         bailed = any(group[0].start <= c <= end + config.bail_after_s for c in signals.crashes)
-        multiplier = min(len(group), config.max_multiplier)
+        multiplier = min(len(group), MAX_MULTIPLIER)
         points = 0 if bailed else sum(t.points for t in group) * multiplier
         word, colour = (BAIL, "FF3B3B") if bailed else word_for(points)
         combos.append(Combo(tuple(group), points, word, colour, bailed))

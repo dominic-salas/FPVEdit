@@ -106,6 +106,7 @@ from fpvedit.render import (
     with_fallback,
 )
 from fpvedit.scoring import score_flight
+from fpvedit.trickbook import checks, renamed, renamer
 
 VIDEO_SUFFIXES = (".ts", ".mp4")
 OUTPUT_MARKERS = (
@@ -781,12 +782,18 @@ class MainWindow(QMainWindow):
         except (OSError, sqlite3.Error) as error:
             logging.getLogger("fpvedit.app").warning("could not save flight scores: %s", error)
 
+    def _shown_names(self) -> Callable[[str], str]:
+        """Trick names as the overlay shows them: each one's own once the pilot's answers
+        confirmed it, else its family word (`trickbook.py`)."""
+        return renamer(checks(self._review.ratings.name_answers()))
+
     def _make_replay(self, flight: Flight, *, clip: bool) -> None:
         """Save the flight's replay (the whole recording with its combo score over it), or
         with ``clip`` its score clip (the best combo, vertical)."""
         run = flight.combo_run
         if self._busy() or run is None or not flight.source or (clip and run.best is None):
             return
+        run = renamed(run, self._shown_names())
         source = Path(flight.source)
         if not source.is_file():
             QMessageBox.warning(
@@ -1381,6 +1388,7 @@ class MainWindow(QMainWindow):
         plan, shots = self._plan, self._shots.shots
         tools, force, device, vertical = self._tools, self._force, choice.encoder, choice.vertical
         score_overlay = choice.score_overlay
+        names = self._shown_names()
         try:
             final = resolve_output_path(
                 [info.path for info in plan.infos],
@@ -1411,6 +1419,7 @@ class MainWindow(QMainWindow):
                     vertical=vertical,
                     score_overlay=score_overlay,
                     pairs=plan.pairs,
+                    names=names,
                 ),
             )
             where = "the GPU (NVENC)" if used == NVENC else "the CPU"

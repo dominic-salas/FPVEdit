@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from fpvedit.combo import Combo, ComboRun, Trick
+from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
 from fpvedit.history import FlightHistory
 from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
 from fpvedit.trickbook import (
@@ -79,7 +79,9 @@ def test_wrong_answers_hold_a_name_back_and_a_pick_checks_only_the_shown_name() 
 
 
 def test_renaming_keeps_the_points() -> None:
-    run = ComboRun(1, (Combo((Trick(1, 2, "rodeo flip", 1, True, 400),), 400, "OK!", "x"),))
+    run = ComboRun(
+        COMBO_VERSION, (Combo((Trick(1, 2, "rodeo flip", 1, True, 400),), 400, "OK!", "x"),)
+    )
     shown = renamed(run, renamer({}))
     assert shown.combos[0].tricks[0].name == "flip"
     assert shown.combos[0].points == 400
@@ -94,8 +96,8 @@ def test_sightings_count_each_trick_and_keep_the_best(tmp_path: Path) -> None:
     history.record([(p, good) for p in paths])
     low = Trick(1, 2, "roll", 1, True, 250)
     high = Trick(5, 6, "double roll", 2, True, 600)
-    history.set_combos(paths[0], ComboRun(1, (Combo((low,), 250, "OK!", "x"),)))
-    history.set_combos(paths[1], ComboRun(1, (Combo((high, low), 1700, "NICE!", "x"),)))
+    history.set_combos(paths[0], ComboRun(COMBO_VERSION, (Combo((low,), 250, "OK!", "x"),)))
+    history.set_combos(paths[1], ComboRun(COMBO_VERSION, (Combo((high, low), 1700, "NICE!", "x"),)))
     seen = sightings(history.flights())
     assert seen["roll"].count == 3
     assert seen["roll"].trick == high

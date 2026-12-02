@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from fpvedit.badges import CHALLENGES, challenge_done, earned, recap, weekly_challenge
-from fpvedit.combo import Combo, ComboRun, Trick
+from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
 from fpvedit.history import FlightHistory
 from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
 
@@ -16,7 +16,7 @@ DOUBLE = Trick(2.0, 3.0, "double back flip", 2.0, True, 750)
 
 
 def combo(*tricks: Trick, points: int = 500, bailed: bool = False) -> ComboRun:
-    return ComboRun(1, (Combo(tricks, points, "NICE!", "57FF6B", bailed),))
+    return ComboRun(COMBO_VERSION, (Combo(tricks, points, "NICE!", "57FF6B", bailed),))
 
 
 def saved(
@@ -55,7 +55,7 @@ def test_a_bailed_combo_earns_nothing(tmp_path: Path) -> None:
 
 
 def test_ten_scored_flights_earn_a_badge(tmp_path: Path) -> None:
-    history = saved(tmp_path, [ComboRun(1)] * 10)
+    history = saved(tmp_path, [ComboRun(COMBO_VERSION)] * 10)
     assert [e.badge.key for e in earned(history.flights())] == ["ten"]
 
 
@@ -75,7 +75,10 @@ def test_only_a_flight_from_this_week_meets_the_challenge(tmp_path: Path) -> Non
     # Find a flight that meets this week's challenge, whatever it is.
     candidates = [
         combo(ROLL, ROLL, ROLL, ROLL, ROLL, points=2000),
-        ComboRun(1, (Combo((Trick(1, 2, "power loop", 0, True, 300), ROLL), 600, "NICE!", "x"),)),
+        ComboRun(
+            COMBO_VERSION,
+            (Combo((Trick(1, 2, "power loop", 0, True, 300), ROLL), 600, "NICE!", "x"),),
+        ),
         combo(Trick(1, 1.5, "back flip", 1, True, 250), ROLL, ROLL, ROLL, points=2000),
     ]
     history = saved(tmp_path, candidates, today=today)

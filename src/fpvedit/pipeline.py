@@ -62,9 +62,23 @@ from fpvedit.montage import (
     find_moments,
     pick_shots,
 )
-from fpvedit.overlay import VERTICAL, ass_filter, ass_for_parts, ass_for_segments
+from fpvedit.overlay import (
+    VERTICAL,
+    OverlayConfig,
+    ass_filter,
+    ass_for_parts,
+    ass_for_segments,
+    canvas_for,
+)
 from fpvedit.pairing import Pair, Recording, pair_recordings, turning
-from fpvedit.picture import PictureConfig, decoded_size
+from fpvedit.picture import (
+    PictureConfig,
+    decoded_size,
+    detect_active_area,
+    sample_frames,
+    sample_size,
+    scale_area,
+)
 from fpvedit.rating import rate_shot
 from fpvedit.render import (
     EncodeConfig,
@@ -83,6 +97,7 @@ from fpvedit.render import (
 )
 from fpvedit.source import AUTO, Source, SourceKind
 from fpvedit.taste import RatedShot, Ratings, Taste
+from fpvedit.trickbook import renamed
 from fpvedit.tricks import PATTERNS, TRIPPY, name_measured
 
 DEFAULT_MIN_STARS = 3  # shots rated below this are left out of a montage (can be added)
@@ -1022,6 +1037,7 @@ def _scored_parts(
     clips: Mapping[int, Clip],
     pairs: Sequence[Pair],
     runs: dict[int, ComboRun],
+    names: Callable[[str], str] | None = None,
 ) -> list[tuple[ComboRun, float, float]]:
     """Each segment of a part with the combos it shows, on the timeline they were measured
     on: a camera file's segment takes the score of the goggle recording it shows."""
@@ -1042,7 +1058,8 @@ def _scored_parts(
         if measured.cuts is None:
             continue
         if measured.index not in runs:
-            runs[measured.index] = score_combos(measured.cuts.signals, measured.cuts.usable)
+            run = score_combos(measured.cuts.signals, measured.cuts.usable)
+            runs[measured.index] = renamed(run, names) if names is not None else run
         parts.append((runs[measured.index], segment.start - shift, segment.end - shift))
     return parts
 
@@ -1060,6 +1077,7 @@ def render_montage(
     vertical: bool = False,
     score_overlay: bool = False,
     pairs: Sequence[Pair] = (),
+    names: Callable[[str], str] | None = None,
 ) -> float:
     """Render ``shots`` in the order given to ``final`` and validate it; returns its duration.
 
@@ -1067,11 +1085,13 @@ def render_montage(
     recordings' own sound (kept otherwise). ``vertical`` makes a 9:16 video for phones
     (`montage_fit`). ``score_overlay`` draws each recording's combo score over its shots
     (`combo.py`, `overlay.py`). Shots of a goggle recording in ``pairs`` are rendered from
-    its camera file (`shown_from_camera`)."""
+    its camera file (`shown_from_camera`). ``names`` gives the name the overlay shows for
+    each trick (`trickbook.renamer`)."""
     if not shots:
         raise InvalidInputError("no shots to render")
     scored = {clip.index: clip for clip in clips}  # whose measurements give the score
     runs: dict[int, ComboRun] = {}
+    canvases: dict[int, OverlayConfig] = {}
     shots = shown_from_camera(clips, shots, pairs)
     fit = montage_fit(clips, shots, vertical=vertical)
     parts = montage_parts(clips, shots)
@@ -1089,8 +1109,15 @@ def render_montage(
                 drawn = None
                 if score_overlay:
                     script = work_dir / f"part{number:03d}.ass"
-                    shown = _scored_parts(clip, segments, scored, pairs, runs)
-                    script.write_text(ass_for_parts(shown, total=False), encoding="utf-8")
+                    shown = _scored_parts(clip, segments, scored, pairs, runs, names)
+                    if clip.index not in canvases:
+                        canvases[clip.index] = (
+                            VERTICAL if fit.fill else overlay_canvas(tools, clip.info)
+                        )
+                    canvas = canvases[clip.index]
+                    script.write_text(
+                        ass_for_parts(shown, total=False, config=canvas), encoding="utf-8"
+                    )
                     drawn = ass_filter(script)
                 render(
                     tools,
@@ -1177,6 +1204,20 @@ def _display_size(info: MediaInfo) -> tuple[int, int]:
     if info.video.rotation % 180 == 90:
         return width, round(height * aspect)
     return round(width * aspect), height
+
+
+def overlay_canvas(tools: Tools, info: MediaInfo) -> OverlayConfig:
+    """The score overlay's canvas for ``info``: the frame's shape, with the picture found
+    inside any black bars, so nothing is drawn on the bars."""
+    full = decoded_size(info)
+    canvas = canvas_for(*_display_size(info))
+    shown = sample_size(info)
+    area = scale_area(detect_active_area(sample_frames(tools, info), shown), shown, full)
+    if (area.width, area.height) == full:
+        return canvas
+    sx, sy = canvas.width / full[0], canvas.height / full[1]
+    box = (round(area.x * sx), round(area.y * sy), round(area.width * sx), round(area.height * sy))
+    return dataclasses.replace(canvas, area=box)
 
 
 def _fitted_frames(clip: Clip, segments: Sequence[Interval], fit: Fit) -> int:
@@ -1339,13 +1380,14 @@ def render_replay(
     info = probe(tools, source)
     times = frame_times(tools, info)
     end = _recording_end(info, times)
+    canvas = overlay_canvas(tools, info)
     return _render_scored(
         tools,
         info,
         times,
         (0.0, end),
         final,
-        lambda spans: ass_for_segments(scores, spans),
+        lambda spans: ass_for_segments(scores, spans, config=canvas),
         force=force,
         encode=encode,
         progress=progress,

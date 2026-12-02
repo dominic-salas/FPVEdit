@@ -1,10 +1,13 @@
 """The combo score drawn over a flight: an ASS subtitle script that FFmpeg's ``ass`` filter
 (libass, in the bundled FFmpeg) burns into the picture, so no new dependency.
 
-Each trick's name pops in big as it starts, its points fly up as it lands, the combo's
-chain and running points build along the bottom, and when the combo ends its rating word
-slams in over a spinning starburst while the points bank into the flight total in the
-corner. A bailed combo shakes and drops in red. It is meant to be loud.
+A trick's name pops in as it lands, above the combo's running points ("1,000  x4") and
+its tally ("Back flip 250 x3 + Yaw spin 250"), all along the bottom. A long tally first
+shrinks, then wraps onto more lines, and lines past the bottom are cut off. When a combo
+ends, its rating word and points show small in the top corner and fade, and the flight
+total there counts up. The script is drawn on the recording's own picture before it is
+scaled (`render.build_filter_graph`), so the text stays inside a 4:3 picture and is as
+soft as the footage around it.
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from fpvedit.combo import Combo, ComboRun, Trick, shorten_chain, title
+from fpvedit.combo import Combo, ComboRun, title
 
 FONT = "Instrument Sans"
 FONTS = Path(__file__).parent / "app" / "fonts"
@@ -24,17 +27,30 @@ TRICK_COLOURS = ("FF2D95", "FFE135", "57FF6B", "7CF2FF", "FF7A1A", "B36BFF")
 
 @dataclass(frozen=True)
 class OverlayConfig:
-    lead_s: float = 0.15  # a trick's name shows this long before the turn starts
-    name_hold_s: float = 1.1  # ... and stays this long after it ends
-    word_delay_s: float = 0.25  # after a combo's last trick
-    word_hold_s: float = 1.8
+    name_hold_s: float = 1.1  # a trick's name shows this long after it lands
+    tally_hold_s: float = 1.2  # the points and tally stay this long after a combo ends
+    result_delay_s: float = 0.3  # the rating word shows in the corner this long after
+    result_hold_s: float = 2.8  # ... and fades out over this long
     count_steps: int = 12  # the flight total rolls up in this many steps
-    # The script's own canvas, the video's shape; libass scales it to the video's size.
+    # The script's own canvas, the picture's shape; libass scales it to the picture.
     width: int = 1920
     height: int = 1080
+    # The picture inside the canvas (x, y, width, height), when black bars surround it;
+    # nothing is drawn outside it.
+    area: tuple[int, int, int, int] | None = None
+
+    @property
+    def box(self) -> tuple[int, int, int, int]:
+        return self.area or (0, 0, self.width, self.height)
 
 
 VERTICAL = OverlayConfig(width=1080, height=1920)
+
+
+def canvas_for(width: int, height: int) -> OverlayConfig:
+    """The canvas for a picture of ``width`` x ``height`` square pixels: 1080 high, as
+    wide as the picture's shape."""
+    return OverlayConfig(width=max(1, round(1080 * width / max(1, height))), height=1080)
 
 
 def _time(seconds: float) -> str:
@@ -59,45 +75,25 @@ def _points(value: int) -> str:
     return f"{value:,}"
 
 
-def starburst(points: int = 14, outer: float = 330.0, inner: float = 170.0) -> str:
-    """An ASS vector drawing of a spiky star centred on (0, 0)."""
-    corners = []
-    for k in range(points * 2):
-        radius = outer if k % 2 == 0 else inner
-        angle = math.pi * k / points
-        corners.append((round(radius * math.cos(angle)), round(radius * math.sin(angle))))
-    (x0, y0), rest = corners[0], corners[1:]
-    return f"m {x0} {y0} l " + " ".join(f"{x} {y}" for x, y in rest)
-
-
 # Name, then everything after the font: size, colours (primary, secondary, outline, shadow),
 # bold, italic, underline, strike, scale x/y, spacing, angle, border style, outline, shadow,
 # alignment, margins (left, right, vertical), encoding.
 STYLES = (
     (
         "Trick",
-        "104,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,2,0,1,8,7,5,40,40,40,1",
-    ),
-    (
-        "Gain",
-        "70,&H0035E1FF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,6,5,5,40,40,40,1",
-    ),
-    (
-        "Chain",
-        "60,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,1,0,1,5,4,2,80,80,70,1",
+        "54,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,5,4,2,40,40,40,1",
     ),
     (
         "Combo",
-        "84,&H0035E1FF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,2,0,1,7,6,2,80,80,128,1",
+        "64,&H0035E1FF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,2,0,1,5,4,2,40,40,40,1",
     ),
     (
-        "Word",
-        "210,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,6,0,1,12,10,5,40,40,40,1",
+        "Chain",
+        "44,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,1,0,1,4,3,8,40,40,40,1",
     ),
-    ("Burst", "20,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1"),
     (
         "Total",
-        "58,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,2,0,1,6,4,9,60,60,50,1",
+        "52,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,2,0,1,5,3,9,50,50,40,1",
     ),
 )
 STYLE_FIELDS = ", ".join(
@@ -142,7 +138,11 @@ Format: {fields}
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
-SKEW = r"\fax-0.18"  # a forward lean on every word
+SKEW = r"\fax-0.12"  # a forward lean on every word
+SOFT = r"\blur0.7"  # as soft as the footage, not crisper than it
+CHAIN_EM = 0.5  # about how wide one letter of the tally is, in font sizes
+CHAIN_SIZES = (44, 28)  # the tally's largest and smallest font size
+BAIL_COLOUR = "FF3B3B"
 
 
 @dataclass(frozen=True)
@@ -154,112 +154,106 @@ class Event:
     text: str
 
 
-def _event(layer: int, start: float, end: float, style: str, text: str) -> Event:
-    return Event(layer, start, end, style, text)
+def fit_chain(chain: str, width: float) -> tuple[int, str]:
+    """The font size and text (lines split by ``\\N``) for a tally ``width`` wide: one
+    line, shrinking down to the smallest size, then more lines at that size."""
+    largest, smallest = CHAIN_SIZES
+    size = min(largest, int(width / (CHAIN_EM * max(1, len(chain)))))
+    if size >= smallest:
+        return size, _escape(chain)
+    letters = max(1, int(width / (CHAIN_EM * smallest)))
+    lines: list[str] = []
+    for part in chain.split(" + "):
+        if lines and len(lines[-1]) + 3 + len(part) <= letters:
+            lines[-1] += " + " + part
+        else:
+            lines.append(part if not lines else "+ " + part)
+    return smallest, r"\N".join(_escape(line) for line in lines)
 
 
-CHAIN_CHAR_PX = 30  # about how wide one letter of the chain is on the canvas
+def _layout(config: OverlayConfig) -> tuple[int, int, int, int]:
+    """Where things go: the middle, the tally's top, the points' and the name's bottoms."""
+    x, y, width, height = config.box
+    tally = y + round(height * 0.865)
+    return x + width // 2, tally, tally - 10, tally - 86
 
 
-def _trick_events(trick: Trick, index: int, until: float, config: OverlayConfig) -> list[Event]:
-    start = trick.start - config.lead_s
-    end = min(trick.end + config.name_hold_s, until)
-    if end <= start:
-        return []
-    colour = TRICK_COLOURS[index % len(TRICK_COLOURS)]
-    name = _escape(title(trick.name).upper())
-    x = config.width // 2 + (60 if index % 2 else -60)
-    y = round(config.height * 0.28)
-    pop = (
-        rf"\pos({x},{y}){SKEW}\frz{-9 if index % 2 else 9}\fscx15\fscy15"
-        r"\t(0,110,\fscx140\fscy140\frz0)\t(110,230,\fscx100\fscy100)\fad(0,220)"
-    )
-    glow = rf"{{{pop}\bord22\blur14\3c{_colour(colour)}\1a&HFF&\shad0}}"
-    crisp = rf"{{{pop}\3c{_colour(colour)}\1c&HFFFFFF&}}"
-    events = [
-        _event(1, start, end, "Trick", glow + name),
-        _event(2, start, end, "Trick", crisp + name),
-    ]
-    landed = trick.end
-    gain = f"+{_points(trick.points)}" + (" CLEAN" if trick.clean and trick.turns else "")
-    fly = (
-        rf"{{\move({x},{y + 190},{x},{y + 115},0,500){SKEW}\fscx40\fscy40"
-        r"\t(0,120,\fscx115\fscy115)\t(120,240,\fscx100\fscy100)\fad(0,300)}"
-    )
-    events.append(_event(3, landed, landed + 0.9, "Gain", fly + gain))
+def _combo_events(combo: Combo, config: OverlayConfig) -> list[Event]:
+    events: list[Event] = []
+    tricks = combo.tricks
+    middle, tally_y, points_y, name_y = _layout(config)
+    width = config.box[2] - 120
+    over = combo.end + config.tally_hold_s
+    for k, trick in enumerate(tricks):
+        start = trick.end
+        last = k + 1 == len(tricks)
+        end = over if last else tricks[k + 1].end
+        # The name pops in as the trick lands.
+        colour = _colour(TRICK_COLOURS[k % len(TRICK_COLOURS)])
+        name = _escape(title(trick.name).upper())
+        until = min(start + config.name_hold_s, end)
+        pop = (
+            rf"\pos({middle},{name_y}){SKEW}{SOFT}\fscx30\fscy30"
+            r"\t(0,100,\fscx118\fscy118)\t(100,200,\fscx100\fscy100)\fad(0,200)"
+        )
+        glow = rf"{{{pop}\bord12\blur8\3c{colour}\1a&HFF&}}"
+        events.append(Event(1, start, until, "Trick", glow + name))
+        events.append(Event(2, start, until, "Trick", rf"{{{pop}\3c{colour}}}" + name))
+        # The running points and the tally, growing as each trick lands.
+        so_far = Combo(tricks[: k + 1], 0, "", "FFFFFF")
+        base = sum(t.points for t in so_far.tricks)
+        running = f"{_points(base)}  x{so_far.multiplier}"
+        place = rf"\pos({middle},{points_y}){SKEW}{SOFT}"
+        if last and combo.bailed:
+            # It shows as it was, then shakes, turns red and is struck out.
+            bail = combo.end + 0.3
+            events.append(Event(4, start, bail, "Combo", rf"{{{place}}}" + running))
+            shake = "".join(
+                rf"\t({t},{t + 40},\frz{a})" for t, a in ((0, 5), (40, -5), (80, 3), (120, 0))
+            )
+            red = rf"{{{place}\s1\1c{_colour(BAIL_COLOUR)}{shake}\fad(0,400)}}"
+            events.append(Event(4, bail, end, "Combo", red + running))
+        else:
+            fade = r"\fad(0,400)" if last else ""
+            bump = r"\fscx80\fscy80\t(0,110,\fscx110\fscy110)\t(110,200,\fscx100\fscy100)"
+            events.append(Event(4, start, end, "Combo", rf"{{{place}{bump}{fade}}}" + running))
+        size, chain = fit_chain(so_far.chain, width)
+        fade = r"\fad(0,400)" if last else ""
+        tag = rf"{{\an8\pos({middle},{tally_y}){SOFT}\fs{size}{fade}}}"
+        events.append(Event(4, start, end, "Chain", tag + chain))
     return events
 
 
-def _combo_events(combo: Combo, total_before: int, config: OverlayConfig) -> list[Event]:
+def _corner(config: OverlayConfig, line: int = 0) -> str:
+    """Tags that put text in the picture's top right corner, ``line`` lines down."""
+    x, y, width, _ = config.box
+    return rf"\an9\pos({x + width - 40},{y + 30 + 66 * line}){SOFT}"
+
+
+def _result_events(
+    combo: Combo, total_before: int, total: bool, config: OverlayConfig
+) -> list[Event]:
+    """The rating word and points in the corner, fading, and the flight total counting up."""
     events: list[Event] = []
-    tricks = combo.tricks
-    word_at = combo.end + config.word_delay_s
-    # The chain and running points along the bottom, growing as each trick lands.
-    for k, trick in enumerate(tricks):
-        start = trick.end
-        end = tricks[k + 1].end if k + 1 < len(tricks) else word_at
-        part = Combo(tricks[: k + 1], 0, "", "FFFFFF")
-        base = sum(t.points for t in tricks[: k + 1])
-        bump = r"{\fscx70\fscy70\t(0,120,\fscx112\fscy112)\t(120,220,\fscx100\fscy100)}"
-        chain = shorten_chain(part.chain, round(config.width / CHAIN_CHAR_PX))
-        events.append(_event(4, start, end, "Chain", bump + _escape(chain)))
-        running = rf"{{{SKEW}\fscx70\fscy70\t(0,120,\fscx118\fscy118)\t(120,220,\fscx100\fscy100)}}"
-        events.append(_event(4, start, end, "Combo", running + f"{_points(base)}  x{k + 1}"))
-    start, end = word_at, word_at + config.word_hold_s
-    colour = combo.colour
-    middle, level = config.width // 2, config.height // 2
-    centre = rf"\pos({middle},{level - 20})"
-    if combo.bailed:
-        shake = "".join(
-            rf"\t({t},{t + 40},\frz{a})"
-            for t, a in ((0, 7), (40, -7), (80, 5), (120, -4), (160, 0))
-        )
-        text = (
-            rf"{{{centre}{SKEW}\1c{_colour(colour)}{shake}\t(900,1600,\frz-14\fscy60\alpha&HFF&)}}"
-        )
-        events.append(_event(6, start, end, "Word", text + combo.word))
-        lost = sum(t.points for t in tricks) * len(tricks)
-        strike = rf"{{\pos({middle},{level + 130})\s1\1c{_colour(colour)}\fad(0,300)}}"
-        events.append(_event(6, start, end, "Combo", strike + _points(lost)))
+    start = combo.end + config.result_delay_s
+    end = start + config.result_hold_s
+    colour = _colour(BAIL_COLOUR if combo.bailed else combo.colour)
+    result = (
+        rf"{{{_corner(config, 1 if total else 0)}\fad(150,1600)\1c{colour}}}{combo.word}"
+        rf"  {{\1c&HFFFFFF&}}+{_points(combo.points)}"
+    )
+    events.append(Event(5, start, end, "Total", result))
+    if not total:
         return events
-    burst = (
-        rf"{{\an7{centre}\p1\1c{_colour(colour)}\1a&H30&\fscx10\fscy10"
-        r"\t(0,160,\fscx100\fscy100)\t(0,1800,\frz200)\fad(0,350)}"
-    )
-    events.append(_event(5, start, end, "Burst", burst + starburst()))
-    inner = (
-        rf"{{\an7{centre}\p1\1c&HFFFFFF&\1a&H60&\fscx10\fscy10\frz15"
-        r"\t(0,200,\fscx70\fscy70)\t(0,1800,\frz-160)\fad(0,350)}"
-    )
-    events.append(_event(5, start, end, "Burst", inner + starburst(10, 300, 210)))
-    slam = (
-        rf"{centre}{SKEW}\fscx330\fscy330\alpha&HFF&\t(0,130,\fscx100\fscy100\alpha&H00&)"
-        r"\t(130,170,\frz5)\t(170,210,\frz-4)\t(210,250,\frz2)\t(250,290,\frz0)"
-        r"\t(1300,1800,\fscx125\fscy125\alpha&HFF&)"
-    )
-    events.append(
-        _event(
-            6,
-            start,
-            end,
-            "Word",
-            rf"{{{slam}\bord30\blur18\3c{_colour(colour)}\1a&HFF&}}" + combo.word,
-        )
-    )
-    events.append(_event(7, start, end, "Word", rf"{{{slam}\1c{_colour(colour)}}}" + combo.word))
-    points = (
-        rf"{{\pos({middle},{level + 150}){SKEW}\fscx20\fscy20"
-        r"\t(80,220,\fscx120\fscy120)\t(220,320,\fscx100\fscy100)\fad(0,300)}"
-    )
-    events.append(_event(7, start, end, "Combo", points + _points(combo.points)))
-    # The flight total rolls up to its new value.
     steps = max(1, config.count_steps)
     for k in range(steps):
-        a = start + 0.3 + k * 0.5 / steps
-        b = start + 0.3 + (k + 1) * 0.5 / steps if k + 1 < steps else math.inf
+        a = start + k * 0.5 / steps
+        b = start + (k + 1) * 0.5 / steps if k + 1 < steps else math.inf
         value = total_before + round(combo.points * (k + 1) / steps)
-        pulse = r"{\1c&H35E1FF&\t(0,300,\1c&HFFFFFF&)}" if k + 1 == steps else r"{\1c&H35E1FF&}"
-        events.append(_event(8, a, b, "Total", pulse + f"SCORE {_points(value)}"))
+        pulse = r"\1c&H35E1FF&\t(0,300,\1c&HFFFFFF&)" if k + 1 == steps else r"\1c&H35E1FF&"
+        events.append(
+            Event(8, a, b, "Total", rf"{{{_corner(config)}{pulse}}}SCORE {_points(value)}")
+        )
     return events
 
 
@@ -272,22 +266,16 @@ def flight_events(
     events: list[Event] = []
     before = 0
     for combo in run.combos:
-        for k, trick in enumerate(combo.tricks):
-            following = (
-                combo.tricks[k + 1].start - config.lead_s
-                if k + 1 < len(combo.tricks)
-                else combo.end + config.word_delay_s
-            )
-            events.extend(_trick_events(trick, k, following, config))
-        events.extend(_combo_events(combo, before, config))
+        events.extend(_combo_events(combo, config))
+        events.extend(_result_events(combo, before, total, config))
         before += combo.points
     if not total:
-        return [e for e in events if e.style != "Total"]
+        return events
     # Each new total holds until the next combo starts banking, the first from the start.
-    totals = [e for e in events if e.style == "Total"]
-    others = [e for e in events if e.style != "Total"]
+    totals = [e for e in events if e.layer == 8]
+    others = [e for e in events if e.layer != 8]
     first_bank = totals[0].start if totals else math.inf
-    held = [_event(8, -math.inf, first_bank, "Total", "SCORE 0")]
+    held = [Event(8, -math.inf, first_bank, "Total", rf"{{{_corner(config)}}}SCORE 0")]
     for k, event in enumerate(totals):
         following = totals[k + 1].start if k + 1 < len(totals) else math.inf
         held.append(Event(event.layer, event.start, min(event.end, following), "Total", event.text))

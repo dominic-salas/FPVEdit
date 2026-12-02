@@ -11,12 +11,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from fpvedit.combo import Combo, ComboRun, Trick
+from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
 from fpvedit.errors import InvalidInputError, OutputExistsError
 from fpvedit.highlights import Interval
 from fpvedit.media import find_tools, probe
 from fpvedit.pipeline import render_replay, render_score_clip, score_clip_span
-from fpvedit.render import EncodeConfig, build_filter_graph
+from fpvedit.render import EncodeConfig, Fit, build_filter_graph
 from media_fixtures import ffmpeg_available, make_clip
 
 pytestmark = [
@@ -26,18 +26,35 @@ pytestmark = [
 
 FAST = EncodeConfig(preset="ultrafast")
 ROLL = Trick(0.5, 1.0, "roll", 1.0, True, 312)
-RUN = ComboRun(1, (Combo((ROLL, ROLL), 1248, "NICE!", "57FF6B"),))
+RUN = ComboRun(COMBO_VERSION, (Combo((ROLL, ROLL), 1248, "NICE!", "57FF6B"),))
 
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def test_the_overlay_is_drawn_after_the_frames_are_fitted() -> None:
-    graph = build_filter_graph(
+def test_the_overlay_is_drawn_on_the_picture_before_it_is_scaled() -> None:
+    plain = build_filter_graph(
         [Interval(0.0, 1.0)], video_index=0, rate=Fraction(30), overlay="ass=x"
     )
-    assert ",ass=x,scale=in_range" in graph
+    assert ",ass=x,scale=in_range" in plain
+    fitted = build_filter_graph(
+        [Interval(0.0, 1.0)],
+        video_index=0,
+        rate=Fraction(30),
+        fit=Fit(1920, 1080, Fraction(30)),
+        overlay="ass=x",
+    )
+    assert fitted.index("ass=x") < fitted.index("scale=1920:1080")
+    # A crop that fills the frame would cut the text off: it is drawn after.
+    filled = build_filter_graph(
+        [Interval(0.0, 1.0)],
+        video_index=0,
+        rate=Fraction(30),
+        fit=Fit(1080, 1920, Fraction(30), fill=True),
+        overlay="ass=x",
+    )
+    assert filled.index("crop=1080:1920") < filled.index("ass=x")
 
 
 def test_replay_keeps_the_whole_recording_and_draws_on_it(tmp_path: Path) -> None:
@@ -57,8 +74,8 @@ def test_replay_keeps_the_whole_recording_and_draws_on_it(tmp_path: Path) -> Non
     assert info.audio is not None
     assert info.duration == pytest.approx(3.0, abs=0.1)
     # The drawn frames differ from the plain ones while the combo is on screen.
-    frame = _frame(tools.ffmpeg, replay, 0.8)
-    clean = _frame(tools.ffmpeg, plain, 0.8)
+    frame = _frame(tools.ffmpeg, replay, 1.3)
+    clean = _frame(tools.ffmpeg, plain, 1.3)
     assert np.abs(frame.astype(int) - clean.astype(int)).mean() > 1.0
 
 
