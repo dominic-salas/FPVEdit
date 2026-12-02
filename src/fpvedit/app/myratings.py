@@ -143,10 +143,6 @@ class MyRatings:
         answer = self.answer(path, time)
         return answer if answer not in (None, "yes", "no") else shown
 
-    def name_answers(self) -> list[tuple[str, str]]:
-        """Every answered name: (the name the app showed, the pilot's answer)."""
-        return [(str(e["shown"]), str(e["answer"])) for e in self._names.values()]
-
     def names_right(self) -> tuple[int, int]:
         """How many answered names were right ("yes"), of how many answered."""
         answers = [e["answer"] for e in self._names.values()]

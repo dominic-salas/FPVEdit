@@ -61,6 +61,9 @@ class TrickConfig:
     # flips and rolls 3.9 and more).
     combo_deg: float = 120.0
     combo_ratio: float = 3.5
+    # A makita flip (roll with yaw) is held to a closer match: a fast roll or spin alone
+    # leaks into the other sideways axis far more than into pitch.
+    makita_ratio: float = 1.5
     corkscrew_deg: float = 700.0  # measured roll of three rolls in a row (a single ~250)
     corkscrew_whole: int = 3  # ... or about this many rolls by gravity
     # A tic-toc: at least `tic_toc_count` turns on one axis, each `tic_toc_deg` and
@@ -108,9 +111,11 @@ def _lateral_kind(yaw: float, roll: float, config: TrickConfig) -> str:
 def _combo(first: float, second: float, kinds: tuple[str, str], config: TrickConfig) -> str | None:
     """The combo name for a turn of ``first`` and ``second`` degrees about two axes, if it
     is one (``kinds``: the larger axis's name, then the smaller's)."""
-    if second < config.combo_deg or first >= config.combo_ratio * second:
+    name = COMBOS.get(kinds) or COMBOS.get((kinds[1], kinds[0]))
+    ratio = config.makita_ratio if name == "makita flip" else config.combo_ratio
+    if second < config.combo_deg or first >= ratio * second:
         return None
-    return COMBOS.get(kinds) or COMBOS.get((kinds[1], kinds[0]))
+    return name
 
 
 def name_turn(pitch: float, yaw: float, roll: float, config: TrickConfig | None = None) -> str:

@@ -95,3 +95,13 @@ def test_a_slow_steady_spin_about_the_lens_with_nothing_closing_in_is_a_trippy_s
     flip = np.zeros((150, 3))
     flip[:, 0] = 130
     assert not trippy_frames(flip, sure, still, fps).any()  # about another axis
+
+
+def test_a_makita_flip_needs_roll_and_yaw_close_to_even() -> None:
+    from fpvedit.tricks import TrickConfig, _combo
+
+    kinds = ("roll", "yaw spin")
+    assert _combo(300, 250, kinds, TrickConfig()) == "makita flip"
+    # A fast roll leaks into yaw: a third as much is still a roll, not a makita flip.
+    assert _combo(400, 180, kinds, TrickConfig()) is None
+    assert _combo(400, 180, ("back flip", "roll"), TrickConfig()) == "rodeo flip"

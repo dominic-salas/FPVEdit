@@ -96,8 +96,8 @@ from fpvedit.render import (
     with_fallback,
 )
 from fpvedit.source import AUTO, Source, SourceKind
+from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
-from fpvedit.trickbook import renamed
 from fpvedit.tricks import PATTERNS, TRIPPY, name_measured
 
 DEFAULT_MIN_STARS = 3  # shots rated below this are left out of a montage (can be added)
@@ -1037,7 +1037,6 @@ def _scored_parts(
     clips: Mapping[int, Clip],
     pairs: Sequence[Pair],
     runs: dict[int, ComboRun],
-    names: Callable[[str], str] | None = None,
 ) -> list[tuple[ComboRun, float, float]]:
     """Each segment of a part with the combos it shows, on the timeline they were measured
     on: a camera file's segment takes the score of the goggle recording it shows."""
@@ -1058,8 +1057,7 @@ def _scored_parts(
         if measured.cuts is None:
             continue
         if measured.index not in runs:
-            run = score_combos(measured.cuts.signals, measured.cuts.usable)
-            runs[measured.index] = renamed(run, names) if names is not None else run
+            runs[measured.index] = score_combos(measured.cuts.signals, measured.cuts.usable)
         parts.append((runs[measured.index], segment.start - shift, segment.end - shift))
     return parts
 
@@ -1077,7 +1075,7 @@ def render_montage(
     vertical: bool = False,
     score_overlay: bool = False,
     pairs: Sequence[Pair] = (),
-    names: Callable[[str], str] | None = None,
+    sounds: Sequence[Path] = (),
 ) -> float:
     """Render ``shots`` in the order given to ``final`` and validate it; returns its duration.
 
@@ -1085,8 +1083,8 @@ def render_montage(
     recordings' own sound (kept otherwise). ``vertical`` makes a 9:16 video for phones
     (`montage_fit`). ``score_overlay`` draws each recording's combo score over its shots
     (`combo.py`, `overlay.py`). Shots of a goggle recording in ``pairs`` are rendered from
-    its camera file (`shown_from_camera`). ``names`` gives the name the overlay shows for
-    each trick (`trickbook.renamer`)."""
+    its camera file (`shown_from_camera`). With the score drawn, each trick also lands with
+    its step of ``sounds`` (`streak.py`) over the recordings' sound."""
     if not shots:
         raise InvalidInputError("no shots to render")
     scored = {clip.index: clip for clip in clips}  # whose measurements give the score
@@ -1101,15 +1099,17 @@ def render_montage(
     try:
         with tempfile.TemporaryDirectory(prefix="fpvedit-", ignore_cleanup_errors=True) as work:
             work_dir = Path(work)
-            files, sounds = [], []
+            files: list[Path] = []
+            parts_sound: list[Path] = []
             for number, (clip, segments) in enumerate(parts):
                 text = f"Rendering part {number + 1} of {len(parts)} ({clip.info.path.name})"
                 part = work_dir / f"part{number:03d}.mp4"
                 sound = None if music else work_dir / f"part{number:03d}.wav"
                 drawn = None
+                shown: list[tuple[ComboRun, float, float]] = []
                 if score_overlay:
                     script = work_dir / f"part{number:03d}.ass"
-                    shown = _scored_parts(clip, segments, scored, pairs, runs, names)
+                    shown = _scored_parts(clip, segments, scored, pairs, runs)
                     if clip.index not in canvases:
                         canvases[clip.index] = (
                             VERTICAL if fit.fill else overlay_canvas(tools, clip.info)
@@ -1134,7 +1134,9 @@ def render_montage(
                 )
                 files.append(part)
                 if sound is not None:
-                    sounds.append(sound)
+                    cues = cue_times(shown, len(sounds))
+                    mixed = work_dir / f"part{number:03d}.cues.wav"
+                    parts_sound.append(mix_cues(tools, sound, cues, sounds, mixed))
             if progress is not None:
                 progress("Joining and checking the montage", 1.0)
             if music:
@@ -1149,7 +1151,7 @@ def render_montage(
                 add_music(tools, video, music, with_music, frames / float(fit.rate))
                 shutil.copyfile(with_music, temporary)
             else:
-                join_parts(tools, files, temporary, work_dir, sounds)
+                join_parts(tools, files, temporary, work_dir, parts_sound)
         validate_output(
             tools,
             temporary,
@@ -1294,11 +1296,14 @@ def render_trim(
     draw: Callable[[list[tuple[float, float]]], str] | None = None,
     on_frames: Callable[[int], None] | None = None,
     fit: Fit | None = None,
+    cues: Callable[[list[tuple[float, float]]], list[tuple[float, int]]] | None = None,
+    sounds: Sequence[Path] = (),
 ) -> None:
     """Render ``segments`` of one recording, with its sound, to ``final`` and validate it.
 
     ``draw`` makes an overlay script (`overlay.ass_for_segments`) for the segments, drawn
-    over the picture. ``fit`` reshapes the picture (at the recording's own frame rate)."""
+    over the picture. ``fit`` reshapes the picture (at the recording's own frame rate).
+    ``cues`` gives the times and steps of ``sounds`` mixed over the sound (`streak.py`)."""
     if fit is not None and fit.rate != output_rate(info):
         raise ValueError("a trim keeps the recording's own frame rate")
     rate = output_rate(info)
@@ -1309,9 +1314,9 @@ def render_trim(
             work_dir = Path(work)
             picture, sound = work_dir / "edit.mp4", work_dir / "edit.wav"
             drawn = None
+            spans = [(segment.start, segment.end) for segment in segments]
             if draw is not None:
                 script = work_dir / "edit.ass"
-                spans = [(segment.start, segment.end) for segment in segments]
                 script.write_text(draw(spans), encoding="utf-8")
                 drawn = ass_filter(script)
             render(
@@ -1327,6 +1332,8 @@ def render_trim(
                 on_frames=on_frames,
                 fit=fit,
             )
+            if cues is not None and sounds:
+                sound = mix_cues(tools, sound, cues(spans), sounds, work_dir / "cues.wav")
             join_parts(tools, [picture], temporary, work_dir, [sound])
         validate_output(
             tools,
@@ -1374,9 +1381,11 @@ def render_replay(
     force: bool,
     encode: EncodeConfig,
     progress: Progress | None = None,
+    sounds: Sequence[Path] = (),
 ) -> float:
     """The whole recording with its combo score drawn over it, to ``final``; returns its
-    duration. The recording itself is only read."""
+    duration. Each trick lands with its step of ``sounds`` (`streak.py`). The recording
+    itself is only read."""
     info = probe(tools, source)
     times = frame_times(tools, info)
     end = _recording_end(info, times)
@@ -1392,6 +1401,8 @@ def render_replay(
         encode=encode,
         progress=progress,
         text=f"Making the replay of {source.name}",
+        cues=lambda spans: cue_times([(scores, *span) for span in spans], len(sounds)),
+        sounds=sounds,
     )
 
 
@@ -1423,9 +1434,11 @@ def render_score_clip(
     force: bool,
     encode: EncodeConfig,
     progress: Progress | None = None,
+    sounds: Sequence[Path] = (),
 ) -> float:
     """A vertical 1080x1920 video of the flight's best combo with its score drawn over it,
-    to post; returns its length. The recording itself is only read."""
+    and its tricks' steps of ``sounds``, to post; returns its length. The recording itself
+    is only read."""
     best = scores.best
     if best is None:
         raise InvalidInputError(f"{source.name} has no combo to show")
@@ -1445,6 +1458,8 @@ def render_score_clip(
         progress=progress,
         text=f"Making the score clip of {source.name}",
         fit=Fit(*VERTICAL_SIZE, output_rate(info), fill=True),
+        cues=lambda spans: cue_times([(run, *span) for span in spans], len(sounds)),
+        sounds=sounds,
     )
 
 
@@ -1468,6 +1483,8 @@ def _render_scored(
     progress: Progress | None,
     text: str,
     fit: Fit | None = None,
+    cues: Callable[[list[tuple[float, float]]], list[tuple[float, int]]] | None = None,
+    sounds: Sequence[Path] = (),
 ) -> float:
     if span[1] - span[0] <= 0:
         raise InvalidInputError(f"{info.path.name} has no frames to show")
@@ -1486,5 +1503,7 @@ def _render_scored(
         draw=draw,
         on_frames=_frame_progress(progress, text, 0, frames),
         fit=fit,
+        cues=cues,
+        sounds=sounds,
     )
     return frames / float(rate)
