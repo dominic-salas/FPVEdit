@@ -501,3 +501,23 @@ def test_the_card_menu_offers_auto_with_the_found_kind_and_names_a_kind() -> Non
     assert offered == [["RECORDING TYPE", "Auto (Analog)", "Analog", "HDZero", "Action cam"]]
     assert chosen == [("b.mp4", "hdzero")]
     clips.close()
+
+
+def test_a_clip_path_is_resolved_only_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The window looks clips up many times a second; on a network drive each resolve asks
+    the server, so it is done once per path."""
+    from fpvedit.app.clips import clip_key
+
+    clip = tmp_path / "flight.mp4"
+    calls: list[Path] = []
+    resolve = Path.resolve
+
+    def counting(self: Path, strict: bool = False) -> Path:
+        calls.append(self)
+        return resolve(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", counting)
+    clip_key.cache_clear()
+    keys = {clip_key(clip) for _ in range(50)}
+    assert keys == {resolve(clip)}
+    assert calls == [clip]

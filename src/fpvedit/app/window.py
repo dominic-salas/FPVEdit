@@ -67,8 +67,8 @@ from fpvedit.app.cliplist import (
     ClipReader,
     thumbnail_pixmap,
 )
+from fpvedit.app.clips import clip_key, default_output_folder, describe_clip, is_removable
 from fpvedit.app.clips import clock as clock_short
-from fpvedit.app.clips import default_output_folder, describe_clip, is_removable
 from fpvedit.app.dialogs import ExportDialog, SettingsDialog, about_text, ask_for_ffmpeg
 from fpvedit.app.homepage import MODULES, HomePage, ModuleTab, SandwichButton
 from fpvedit.app.logs import start_logging
@@ -814,14 +814,14 @@ class MainWindow(QMainWindow):
         return [Path(self._clips.item(i).data(PATH)) for i in range(self._clips.count())]
 
     def _clip_items(self, path: Path) -> list[QListWidgetItem]:
-        key = path.resolve()
+        key = clip_key(path)
         items = (self._clips.item(i) for i in range(self._clips.count()))
-        return [item for item in items if Path(item.data(PATH)).resolve() == key]
+        return [item for item in items if clip_key(Path(item.data(PATH))) == key]
 
     def _clip_probed(self, info: object) -> None:
         if not isinstance(info, MediaInfo):
             raise TypeError(f"expected MediaInfo, got {type(info).__name__}")
-        self._infos[info.path] = info
+        self._infos[clip_key(info.path)] = info
         for item in self._clip_items(info.path):
             item.setData(DETAILS, describe_clip(info))
         self._analysis.add(info)  # start measuring now; Find shots then waits less
@@ -829,7 +829,7 @@ class MainWindow(QMainWindow):
 
     def _clip_unreadable(self, path: object, why: str) -> None:
         if isinstance(path, Path):
-            self._unreadable[path.resolve()] = why
+            self._unreadable[clip_key(path)] = why
             for item in self._clip_items(path):
                 item.setData(DETAILS, "NOT A READABLE RECORDING")
                 item.setData(BASE_TIP, f"{path}\n{why}")
@@ -844,7 +844,7 @@ class MainWindow(QMainWindow):
 
     def _clip_status(self, path: Path) -> tuple[str, float | None, bool]:
         """What a clip's card says on the right: (text, progress share or None, problem)."""
-        key = path.resolve()
+        key = clip_key(path)
         if key in self._unreadable:
             return "CAN'T READ", None, True
         if key not in self._infos:
@@ -879,7 +879,7 @@ class MainWindow(QMainWindow):
             state = self._analysis.state(path)
             self._show_source(item, path)
             ready += state is not None and state.finished
-            info = self._infos.get(path.resolve())
+            info = self._infos.get(clip_key(path))
             footage += (info.duration or 0.0) if info is not None else 0.0
         self._mirror_clips()
         count = self._clips.count()
@@ -891,12 +891,12 @@ class MainWindow(QMainWindow):
     def add_paths(self, paths: list[Path]) -> None:
         if self._busy():
             return
-        known = {p.resolve() for p in self.clip_paths()}
+        known = {clip_key(p) for p in self.clip_paths()}
         added = 0
         for path in video_files(paths):
-            if path.resolve() in known:
+            if clip_key(path) in known:
                 continue
-            known.add(path.resolve())
+            known.add(clip_key(path))
             item = QListWidgetItem(path.name)
             item.setData(PATH, str(path))
             item.setData(BASE_TIP, str(path))
@@ -987,7 +987,7 @@ class MainWindow(QMainWindow):
             return
         self._clips_changed()  # the shots found before no longer match this clip
         self._rate.drop_clip(Path(path))
-        self._rated_clips.discard(Path(path).resolve())  # its new shots go to the Rate page
+        self._rated_clips.discard(clip_key(Path(path)))  # its new shots go to the Rate page
         self._refresh_clips()
 
     def _mirror_clips(self) -> None:
@@ -1016,7 +1016,7 @@ class MainWindow(QMainWindow):
                 note = f"{usable} FLYING   {plural(shots[index], 'shot').upper()}"
             else:
                 note = "NOTHING USABLE"
-            self._clip_notes[info.path.resolve()] = note
+            self._clip_notes[clip_key(info.path)] = note
             for item in self._clip_items(info.path):
                 item.setData(BASE_TIP, "\n".join([str(info.path), *notes]))
         self._refresh_clips()
@@ -1046,7 +1046,7 @@ class MainWindow(QMainWindow):
         self._say_on_clips("")
         self._analysis.retry_failed()
         for path in self.clip_paths():
-            info = self._infos.get(path.resolve())
+            info = self._infos.get(clip_key(path))
             if info is not None:
                 self._analysis.add(info)  # again after a cancel; no-op when done or running
         log.info("finding shots in %d clips", self._clips.count())
@@ -1065,7 +1065,7 @@ class MainWindow(QMainWindow):
             )
             return
         for path in self.clip_paths():
-            info = self._infos.get(path.resolve())
+            info = self._infos.get(clip_key(path))
             if info is not None:
                 self._analysis.add(info)
         self._show_page(self.RATE)
@@ -1075,7 +1075,7 @@ class MainWindow(QMainWindow):
         """Give the rating screen the shots of every clip analysed since last time."""
         waiting = False
         for path in self.clip_paths():
-            key = path.resolve()
+            key = clip_key(path)
             state = self._analysis.state(key)
             if state is None or not state.finished:
                 waiting = waiting or key not in self._unreadable
@@ -1093,7 +1093,7 @@ class MainWindow(QMainWindow):
         total = done = 0.0
         running = waiting = 0
         for path in self.clip_paths():
-            key = path.resolve()
+            key = clip_key(path)
             info = self._infos.get(key)
             weight = (info.duration or 60.0) if info is not None else 60.0
             total += weight
@@ -1135,7 +1135,7 @@ class MainWindow(QMainWindow):
         results = []
         warnings: dict[int, list[str]] = {}
         for path in self.clip_paths():
-            key = path.resolve()
+            key = clip_key(path)
             if key in self._unreadable:
                 warnings[-1] = [*warnings.get(-1, []), f"{path.name}: {self._unreadable[key]}"]
                 continue

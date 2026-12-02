@@ -24,6 +24,7 @@ from typing import Any
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from fpvedit.app.clips import clip_key
 from fpvedit.errors import CancelledError, FPVEditError
 from fpvedit.media import MediaInfo, Tools
 from fpvedit.pipeline import (
@@ -109,15 +110,15 @@ class BackgroundAnalysis(QObject):
         self._timer.timeout.connect(self._poll)
 
     def state(self, path: Path) -> ClipState | None:
-        return self._states.get(path.resolve())
+        return self._states.get(clip_key(path))
 
     def choice(self, path: Path) -> str:
         """The kind the user named for ``path``: ``auto`` or a `SourceKind` value."""
-        return self._choices.get(path.resolve(), AUTO)
+        return self._choices.get(clip_key(path), AUTO)
 
     def found(self, path: Path) -> Source | None:
         """What analysing ``path`` by itself found, also while a kind is forced."""
-        return self._found.get(path.resolve())
+        return self._found.get(clip_key(path))
 
     def set_source(self, path: Path, choice: str) -> bool:
         """Analyse only ``path`` again with its kind forced (``auto``: found out again).
@@ -125,7 +126,7 @@ class BackgroundAnalysis(QObject):
         Its measurements are cached and the choice is not part of the cache key, so this
         only repeats the editing. False when the clip is not analysed yet.
         """
-        key = path.resolve()
+        key = clip_key(path)
         state = self._states.get(key)
         if state is None or not state.finished:
             return False
@@ -146,7 +147,7 @@ class BackgroundAnalysis(QObject):
 
     def add(self, info: MediaInfo) -> None:
         """Start analysing ``info`` unless it is analysed, under way or waiting already."""
-        path = info.path.resolve()
+        path = clip_key(info.path)
         state = self._states.get(path)
         waiting = path in self._cached or any(item[2] == path for item in self._uncached)
         if state is not None and (state.result is not None or path in self._futures or waiting):
@@ -209,11 +210,19 @@ class BackgroundAnalysis(QObject):
         self.changed.emit()
 
     def shutdown(self) -> None:
+        """Stop every worker at once. Waiting for them kept the window from closing for
+        minutes: a worker only notices the stop between frames it measures, not while it
+        reads a 4K recording's samples or runs the image models."""
         self._timer.stop()
         if self._stop is not None:
             self._stop.set()
         if self._pool is not None:
-            self._pool.shutdown(wait=True, cancel_futures=True)
+            workers = list(self._pool._processes.values())
+            self._pool.shutdown(wait=False, cancel_futures=True)
+            for worker in workers:
+                worker.terminate()
+            for worker in workers:
+                worker.join(5)
             self._pool = None
         if self._manager is not None:
             self._manager.shutdown()

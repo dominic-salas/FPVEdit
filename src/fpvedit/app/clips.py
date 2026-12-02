@@ -13,6 +13,7 @@ import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 from fpvedit.media import MediaInfo
@@ -44,6 +45,18 @@ def recorded_at(path: Path) -> Recorded | None:
         return Recorded(datetime.fromtimestamp(path.stat().st_mtime), False)
     except OSError:
         return None
+
+
+@lru_cache(maxsize=4096)
+def clip_key(path: Path) -> Path:
+    r"""The one name the app knows a clip by: ``path`` made absolute, links followed.
+
+    Remembered after the first time: on a mapped network drive resolving asks the server
+    every time (and turns ``V:\...`` into ``\\server\share\...``), and the window
+    looks clips up many times a second while they are analysed, which froze it while the
+    network was busy reading those same recordings.
+    """
+    return path.resolve()
 
 
 def clock(seconds: float) -> str:

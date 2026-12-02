@@ -25,6 +25,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from fpvedit.app.clips import clip_key
 from fpvedit.montage import Shot
 from fpvedit.rating import Quality
 from fpvedit.taste import EDITS, RatedShot
@@ -34,11 +35,11 @@ NAMES_FILE = "my-names.jsonl"
 
 
 def shot_key(path: Path, shot: Shot) -> str:
-    return f"{path.resolve()}|{shot.start:.2f}|{shot.end:.2f}"
+    return f"{clip_key(path)}|{shot.start:.2f}|{shot.end:.2f}"
 
 
 def moment_key(path: Path, time: float) -> str:
-    return f"{path.resolve()}|{time:.2f}"
+    return f"{clip_key(path)}|{time:.2f}"
 
 
 class MyRatings:

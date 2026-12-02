@@ -16,6 +16,7 @@ from fpvedit.picture import (
     sample_frames,
     sample_size,
     scale_area,
+    seeks_for_samples,
 )
 from media_fixtures import ffmpeg_available, make_clip
 
@@ -145,3 +146,34 @@ def test_bars_of_a_large_pillarboxed_recording_are_found_in_its_own_pixels(tmp_p
     area = scale_area(sample, sample_size(info), decoded_size(info))
     assert area.height == 1520
     assert abs(area.x - 339) <= 12 and abs(area.width - 2026) <= 24  # 4:3 of 1520 rows
+
+
+@pytest.mark.parametrize(
+    ("size", "container", "seeks"),
+    [
+        ((2880, 2160), "mov,mp4,m4a,3gp,3g2,mj2", True),  # an action camera's 4K MP4
+        ((1920, 1080), "mov,mp4,m4a,3gp,3g2,mj2", False),
+        ((3840, 2160), "mpegts", False),  # no index; frames after a seek can be garbage
+        ((1280, 720), "mpegts", False),
+    ],
+)
+def test_only_large_indexed_recordings_are_sampled_by_seeking(
+    size: tuple[int, int], container: str, seeks: bool
+) -> None:
+    video = VideoStream(0, "hevc", *size, Fraction(1), 60.0)
+    assert seeks_for_samples(MediaInfo(Path("x"), container, 60.0, 0.0, video, None)) is seeks
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg/ffprobe not on PATH")
+def test_samples_found_by_seeking_are_spread_over_the_recording(tmp_path: Path) -> None:
+    clip = make_clip(tmp_path / "cam.mp4", width=2560, height=1440, fps=24, seconds=8)
+    tools, info = find_tools(), probe(find_tools(), clip)
+    assert seeks_for_samples(info)
+    frames = sample_frames(tools, info, count=8)
+    assert len(frames) == 8 and frames[0].shape == (1080, 1920)
+    # The picture moves over time: frames from different places differ.
+    distinct = {
+        round(float(np.mean(np.abs(f.astype(int) - frames[0].astype(int))))) for f in frames
+    }
+    assert len(distinct) >= 4
