@@ -1,0 +1,294 @@
+"""The combo score drawn over a flight: an ASS subtitle script that FFmpeg's ``ass`` filter
+(libass, in the bundled FFmpeg) burns into the picture, so no new dependency.
+
+Each trick's name pops in big as it starts, its points fly up as it lands, the combo's
+chain and running points build along the bottom, and when the combo ends its rating word
+slams in over a spinning starburst while the points bank into the flight total in the
+corner. A bailed combo shakes and drops in red. It is meant to be loud.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+
+from fpvedit.combo import Combo, ComboRun, Trick, title
+
+PLAY_W, PLAY_H = 1920, 1080  # the script's own canvas; libass scales it to the video
+FONT = "Instrument Sans"
+FONTS = Path(__file__).parent / "app" / "fonts"
+# Outline colours the trick names cycle through (RRGGBB).
+TRICK_COLOURS = ("FF2D95", "FFE135", "57FF6B", "7CF2FF", "FF7A1A", "B36BFF")
+
+
+@dataclass(frozen=True)
+class OverlayConfig:
+    lead_s: float = 0.15  # a trick's name shows this long before the turn starts
+    name_hold_s: float = 1.1  # ... and stays this long after it ends
+    word_delay_s: float = 0.25  # after a combo's last trick
+    word_hold_s: float = 1.8
+    count_steps: int = 12  # the flight total rolls up in this many steps
+
+
+def _time(seconds: float) -> str:
+    seconds = max(0.0, seconds)
+    centis = round(seconds * 100)
+    hours, rest = divmod(centis, 360_000)
+    minutes, rest = divmod(rest, 6_000)
+    secs, centis = divmod(rest, 100)
+    return f"{hours}:{minutes:02d}:{secs:02d}.{centis:02d}"
+
+
+def _colour(rgb: str, alpha: int = 0) -> str:
+    """ASS colour (&HAABBGGRR) from RRGGBB."""
+    return f"&H{alpha:02X}{rgb[4:6]}{rgb[2:4]}{rgb[0:2]}"
+
+
+def _escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("{", "(").replace("}", ")")
+
+
+def _points(value: int) -> str:
+    return f"{value:,}"
+
+
+def starburst(points: int = 14, outer: float = 330.0, inner: float = 170.0) -> str:
+    """An ASS vector drawing of a spiky star centred on (0, 0)."""
+    corners = []
+    for k in range(points * 2):
+        radius = outer if k % 2 == 0 else inner
+        angle = math.pi * k / points
+        corners.append((round(radius * math.cos(angle)), round(radius * math.sin(angle))))
+    (x0, y0), rest = corners[0], corners[1:]
+    return f"m {x0} {y0} l " + " ".join(f"{x} {y}" for x, y in rest)
+
+
+# Name, then everything after the font: size, colours (primary, secondary, outline, shadow),
+# bold, italic, underline, strike, scale x/y, spacing, angle, border style, outline, shadow,
+# alignment, margins (left, right, vertical), encoding.
+STYLES = (
+    (
+        "Trick",
+        "104,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,2,0,1,8,7,5,40,40,40,1",
+    ),
+    (
+        "Gain",
+        "70,&H0035E1FF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,6,5,5,40,40,40,1",
+    ),
+    (
+        "Chain",
+        "60,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,1,0,1,5,4,2,80,80,70,1",
+    ),
+    (
+        "Combo",
+        "84,&H0035E1FF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,2,0,1,7,6,2,80,80,128,1",
+    ),
+    (
+        "Word",
+        "210,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,6,0,1,12,10,5,40,40,40,1",
+    ),
+    ("Burst", "20,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1"),
+    (
+        "Total",
+        "58,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,2,0,1,6,4,9,60,60,50,1",
+    ),
+)
+STYLE_FIELDS = ", ".join(
+    (
+        "Name",
+        "Fontname",
+        "Fontsize",
+        "PrimaryColour",
+        "SecondaryColour",
+        "OutlineColour",
+        "BackColour",
+        "Bold",
+        "Italic",
+        "Underline",
+        "StrikeOut",
+        "ScaleX",
+        "ScaleY",
+        "Spacing",
+        "Angle",
+        "BorderStyle",
+        "Outline",
+        "Shadow",
+        "Alignment",
+        "MarginL",
+        "MarginR",
+        "MarginV",
+        "Encoding",
+    )
+)
+HEADER = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {PLAY_W}
+PlayResY: {PLAY_H}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: {STYLE_FIELDS}
+{chr(10).join(f"Style: {name},{FONT},{rest}" for name, rest in STYLES)}
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+SKEW = r"\fax-0.18"  # a forward lean on every word
+
+
+def _event(layer: int, start: float, end: float, style: str, text: str) -> str:
+    return f"Dialogue: {layer},{_time(start)},{_time(end)},{style},,0,0,0,,{text}"
+
+
+def _trick_events(
+    trick: Trick, index: int, until: float, config: OverlayConfig, shift: float
+) -> list[str]:
+    start = trick.start - config.lead_s - shift
+    end = min(trick.end + config.name_hold_s, until) - shift
+    if end <= start:
+        return []
+    colour = TRICK_COLOURS[index % len(TRICK_COLOURS)]
+    name = _escape(title(trick.name).upper())
+    x, y = PLAY_W // 2 + (60 if index % 2 else -60), 300
+    pop = (
+        rf"\pos({x},{y}){SKEW}\frz{-9 if index % 2 else 9}\fscx15\fscy15"
+        r"\t(0,110,\fscx140\fscy140\frz0)\t(110,230,\fscx100\fscy100)\fad(0,220)"
+    )
+    glow = rf"{{{pop}\bord22\blur14\3c{_colour(colour)}\1a&HFF&\shad0}}"
+    crisp = rf"{{{pop}\3c{_colour(colour)}\1c&HFFFFFF&}}"
+    events = [
+        _event(1, start, end, "Trick", glow + name),
+        _event(2, start, end, "Trick", crisp + name),
+    ]
+    landed = trick.end - shift
+    gain = f"+{_points(trick.points)}" + (" CLEAN" if trick.clean and trick.turns else "")
+    fly = (
+        rf"{{\move({x},{y + 190},{x},{y + 115},0,500){SKEW}\fscx40\fscy40"
+        r"\t(0,120,\fscx115\fscy115)\t(120,240,\fscx100\fscy100)\fad(0,300)}"
+    )
+    events.append(_event(3, landed, landed + 0.9, "Gain", fly + gain))
+    return events
+
+
+def _combo_events(
+    combo: Combo, total_before: int, run_end: float, config: OverlayConfig, shift: float
+) -> list[str]:
+    events: list[str] = []
+    tricks = combo.tricks
+    word_at = combo.end + config.word_delay_s
+    # The chain and running points along the bottom, growing as each trick lands.
+    for k, trick in enumerate(tricks):
+        start = trick.end - shift
+        end = (tricks[k + 1].end if k + 1 < len(tricks) else word_at) - shift
+        part = Combo(tricks[: k + 1], 0, "", "FFFFFF")
+        base = sum(t.points for t in tricks[: k + 1])
+        bump = r"{\fscx70\fscy70\t(0,120,\fscx112\fscy112)\t(120,220,\fscx100\fscy100)}"
+        events.append(_event(4, start, end, "Chain", bump + _escape(part.chain)))
+        running = rf"{{{SKEW}\fscx70\fscy70\t(0,120,\fscx118\fscy118)\t(120,220,\fscx100\fscy100)}}"
+        events.append(_event(4, start, end, "Combo", running + f"{_points(base)}  x{k + 1}"))
+    start, end = word_at - shift, word_at + config.word_hold_s - shift
+    colour = combo.colour
+    centre = rf"\pos({PLAY_W // 2},{PLAY_H // 2 - 20})"
+    if combo.bailed:
+        shake = "".join(
+            rf"\t({t},{t + 40},\frz{a})"
+            for t, a in ((0, 7), (40, -7), (80, 5), (120, -4), (160, 0))
+        )
+        text = (
+            rf"{{{centre}{SKEW}\1c{_colour(colour)}{shake}\t(900,1600,\frz-14\fscy60\alpha&HFF&)}}"
+        )
+        events.append(_event(6, start, end, "Word", text + combo.word))
+        lost = sum(t.points for t in tricks) * len(tricks)
+        strike = rf"{{\pos({PLAY_W // 2},{PLAY_H // 2 + 130})\s1\1c{_colour(colour)}\fad(0,300)}}"
+        events.append(_event(6, start, end, "Combo", strike + _points(lost)))
+        return events
+    burst = (
+        rf"{{\an7{centre}\p1\1c{_colour(colour)}\1a&H30&\fscx10\fscy10"
+        r"\t(0,160,\fscx100\fscy100)\t(0,1800,\frz200)\fad(0,350)}"
+    )
+    events.append(_event(5, start, end, "Burst", burst + starburst()))
+    inner = (
+        rf"{{\an7{centre}\p1\1c&HFFFFFF&\1a&H60&\fscx10\fscy10\frz15"
+        r"\t(0,200,\fscx70\fscy70)\t(0,1800,\frz-160)\fad(0,350)}"
+    )
+    events.append(_event(5, start, end, "Burst", inner + starburst(10, 300, 210)))
+    slam = (
+        rf"{centre}{SKEW}\fscx330\fscy330\alpha&HFF&\t(0,130,\fscx100\fscy100\alpha&H00&)"
+        r"\t(130,170,\frz5)\t(170,210,\frz-4)\t(210,250,\frz2)\t(250,290,\frz0)"
+        r"\t(1300,1800,\fscx125\fscy125\alpha&HFF&)"
+    )
+    events.append(
+        _event(
+            6,
+            start,
+            end,
+            "Word",
+            rf"{{{slam}\bord30\blur18\3c{_colour(colour)}\1a&HFF&}}" + combo.word,
+        )
+    )
+    events.append(_event(7, start, end, "Word", rf"{{{slam}\1c{_colour(colour)}}}" + combo.word))
+    points = (
+        rf"{{\pos({PLAY_W // 2},{PLAY_H // 2 + 150}){SKEW}\fscx20\fscy20"
+        r"\t(80,220,\fscx120\fscy120)\t(220,320,\fscx100\fscy100)\fad(0,300)}"
+    )
+    events.append(_event(7, start, end, "Combo", points + _points(combo.points)))
+    # The flight total rolls up to its new value.
+    steps = max(1, config.count_steps)
+    for k in range(steps):
+        a = start + 0.3 + k * 0.5 / steps
+        b = start + 0.3 + (k + 1) * 0.5 / steps if k + 1 < steps else run_end - shift
+        value = total_before + round(combo.points * (k + 1) / steps)
+        pulse = r"{\1c&H35E1FF&\t(0,300,\1c&HFFFFFF&)}" if k + 1 == steps else r"{\1c&H35E1FF&}"
+        events.append(_event(8, a, b, "Total", pulse + f"SCORE {_points(value)}"))
+    return events
+
+
+def ass_script(
+    run: ComboRun,
+    *,
+    start: float = 0.0,
+    end: float | None = None,
+    config: OverlayConfig | None = None,
+) -> str:
+    """The overlay for the part of the flight from ``start`` to ``end`` (seconds), timed
+    from ``start``: the script for a video cut from there."""
+    config = config or OverlayConfig()
+    stop = end if end is not None else (run.combos[-1].end + 10.0 if run.combos else start)
+    lines = [HEADER.rstrip("\n")]
+    total = 0
+    first = True
+    for combo in run.combos:
+        shown = combo.end + config.word_delay_s + config.word_hold_s
+        if combo.start - config.lead_s > stop or shown < start:
+            total += combo.points
+            continue
+        if first:
+            # The total so far, held until this combo banks.
+            bank = combo.end + config.word_delay_s + 0.3
+            lines.append(_event(8, 0.0, bank - start, "Total", f"SCORE {_points(total)}"))
+            first = False
+        for k, trick in enumerate(combo.tricks):
+            following = (
+                combo.tricks[k + 1].start - config.lead_s
+                if k + 1 < len(combo.tricks)
+                else combo.end + config.word_delay_s
+            )
+            lines.extend(_trick_events(trick, k, following, config, start))
+        lines.extend(_combo_events(combo, total, stop, config, start))
+        total += combo.points
+    if first:
+        lines.append(_event(8, 0.0, stop - start, "Total", f"SCORE {_points(total)}"))
+    return "\n".join(lines) + "\n"
+
+
+def ass_filter(script: Path) -> str:
+    """The ``-vf`` filter that burns ``script`` in, with the bundled fonts."""
+
+    def quoted(path: Path) -> str:
+        text = path.resolve().as_posix().replace(":", r"\:").replace("'", r"\'")
+        return f"'{text}'"
+
+    return f"ass=filename={quoted(script)}:fontsdir={quoted(FONTS)}"
