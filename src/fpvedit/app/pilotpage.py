@@ -1,4 +1,5 @@
-"""The Pilot page: Freestyle and Flow over time, and a scorecard for every flight."""
+"""The Pilot page: Freestyle and Flow over time, a scorecard for every flight, and the
+tricks in them (`trickspage.py`)."""
 
 from __future__ import annotations
 
@@ -7,7 +8,15 @@ from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPalette, QPen, QPolygonF
+from PySide6.QtGui import (
+    QColor,
+    QHideEvent,
+    QPainter,
+    QPaintEvent,
+    QPalette,
+    QPen,
+    QPolygonF,
+)
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -17,10 +26,12 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from fpvedit.app.trickspage import TricksPanel
 from fpvedit.app.widgets import button, plural
 from fpvedit.badges import challenge_done, earned, recap, weekly_challenge
 from fpvedit.combo import shorten_chain
@@ -34,6 +45,7 @@ from fpvedit.history import (
     leaderboard,
     summarise,
 )
+from fpvedit.media import Tools
 
 CONDITIONS = (("All flights", None), ("Daylight", "daylight"), ("Low light", "low light"))
 LABEL_WIDTH = 96
@@ -163,7 +175,11 @@ class PilotPage(QWidget):
     score_clip = Signal(object)  # a Flight whose best combo the user wants as a clip
 
     def __init__(
-        self, history: FlightHistory, show_back: bool = True, parent: QWidget | None = None
+        self,
+        history: FlightHistory,
+        show_back: bool = True,
+        parent: QWidget | None = None,
+        tools: Tools | None = None,
     ) -> None:
         super().__init__(parent)
         self._history = history
@@ -180,6 +196,10 @@ class PilotPage(QWidget):
         if show_back:
             top.addWidget(button("←  CLIPS", self.back.emit))
         top.addStretch(1)
+        self._tricks_button = QPushButton("TRICKS")
+        self._tricks_button.setToolTip("Every trick the app names, with your best one of each")
+        self._tricks_button.clicked.connect(self._toggle_tricks)
+        top.addWidget(self._tricks_button)
         top.addWidget(self._filter)
 
         stats = QHBoxLayout()
@@ -297,9 +317,15 @@ class PilotPage(QWidget):
         rows = QVBoxLayout()
         rows.addWidget(self._view)
         rows.addWidget(self._list, 1)
-        lower = QHBoxLayout()
+        flights = QWidget()
+        lower = QHBoxLayout(flights)
+        lower.setContentsMargins(0, 0, 0, 0)
         lower.addLayout(rows, 1)
         lower.addWidget(card)
+        self._tricks = TricksPanel(tools)
+        self._lower = QStackedWidget()
+        self._lower.addWidget(flights)
+        self._lower.addWidget(self._tricks)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 16, 24, 16)
@@ -311,8 +337,22 @@ class PilotPage(QWidget):
         layout.addWidget(self._challenge)
         layout.addWidget(self._chart, 1)
         layout.addWidget(self._insight)
-        layout.addLayout(lower, 1)
+        layout.addWidget(self._lower, 1)
         layout.addWidget(note)
+
+    def _toggle_tricks(self) -> None:
+        """Switch the lower half between the flight list and the tricks."""
+        showing = self._lower.currentIndex() == 1
+        self._lower.setCurrentIndex(0 if showing else 1)
+        self._tricks_button.setText("TRICKS" if showing else "FLIGHTS")
+        if showing:
+            self._tricks.stop()
+        else:
+            self._tricks.show_flights(self._shown)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self._tricks.stop()
+        super().hideEvent(event)
 
     def refresh(self) -> None:
         """Read the saved flights again."""

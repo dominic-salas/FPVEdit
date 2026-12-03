@@ -287,8 +287,16 @@ def _nominal_rate(stream: dict[str, Any]) -> Fraction | None:
 
     ``r_frame_rate`` is exact for constant-rate DVR footage (60/1). ``avg_frame_rate``
     drifts by a few parts per million when a frame is missing, so it is the fallback.
-    Absurd values (some MPEG-TS files report 90000/1) fall through to the average.
+    Absurd values (some MPEG-TS files report 90000/1) fall through to the average, and so
+    does a base rate that is a whole multiple of the average (HDZero goggles record 90 fps
+    files whose base rate reads 180/1).
     """
+    base = parse_ratio(stream.get("r_frame_rate"))
+    average = parse_ratio(stream.get("avg_frame_rate"))
+    if base is not None and average is not None and 1 <= average <= 240 and base > average:
+        multiple = base / average
+        if round(multiple) >= 2 and abs(multiple - round(multiple)) <= Fraction(5, 1000):
+            return _standard_rate(average)
     for key in ("r_frame_rate", "avg_frame_rate"):
         rate = parse_ratio(stream.get(key))
         if rate is not None and 1 <= rate <= 240:

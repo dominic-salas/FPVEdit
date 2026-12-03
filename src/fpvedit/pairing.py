@@ -30,8 +30,9 @@ class PairConfig:
     rate_hz: float = 10.0  # coarse search samples per second
     detrend_s: float = 3.0  # slower turning (a long orbit) is taken out
     min_overlap_s: float = 20.0  # the two must share at least this much flight
-    min_peak: float = 0.5  # Pearson correlation at the best alignment
-    min_margin: float = 0.15  # ... above the best alignment elsewhere
+    min_peak: float = 0.42  # Pearson correlation at the best alignment (a stabilised
+    # camera file turns less than the goggles show: a true pair measured 0.48)
+    min_margin: float = 0.1  # ... above the best alignment elsewhere
     elsewhere_s: float = 1.0  # what counts as elsewhere
     refine_s: float = 0.3  # the fine search, either side of the coarse alignment
     clock_slack_s: float | None = None  # file times trusted to this much; None: not used

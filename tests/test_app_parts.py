@@ -559,3 +559,37 @@ def test_a_clip_path_is_resolved_only_once(tmp_path: Path, monkeypatch: pytest.M
     keys = {clip_key(clip) for _ in range(50)}
     assert keys == {resolve(clip)}
     assert calls == [clip]
+
+
+def test_pilot_page_lists_the_tricks_with_the_pilots_best_one(tmp_path: Path) -> None:
+    from fpvedit.app.pilotpage import PilotPage
+    from fpvedit.app.trickspage import example_span
+    from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
+    from fpvedit.history import FlightHistory
+    from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
+
+    _ = QApplication.instance() or QApplication([])
+    good = FlightScore(Status.SCORED, SCORER_VERSION, 60.0, "daylight", freestyle=40.0, flow=50.0)
+    history = FlightHistory(":memory:")
+    flight = tmp_path / "a.mp4"
+    flight.write_bytes(b"1")
+    history.record([(flight, good)])
+    roll = Trick(10.0, 10.5, "roll", 1.0, True, 250)
+    flip = Trick(12.0, 12.4, "back flip", 1.0, True, 250)
+    run = ComboRun(COMBO_VERSION, (Combo((roll, flip, roll), 2250, "GREAT!", "x"),))
+    history.set_combos(flight, run)
+    page = PilotPage(history, show_back=False)  # no FFmpeg: the cards show, nothing plays
+    page.show()
+    page.refresh()
+    page._tricks_button.click()
+    assert page._tricks_button.text() == "FLIGHTS"
+    items = [page._tricks._list.item(i).text() for i in range(page._tricks._list.count())]
+    assert items[0] == "ROLL   2x" and items[1] == "BACK FLIP   1x"
+    assert any(item.endswith("not yet") for item in items)
+    assert "CLOSE PASS" not in " ".join(items)
+    assert page._tricks._count.text() == "IN YOUR FLIGHTS 2 TIMES"
+    page._tricks._list.setCurrentRow(len(items) - 1)
+    assert page._tricks._count.text() == "NOT IN YOUR FLIGHTS YET"
+    assert example_span(page._tricks._rows[0][1]) == (9.0, 11.3)  # type: ignore[arg-type]
+    page._tricks_button.click()
+    assert page._tricks_button.text() == "TRICKS"

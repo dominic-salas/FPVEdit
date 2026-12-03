@@ -82,6 +82,7 @@ def test_stream_indexes_with_audio_first() -> None:
         ({"r_frame_rate": "0/0", "pix_fmt": "yuvj420p"}, Fraction(60000, 1001), "pc"),
         ({"r_frame_rate": "0/0", "avg_frame_rate": "0/0"}, None, None),
         ({"r_frame_rate": "25/1", "color_range": "tv"}, Fraction(25), "tv"),
+        ({"r_frame_rate": "180/1", "avg_frame_rate": "1390050/15445"}, Fraction(90), None),
     ],
 )
 def test_nominal_rate_and_colour_range(
