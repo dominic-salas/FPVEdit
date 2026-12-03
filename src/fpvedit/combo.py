@@ -18,13 +18,15 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 from fpvedit.attitude import fast_turns
 from fpvedit.flight import runs
+from fpvedit.learned import LearnedNames, Turn
 from fpvedit.rating import ClipSignals
 from fpvedit.tricks import (
     TRIPPY,
@@ -97,6 +99,7 @@ class Trick:
     turns: float  # how many whole turns (0 for tricks scored by kind)
     clean: bool
     points: int  # the same for every trick of the same name
+    turn: tuple[float, float, float] | None = None  # net degrees (pitch, yaw, roll) if a turn
 
 
 @dataclass(frozen=True)
@@ -230,16 +233,16 @@ def find_tricks(
     usable: BoolArray,
     config: ComboConfig | None = None,
     trick_config: TrickConfig | None = None,
-) -> list[tuple[float, float, str, float, bool]]:
+) -> list[tuple[float, float, str, float, bool, Turn | None]]:
     """Every trick in usable footage, in time order: (start s, end s, name, whole turns,
-    clean). Points come later, once repeats are known (`score_combos`)."""
+    clean, net degrees turned for a fast turn). Points come later (`score_combos`)."""
     config = config or ComboConfig()
     trick_config = trick_config or TrickConfig()
     fps = signals.fps
     rotation = np.nan_to_num(signals.rotation)
     confidence = np.nan_to_num(signals.confidence)
     rate = np.linalg.norm(rotation, axis=1)
-    found: list[tuple[float, float, str, float, bool]] = []
+    found: list[tuple[float, float, str, float, bool, Turn | None]] = []
     taken = np.zeros(len(rotation), dtype=bool)
 
     def inside(start: int, end: int) -> bool:
@@ -247,11 +250,11 @@ def find_tricks(
 
     trippy = trippy_frames(rotation, confidence, np.nan_to_num(signals.approach), fps) & usable
     for start, end in runs(trippy):
-        found.append((start / fps, end / fps, TRIPPY, 0.0, True))
+        found.append((start / fps, end / fps, TRIPPY, 0.0, True, None))
         taken[start:end] = True
     for start, end in tic_toc_frames(rotation, fps, trick_config):
         if inside(start, end) and not taken[start:end].any():
-            found.append((start / fps, end / fps, "tic-toc", 0.0, True))
+            found.append((start / fps, end / fps, "tic-toc", 0.0, True, None))
             taken[start:end] = True
     for start, end, joined in joined_turns(fast_turns(rotation, fps), rotation, fps, config):
         if not inside(start, end) or taken[start:end].any():
@@ -275,12 +278,14 @@ def find_tricks(
         if turns + 1e-9 < config.min_turns:
             continue
         clean = is_clean(rate[start:end], config)
-        found.append((start / fps, end / fps, name, turns, clean))
+        pitch, yaw, roll = (rotation[start:end].sum(axis=0) / fps).tolist()
+        turned = (float(pitch), float(yaw), float(roll))
+        found.append((start / fps, end / fps, name, turns, clean, turned))
         taken[start:end] = True
     loops = power_loop_frames(rotation, usable, fps, trick_config) > 0
     for start, end in runs(loops):
         if not taken[start:end].any():
-            found.append((start / fps, end / fps, "power loop", 0.0, True))
+            found.append((start / fps, end / fps, "power loop", 0.0, True, None))
             taken[start:end] = True
     return sorted(found)
 
@@ -331,15 +336,27 @@ def _reset_between(
     return longest >= config.reset_s * fps
 
 
+def _combo_of(tricks: Sequence[Trick], bailed: bool) -> Combo:
+    """A combo of ``tricks``: their points added up, times how many there are."""
+    multiplier = min(len(tricks), MAX_MULTIPLIER)
+    points = 0 if bailed else sum(t.points for t in tricks) * multiplier
+    word, colour = (BAIL, "FF3B3B") if bailed else word_for(points)
+    return Combo(tuple(tricks), points, word, colour, bailed)
+
+
 def score_combos(
-    signals: ClipSignals, usable: BoolArray, config: ComboConfig | None = None
+    signals: ClipSignals,
+    usable: BoolArray,
+    config: ComboConfig | None = None,
+    learned: LearnedNames | None = None,
 ) -> ComboRun:
-    """The combos of one recording, in time order."""
+    """The combos of one recording, in time order, with the names the pilot taught the
+    app (``learned``) where their answers agree."""
     config = config or ComboConfig()
     found = find_tricks(signals, usable, config)
     tricks = [
-        Trick(start, end, name, turns, clean, trick_points(name))
-        for start, end, name, turns, clean in found
+        Trick(start, end, name, turns, clean, trick_points(name), turned)
+        for start, end, name, turns, clean, turned in found
     ]
     groups: list[list[Trick]] = []
     for trick in tricks:
@@ -358,16 +375,34 @@ def score_combos(
     for group in groups:
         end = group[-1].end
         bailed = any(group[0].start <= c <= end + config.bail_after_s for c in signals.crashes)
-        multiplier = min(len(group), MAX_MULTIPLIER)
-        points = 0 if bailed else sum(t.points for t in group) * multiplier
-        word, colour = (BAIL, "FF3B3B") if bailed else word_for(points)
-        combos.append(Combo(tuple(group), points, word, colour, bailed))
-    return ComboRun(COMBO_VERSION, tuple(combos))
+        combos.append(_combo_of(group, bailed))
+    run = ComboRun(COMBO_VERSION, tuple(combos))
+    return relabel(run, learned) if learned is not None else run
+
+
+def relabel(run: ComboRun, learned: LearnedNames) -> ComboRun:
+    """``run`` with each turn renamed as the pilot taught (`learned.py`) and the points
+    worked out again from the new names; tricks without a measured turn keep theirs."""
+    if not learned.examples:
+        return run
+    combos = []
+    for combo in run.combos:
+        tricks = []
+        for trick in combo.tricks:
+            name = learned.name(trick.name, trick.turn)
+            tricks.append(replace(trick, name=name, points=trick_points(name)))
+        combos.append(_combo_of(tricks, combo.bailed))
+    return ComboRun(run.version, tuple(combos))
 
 
 def run_to_json(run: ComboRun) -> str:
     """A flight's combos as text, to keep with its score."""
     return json.dumps(asdict(run), separators=(",", ":"))
+
+
+def _trick(data: dict[str, Any]) -> Trick:
+    turn = data.pop("turn", None)
+    return Trick(**data, turn=(float(turn[0]), float(turn[1]), float(turn[2])) if turn else None)
 
 
 def run_from_json(text: str) -> ComboRun | None:
@@ -378,7 +413,7 @@ def run_from_json(text: str) -> ComboRun | None:
             return None
         combos = tuple(
             Combo(
-                tricks=tuple(Trick(**trick) for trick in combo["tricks"]),
+                tricks=tuple(_trick(trick) for trick in combo["tricks"]),
                 points=int(combo["points"]),
                 word=str(combo["word"]),
                 colour=str(combo["colour"]),

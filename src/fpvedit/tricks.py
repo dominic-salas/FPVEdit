@@ -141,6 +141,27 @@ def name_turn(pitch: float, yaw: float, roll: float, config: TrickConfig | None 
     return "flip"  # pitch and a sideways turn together: the axis is unclear
 
 
+def _turn_span(rotation: FloatArray, index: int, fps: float) -> tuple[int, int, int, int]:
+    """(low, high) of the second around the turn peaking at ``index``, widened to cover
+    the whole fast turn, and (start, end) of that fast turn (the second itself when the
+    peak is outside any)."""
+    half = max(1, round(0.5 * fps))
+    low, high = max(0, index - half), index + half
+    start, end = low, high
+    for a, b in fast_turns(rotation, fps):
+        if a <= index < b:
+            low, high, start, end = min(low, a), max(high, b), a, b
+            break
+    return low, high, start, end
+
+
+def turn_degrees(rotation: FloatArray, index: int, fps: float) -> tuple[float, float, float]:
+    """Net degrees (pitch, yaw, roll) of the fast turn peaking at frame ``index``."""
+    _, _, start, end = _turn_span(rotation, index, fps)
+    pitch, yaw, roll = (rotation[start:end].sum(axis=0) / fps).tolist()
+    return float(pitch), float(yaw), float(roll)
+
+
 def name_fast_turn(
     rotation: FloatArray,
     confidence: FloatArray,
@@ -157,18 +178,11 @@ def name_fast_turn(
     "flip".
     """
     config = config or TrickConfig()
-    half = max(1, round(0.5 * fps))
-    low, high = max(0, index - half), index + half
-    turn = low, high
-    for start, end in fast_turns(rotation, fps):
-        if start <= index < end:
-            low, high, turn = min(low, start), max(high, end), (start, end)
-            break
+    low, high, _, _ = _turn_span(rotation, index, fps)
     # The fit is judged over the second around the turn too: the fastest frames blur.
     if float(np.mean(confidence[low:high])) < config.min_confidence:
         return "flip"
-    pitch, yaw, roll = (rotation[turn[0] : turn[1]].sum(axis=0) / fps).tolist()
-    return name_turn(pitch, yaw, roll, config)
+    return name_turn(*turn_degrees(rotation, index, fps), config)
 
 
 def tic_toc_frames(

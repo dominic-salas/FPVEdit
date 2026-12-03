@@ -92,7 +92,7 @@ tuned on, so expect less on other footage.
 | 58 | Regular orbit | Circles a pole or tree that stays in the middle | not named |
 | 59 | Switch orbit | The same the other way | not named |
 | 60 | Matty flip | Front flip that climbs over an object | front flip |
-| 61 | Vanny roll | Rolls twice around an object | double roll (often a combo by mistake) |
+| 61 | Vanny roll | Rolls twice around an object | double roll |
 | 62 | Juicy flick | A flick over an object with a roll in it | roll, hurricane flip |
 | 63 | Throw back | Flips back the way it came | front flip |
 | 64 | Immelmann | Half loop up then half roll level | not named |
@@ -137,9 +137,41 @@ tuned on, so expect less on other footage.
 - **Roll against yaw.** Rolls and yaw spins differ mainly by how the up-tilted camera
   mixes them. Without gravity a makita flip (roll plus yaw) reads as a plain roll, and a
   camera tilted much more than about 15 degrees can turn a double roll into a makita flip.
+  A makita flip is only named when roll and yaw are within 1.5 times of each other.
 - **Blur.** A fast yaw spin smears the picture, so the app often cannot follow it and
   leaves a plain "flip".
 - **Lens width.** Turn angles are measured through an assumed lens width. A much wider
   lens than the default reads every turn larger, a narrower one smaller.
 - **Trippy spin or tornado dive.** Without the gravity model (the `ml` extra) both are
   called a trippy spin.
+
+## Combos and replays
+
+FlowFlight links tricks landed close together into a combo. Each trick's points come from
+its name (a back flip is always worth the same), and the combo's points are their sum
+times the number of tricks, up to 10. Close passes are not tricks here. A turn that stalls
+and carries on the same way (within 0.35 s, or a part turn finished within 0.8 s) counts
+as one trick, so a roll the pilot finishes after a pause is one roll.
+
+## Teaching the names
+
+The rules above were tuned on a trick dictionary flown by other pilots, and each pilot's
+flying, camera tilt and quad turn the same trick a little differently. The RIGHT NAME?
+question in Review's shot panel teaches the app your version: each answer is kept with the
+turn it was about (`my-names.jsonl` in the app's data folder). When at least two answered
+turns are close to a new one (within about a third of its size, left and right counting as
+the same) and at least two thirds of them agree, the new turn takes that name: in Review,
+the score overlay, replays and the Tricks page, for flights already scored too. One answer
+alone changes nothing, and "no" without a name teaches nothing. Roughly two or three
+answers per kind of trick are enough.
+
+## The Tricks page
+
+The Pilot page's TRICKS button lists every trick the app names, how often it is in the
+scored flights, and the best one playing on a loop.
+
+Replays can play a sound as each trick lands, one step higher per trick in the combo,
+with the top step repeating. The app ships no sounds: put numbered sound files (`1.wav`,
+`2.wav`, ...) in the `streak sounds` folder of the app's data folder
+(`%LOCALAPPDATA%\FPVEdit` on Windows). They play over the recording's own sound, not
+over music.

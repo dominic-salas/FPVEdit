@@ -12,9 +12,10 @@ same form. The taste learns from those more weakly (`taste.EDITS`); a shot's own
 always win over what an edit said about it.
 
 "Right name?" answers in the shot panel go to ``my-names.jsonl``: the trick at a time in a
-recording, the name the app gave it and the pilot's answer ("yes", "no" or the right name).
-They are kept apart from the edits, which hold one entry per shot. They measure how often
-the names are right, and the pilot's own name is shown instead of the app's.
+recording, the name the app gave it, the turn it measured and the pilot's answer ("yes",
+"no" or the right name). They are kept apart from the edits, which hold one entry per shot.
+They measure how often the names are right, the pilot's own name is shown instead of the
+app's, and the app learns from them to name the pilot's other turns (`learned.py`).
 """
 
 from __future__ import annotations
@@ -26,12 +27,12 @@ from pathlib import Path
 from typing import Any
 
 from fpvedit.app.clips import clip_key
+from fpvedit.learned import NAMES_FILE, LearnedNames, from_answers
 from fpvedit.montage import Shot
 from fpvedit.rating import Quality
 from fpvedit.taste import EDITS, RatedShot
 
 EDITS_FILE = "my-edits.jsonl"
-NAMES_FILE = "my-names.jsonl"
 
 
 def shot_key(path: Path, shot: Shot) -> str:
@@ -48,6 +49,7 @@ class MyRatings:
         self.edits_file = file.with_name(EDITS_FILE) if file is not None else None
         self.names_file = file.with_name(NAMES_FILE) if file is not None else None
         self._names: dict[str, dict[str, Any]] = {}  # the latest answer for each trick
+        self._learned: LearnedNames | None = None  # worked out from ``_names`` when needed
         self._stars: dict[str, int] = {}
         self._entries: dict[str, dict[str, Any]] = {}  # the latest rating of each shot
         self._edits: dict[str, dict[str, Any]] = {}  # the latest edit of each shot
@@ -119,9 +121,17 @@ class MyRatings:
             entries.append(entry)
         _append(self.edits_file, entries)
 
-    def note_name(self, path: Path, time: float, shown: str, answer: str) -> None:
+    def note_name(
+        self,
+        path: Path,
+        time: float,
+        shown: str,
+        answer: str,
+        turn: tuple[float, float, float] | None = None,
+    ) -> None:
         """Remember the pilot's answer to "right name?" for the trick at ``time`` (seconds)
-        of the recording at ``path``: "yes", "no" or the right name."""
+        of the recording at ``path``: "yes", "no" or the right name, with the ``turn`` it
+        was about (net degrees: pitch, yaw, roll) so the app can learn from it."""
         entry: dict[str, Any] = {
             "key": moment_key(path, time),
             "recording": str(path),
@@ -130,7 +140,10 @@ class MyRatings:
             "answer": answer,
             "named_at": time_stamp(),
         }
+        if turn is not None:
+            entry["turn"] = [round(v, 1) for v in turn]
         self._names[entry["key"]] = entry
+        self._learned = None
         _append(self.names_file, [entry])
 
     def answer(self, path: Path, time: float) -> str | None:
@@ -138,10 +151,23 @@ class MyRatings:
         entry = self._names.get(moment_key(path, time))
         return str(entry["answer"]) if entry is not None else None
 
-    def name(self, path: Path, time: float, shown: str) -> str:
-        """The trick's name: the pilot's own when they gave one, else ``shown``."""
+    def name(
+        self, path: Path, time: float, shown: str, turn: tuple[float, float, float] | None = None
+    ) -> str:
+        """The trick's name: the pilot's own when they gave one, else what their answers
+        about similar turns taught (`learned.py`), else ``shown``."""
         answer = self.answer(path, time)
-        return answer if answer not in (None, "yes", "no") else shown
+        if answer not in (None, "yes", "no"):
+            return str(answer)
+        if answer is not None:
+            return shown
+        return self.learned().name(shown, turn)
+
+    def learned(self) -> LearnedNames:
+        """What the pilot's "right name?" answers taught so far."""
+        if self._learned is None:
+            self._learned = from_answers(self._names.values())
+        return self._learned
 
     def names_right(self) -> tuple[int, int]:
         """How many answered names were right ("yes"), of how many answered."""

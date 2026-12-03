@@ -1,0 +1,111 @@
+import json
+from pathlib import Path
+from typing import Any
+
+from fpvedit.combo import Combo, ComboRun, Trick, relabel, run_from_json, run_to_json, trick_points
+from fpvedit.history import FlightHistory
+from fpvedit.learned import Example, LearnedNames, distance, from_answers, load
+
+ROLL = (20.0, 60.0, 350.0)  # a roll as the camera sees it: mostly roll, some yaw and tilt
+
+
+def taught(*examples: tuple[tuple[float, float, float], str]) -> LearnedNames:
+    return LearnedNames(tuple(Example(turn, name) for turn, name in examples))
+
+
+def test_one_answer_changes_nothing() -> None:
+    names = taught((ROLL, "barrel roll"))
+    assert names.name("roll", ROLL) == "roll"
+
+
+def test_two_agreeing_answers_rename_close_turns() -> None:
+    names = taught((ROLL, "barrel roll"), ((10.0, 40.0, 330.0), "barrel roll"))
+    assert names.name("roll", (15.0, 55.0, 340.0)) == "barrel roll"
+
+
+def test_a_turn_far_from_every_answer_keeps_the_rules_name() -> None:
+    names = taught((ROLL, "barrel roll"), ((10.0, 40.0, 330.0), "barrel roll"))
+    assert names.name("back flip", (360.0, 0.0, 0.0)) == "back flip"
+
+
+def test_answers_that_disagree_change_nothing() -> None:
+    names = taught((ROLL, "barrel roll"), (ROLL, "roll"), (ROLL, "aileron roll"))
+    assert names.name("roll", ROLL) == "roll"
+
+
+def test_a_left_roll_learns_from_a_right_roll() -> None:
+    names = taught((ROLL, "barrel roll"), (ROLL, "barrel roll"))
+    left = (20.0, -60.0, -350.0)
+    assert distance(ROLL, left) == 0.0
+    assert names.name("roll", left) == "barrel roll"
+
+
+def test_a_front_flip_does_not_learn_from_a_back_flip() -> None:
+    names = taught(((360.0, 0.0, 0.0), "loop"), ((350.0, 0.0, 0.0), "loop"))
+    assert names.name("front flip", (-360.0, 0.0, 0.0)) == "front flip"
+
+
+def test_answers_become_examples() -> None:
+    entries: list[dict[str, Any]] = [
+        {"key": "a|1", "shown": "roll", "answer": "yes", "turn": [1, 2, 300]},
+        {"key": "b|2", "shown": "flip", "answer": "split-S", "turn": [200, 0, 180]},
+        {"key": "c|3", "shown": "flip", "answer": "no", "turn": [200, 0, 180]},
+        {"key": "d|4", "shown": "flip", "answer": "split-S"},  # from before turns were kept
+        {"key": "b|2", "shown": "flip", "answer": "power loop", "turn": [200, 0, 180]},
+    ]
+    examples = from_answers(entries).examples
+    assert sorted(e.name for e in examples) == ["power loop", "roll"]
+
+
+def test_load_skips_damaged_lines_and_missing_files(tmp_path: Path) -> None:
+    file = tmp_path / "my-names.jsonl"
+    assert load(file).examples == ()
+    good = {"key": "a|1", "shown": "roll", "answer": "yes", "turn": [1, 2, 300]}
+    file.write_text("{oops\n" + json.dumps(good) + "\n", encoding="utf-8")
+    assert len(load(file).examples) == 1
+
+
+def _run() -> ComboRun:
+    tricks = (
+        Trick(1.0, 1.5, "roll", 1.0, True, trick_points("roll"), ROLL),
+        Trick(1.8, 2.0, "power loop", 0.0, True, trick_points("power loop")),
+    )
+    total = sum(t.points for t in tricks) * 2
+    return ComboRun(2, (Combo(tricks, total, "NICE", "FFFFFF"),))
+
+
+def test_relabel_renames_turns_and_adds_the_points_up_again() -> None:
+    names = taught((ROLL, "double roll"), (ROLL, "double roll"))
+    combo = relabel(_run(), names).combos[0]
+    assert [t.name for t in combo.tricks] == ["double roll", "power loop"]
+    assert combo.tricks[0].points == trick_points("double roll")
+    assert combo.points == (trick_points("double roll") + trick_points("power loop")) * 2
+
+
+def test_the_turn_is_kept_with_saved_combos() -> None:
+    back = run_from_json(run_to_json(_run()))
+    assert back is not None
+    assert back.combos[0].tricks[0].turn == ROLL
+    assert back.combos[0].tricks[1].turn is None
+
+
+def test_saved_flights_show_the_names_taught_since(tmp_path: Path) -> None:
+    names_file = tmp_path / "my-names.jsonl"
+    history = FlightHistory(tmp_path / "flights.sqlite", names_file=names_file)
+    history._db.execute(  # a saved flight, as an import leaves it
+        "INSERT INTO flights (key, name, batch, version, status, conditions, flying_s,"
+        " freestyle, flow, difficulty, variety, linking, continuity, smoothness, crashes,"
+        " turns, disqualified, combos) VALUES ('k', 'f', 1, 1, 'scored', 'ok', 60, 50, 50,"
+        " 50, 50, 50, 50, 50, 0, 3, '', ?)",
+        (run_to_json(_run()),),
+    )
+    run = history.flights()[0].combo_run
+    assert run is not None and run.combos[0].tricks[0].name == "roll"
+    answers = [
+        {"key": f"r|{i}", "shown": "roll", "answer": "double roll", "turn": list(ROLL)}
+        for i in range(2)
+    ]
+    names_file.write_text("\n".join(json.dumps(a) for a in answers), encoding="utf-8")
+    run = history.flights()[0].combo_run
+    assert run is not None and run.combos[0].tricks[0].name == "double roll"
+    history.close()

@@ -63,6 +63,7 @@ from fpvedit.tricks import (
     power_loop_frames,
     tic_toc_frames,
     trippy_frames,
+    turn_degrees,
 )
 
 FloatArray = NDArray[np.float64]
@@ -94,6 +95,7 @@ class Moment:
     kind: MomentKind
     weight: float
     trick: str = ""  # what the turn looks like (`tricks.py`), e.g. "back flip", "roll"
+    turn: tuple[float, float, float] | None = None  # a flip's net degrees: pitch, yaw, roll
 
     @property
     def name(self) -> str:
@@ -223,7 +225,8 @@ def find_moments(
         big = turned_1s[index] >= config.big_flip_deg
         weight = config.flip_weight + (config.big_flip_weight if big else 0.0)
         trick = name_fast_turn(motion.rotation, confidence, index, fps)
-        moments.append(Moment(index / fps, MomentKind.FLIP, weight, trick))
+        turn = turn_degrees(motion.rotation, index, fps)
+        moments.append(Moment(index / fps, MomentKind.FLIP, weight, trick, turn))
     # A flip the blur hides: the flow reads too little of it, and tracking collapses.
     tracking = rolling_median(np.nan_to_num(confidence), max(1, round(0.1 * fps)))
     lost = -window_max(-tracking, 2 * second)
@@ -235,7 +238,8 @@ def find_moments(
         np.where(blurred, turned_1s, 0.0), config.blurred_flip_deg, config.flip_gap_s, fps
     ):
         trick = name_fast_turn(motion.rotation, confidence, index, fps)
-        moments.append(Moment(index / fps, MomentKind.FLIP, config.flip_weight, trick))
+        turn = turn_degrees(motion.rotation, index, fps)
+        moments.append(Moment(index / fps, MomentKind.FLIP, config.flip_weight, trick, turn))
         flips.append(index)
     # Power loops: a full pitch turn too slow to count as a flip, away from any flip.
     loops = power_loop_frames(motion.rotation, usable, fps)

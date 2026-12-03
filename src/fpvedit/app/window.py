@@ -82,6 +82,7 @@ from fpvedit.app.widgets import button, plural, timecode
 from fpvedit.combo import score_combos
 from fpvedit.errors import CancelledError, FPVEditError
 from fpvedit.history import Flight, FlightHistory, summarise
+from fpvedit.learned import NAMES_FILE
 from fpvedit.lines import Line, no_lines_message
 from fpvedit.media import MediaInfo, Tools, find_tools, run_tool
 from fpvedit.montage import Shot, pick_shots
@@ -389,7 +390,11 @@ class MainWindow(QMainWindow):
         self._pages.addWidget(self._rate)
         self._rated_clips: set[Path] = set()  # clips whose shots went to the rating screen
         self._history = open_history()
-        self._pilot = PilotPage(self._history, not self._product.modes) if self._history else None
+        self._pilot = (
+            PilotPage(self._history, not self._product.modes, tools=self._tools)
+            if self._history
+            else None
+        )
         if self._pilot is not None:
             self._pilot.back.connect(lambda: self._show_page(self.CLIPS))
             self._pilot.replay.connect(lambda flight: self._make_replay(flight, clip=False))
@@ -1408,6 +1413,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot export", str(exc))
             return
 
+        learned = self._review.ratings.learned()
+
         def work(progress: Progress) -> object:
             started = time.monotonic()
             progress("Checking for NVIDIA GPU encoding", 0.0)
@@ -1428,6 +1435,7 @@ class MainWindow(QMainWindow):
                     score_overlay=score_overlay,
                     pairs=plan.pairs,
                     sounds=sounds,
+                    learned=learned,
                 ),
             )
             where = "the GPU (NVENC)" if used == NVENC else "the CPU"
@@ -1628,7 +1636,7 @@ def open_history() -> FlightHistory | None:
         return None
     try:
         base.mkdir(parents=True, exist_ok=True)
-        return FlightHistory(base / "flights.sqlite")
+        return FlightHistory(base / "flights.sqlite", names_file=base / NAMES_FILE)
     except (OSError, sqlite3.Error) as error:
         logging.getLogger("fpvedit.app").warning("could not open flight scores: %s", error)
         return None

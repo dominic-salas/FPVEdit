@@ -37,6 +37,7 @@ from fpvedit.errors import (
 )
 from fpvedit.flight import FlightConfig
 from fpvedit.highlights import Interval, Selection, SelectionConfig
+from fpvedit.learned import LearnedNames
 from fpvedit.lines import Line, LinesConfig, find_lines, no_lines_message, pick_lines
 from fpvedit.measure import MeasureConfig
 from fpvedit.media import (
@@ -1037,6 +1038,7 @@ def _scored_parts(
     clips: Mapping[int, Clip],
     pairs: Sequence[Pair],
     runs: dict[int, ComboRun],
+    learned: LearnedNames | None = None,
 ) -> list[tuple[ComboRun, float, float]]:
     """Each segment of a part with the combos it shows, on the timeline they were measured
     on: a camera file's segment takes the score of the goggle recording it shows."""
@@ -1057,7 +1059,8 @@ def _scored_parts(
         if measured.cuts is None:
             continue
         if measured.index not in runs:
-            runs[measured.index] = score_combos(measured.cuts.signals, measured.cuts.usable)
+            cuts = measured.cuts
+            runs[measured.index] = score_combos(cuts.signals, cuts.usable, learned=learned)
         parts.append((runs[measured.index], segment.start - shift, segment.end - shift))
     return parts
 
@@ -1076,15 +1079,17 @@ def render_montage(
     score_overlay: bool = False,
     pairs: Sequence[Pair] = (),
     sounds: Sequence[Path] = (),
+    learned: LearnedNames | None = None,
 ) -> float:
     """Render ``shots`` in the order given to ``final`` and validate it; returns its duration.
 
-    ``music`` tracks play one after another as the soundtrack, in place of the
-    recordings' own sound (kept otherwise). ``vertical`` makes a 9:16 video for phones
-    (`montage_fit`). ``score_overlay`` draws each recording's combo score over its shots
-    (`combo.py`, `overlay.py`). Shots of a goggle recording in ``pairs`` are rendered from
-    its camera file (`shown_from_camera`). With the score drawn, each trick also lands with
-    its step of ``sounds`` (`streak.py`) over the recordings' sound."""
+        ``music`` tracks play one after another as the soundtrack, in place of the
+        recordings' own sound (kept otherwise). ``vertical`` makes a 9:16 video for phones
+        (`montage_fit`). ``score_overlay`` draws each recording's combo score over its shots
+        (`combo.py`, `overlay.py`). Shots of a goggle recording in ``pairs`` are rendered from
+        its camera file (`shown_from_camera`). With the score drawn, each trick also lands with
+        its step of ``sounds`` (`streak.py`) over the recordings' sound. The score's trick names
+    follow what the pilot taught (``learned``, `learned.py`)."""
     if not shots:
         raise InvalidInputError("no shots to render")
     scored = {clip.index: clip for clip in clips}  # whose measurements give the score
@@ -1109,7 +1114,7 @@ def render_montage(
                 shown: list[tuple[ComboRun, float, float]] = []
                 if score_overlay:
                     script = work_dir / f"part{number:03d}.ass"
-                    shown = _scored_parts(clip, segments, scored, pairs, runs)
+                    shown = _scored_parts(clip, segments, scored, pairs, runs, learned)
                     if clip.index not in canvases:
                         canvases[clip.index] = (
                             VERTICAL if fit.fill else overlay_canvas(tools, clip.info)

@@ -995,7 +995,7 @@ class ReviewPage(QWidget):
         )
         path = self._info(shot).path
         named = tuple(
-            dataclasses.replace(m, trick=self._mine.name(path, m.time, m.name))
+            dataclasses.replace(m, trick=self._mine.name(path, m.time, m.name, m.turn))
             for m in shot.moments
         )
         self._shot_title.setText(headline(dataclasses.replace(shot, moments=named)).capitalize())
@@ -1092,7 +1092,8 @@ class ReviewPage(QWidget):
         if asked is None:
             return
         try:
-            self._mine.note_name(self._info(shot).path, asked.time, asked.name, answer)
+            path = self._info(shot).path
+            self._mine.note_name(path, asked.time, asked.name, answer, asked.turn)
         except OSError as exc:
             self._say(f"Could not save your answer: {exc}")
             return

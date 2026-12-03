@@ -1,0 +1,109 @@
+"""Trick names learned from the pilot's own answers.
+
+The rules in `tricks.py` name a turn from the degrees it turned on each camera axis, tuned
+on a trick dictionary flown by other pilots. A pilot's own flying, camera tilt and quad
+turn the same tricks a little differently, so when they answer "right name?" in Review
+(`app/review.py`) the answer is kept with the turn it was about (``my-names.jsonl`` in the
+app's data folder): "yes" confirms the app's name, a picked name corrects it, "no" alone
+says nothing about the right name and is left out.
+
+A new turn takes a learned name when at least ``MIN_VOTES`` answered turns are close to it
+(``RADIUS``) and at least ``AGREE`` of them gave that name. Otherwise the rules' name
+stays, so a few answers change little and one odd answer changes nothing. Left and right
+are the same trick: a turn is compared with its mirror image too.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+NAMES_FILE = "my-names.jsonl"
+RADIUS = 0.35  # how close two turns must be, as a share of the larger one's size
+MIN_VOTES = 2  # answered turns that must be close before a name is learned
+AGREE = 2 / 3  # share of those that must give the same name
+MIN_SIZE_DEG = 180.0  # small turns are compared as if they were this big
+
+Turn = tuple[float, float, float]  # net degrees turned: pitch, yaw, roll (camera axes)
+
+
+def mirrored(turn: Sequence[float]) -> Turn:
+    """The same turn flown the other way round: yaw and roll change sign together, so a
+    left roll matches a right roll and a roll still differs from a yaw spin."""
+    pitch, yaw, roll = turn
+    return (float(pitch), -float(yaw), -float(roll))
+
+
+def distance(a: Sequence[float], b: Sequence[float]) -> float:
+    """How different two turns are, as a share of the larger one (0 is the same)."""
+    size = max(math.hypot(*a), math.hypot(*b), MIN_SIZE_DEG)
+    return min(math.dist(a, b), math.dist(a, mirrored(b))) / size
+
+
+@dataclass(frozen=True)
+class Example:
+    turn: Turn
+    name: str
+
+
+@dataclass(frozen=True)
+class LearnedNames:
+    examples: tuple[Example, ...] = ()
+
+    def name(self, shown: str, turn: Sequence[float] | None) -> str:
+        """The learned name for ``turn`` if the pilot's answers agree on one, else
+        ``shown`` (the rules' name)."""
+        if turn is None or len(turn) != 3 or not self.examples:
+            return shown
+        votes = Counter(e.name for e in self.examples if distance(e.turn, turn) <= RADIUS)
+        total = sum(votes.values())
+        if total < MIN_VOTES:
+            return shown
+        best, count = votes.most_common(1)[0]
+        return best if count >= AGREE * total else shown
+
+
+def from_answers(entries: Iterable[Mapping[str, Any]]) -> LearnedNames:
+    """The examples in "right name?" answers (the latest one for each trick)."""
+    latest: dict[str, Mapping[str, Any]] = {}
+    for entry in entries:
+        key = entry.get("key")
+        if isinstance(key, str):
+            latest[key] = entry
+    examples = []
+    for entry in latest.values():
+        turn, answer, shown = entry.get("turn"), entry.get("answer"), entry.get("shown")
+        if not isinstance(turn, list) or len(turn) != 3 or not isinstance(answer, str):
+            continue
+        if not all(isinstance(v, int | float) for v in turn):
+            continue
+        name = shown if answer == "yes" else answer
+        if answer == "no" or not isinstance(name, str) or not name:
+            continue
+        examples.append(Example((float(turn[0]), float(turn[1]), float(turn[2])), name))
+    return LearnedNames(tuple(examples))
+
+
+def load(path: Path | None) -> LearnedNames:
+    """The learned names in the answers file at ``path``; none when it is missing or
+    unreadable (a damaged line is skipped)."""
+    if path is None:
+        return LearnedNames()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return LearnedNames()
+    entries = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            entries.append(entry)
+    return from_answers(entries)

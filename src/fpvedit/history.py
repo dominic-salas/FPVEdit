@@ -8,6 +8,7 @@ a file or adding it twice never counts it twice.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import sqlite3
 import statistics
@@ -16,7 +17,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from fpvedit.combo import Combo, ComboRun, run_from_json, run_to_json
+from fpvedit import learned
+from fpvedit.combo import Combo, ComboRun, relabel, run_from_json, run_to_json
 from fpvedit.scoring import FlightScore, ScoringConfig, Status, disqualify
 
 SAMPLE_BYTES = 1 << 20
@@ -114,7 +116,15 @@ def flight_key(path: Path) -> str:
 
 
 class FlightHistory:
-    def __init__(self, path: Path | str, config: ScoringConfig | None = None) -> None:
+    def __init__(
+        self,
+        path: Path | str,
+        config: ScoringConfig | None = None,
+        names_file: Path | None = None,
+    ) -> None:
+        """``names_file``: the pilot's "right name?" answers (`learned.py`), read each time
+        the flights are, so every saved flight shows the names they taught so far."""
+        self._names_file = names_file
         self._db = sqlite3.connect(str(path))
         self._db.row_factory = sqlite3.Row
         self._config = config or ScoringConfig()
@@ -140,7 +150,13 @@ class FlightHistory:
     def flights(self) -> list[Flight]:
         """Every saved flight, oldest first."""
         rows = self._db.execute(f"SELECT {', '.join(_FIELDS)} FROM flights ORDER BY id")  # noqa: S608 - fixed column names
-        return [_flight(row) for row in rows]
+        flights = [_flight(row) for row in rows]
+        if self._names_file is None:
+            return flights
+        taught = learned.load(self._names_file)
+        if not taught.examples:
+            return flights
+        return [_relabelled(flight, taught) for flight in flights]
 
     def record(self, scored: Iterable[tuple[Path, FlightScore]], today: date | None = None) -> int:
         """Save one import of scored recordings; returns how many were new or re-scored.
@@ -266,6 +282,13 @@ def best_line(flights: Sequence[Flight]) -> float | None:
     """The longest line, in seconds, among the flights that count; None when there is none."""
     lengths = [f.longest_line_s for f in flights if f.counts and f.longest_line_s is not None]
     return max(lengths) if lengths else None
+
+
+def _relabelled(flight: Flight, taught: learned.LearnedNames) -> Flight:
+    run = flight.combo_run
+    if run is None:
+        return flight
+    return dataclasses.replace(flight, combos=run_to_json(relabel(run, taught)))
 
 
 def _flight(row: sqlite3.Row) -> Flight:
