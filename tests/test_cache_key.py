@@ -13,7 +13,9 @@ from fpvedit.analysis import MEASUREMENT_MODULES, MEASUREMENT_VERSION
 # scaling): their measurements move by under 1 %, and recordings up to 1080p are unchanged.
 # It kept it again when large indexed recordings (4K MP4) took their layout samples by
 # seeking: only those recordings can sample other frames; MPEG-TS and up to 1080p are as before.
-PINNED = {1: "a53d2ee5d24319810ce74b44dcaa17f04e6757492f60fdf508961b96d77d8f4d"}
+# And again when a frame rate read as a whole multiple of the average (HDZero 90 fps files
+# that say 180) took the average: those recordings were refused before, so none is cached.
+PINNED = {1: "c45e9b05db2589abb4113b0b0e2405ef2c8929a47fc52d59cb8ad07132024e93"}
 
 
 def test_measuring_code_matches_its_measurement_version() -> None:
