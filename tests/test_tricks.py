@@ -20,10 +20,11 @@ def test_turns_are_named_by_their_axis() -> None:
     assert name_turn(232, 13, 3) == "back flip"
     assert name_turn(-226, 0, -23) == "front flip"
     assert name_turn(0, -28, -194) == "roll"
-    assert name_turn(12, 167, 104) == "roll"  # yaw and roll the same way: up-tilted roll
+    assert name_turn(12, 104, 167) == "roll"  # yaw and roll the same way: up-tilted roll
+    assert name_turn(12, 167, 104) == "yaw spin"  # the same way, but as much yaw as roll
     assert name_turn(-50, -153, 91) == "yaw spin"  # opposite ways: a yaw spin
     assert name_turn(500, 10, 10) == "double back flip"
-    assert name_turn(0, 300, 340) == "double roll"
+    assert name_turn(0, 200, 440) == "double roll"
     assert name_turn(100, 120, 20) == "flip"  # mixed axes, neither enough: no claim
 
 
@@ -35,8 +36,8 @@ def test_two_axes_turned_together_are_a_combo() -> None:
 
 
 def test_three_rolls_in_a_row_are_a_corkscrew() -> None:
-    assert name_turn(0, 500, 600) == "corkscrew"
-    assert name_turn(0, 300, 340) == "double roll"
+    assert name_turn(0, 300, 700) == "corkscrew"
+    assert name_turn(0, 200, 440) == "double roll"
 
 
 def test_a_turn_is_named_without_the_turn_after_it() -> None:

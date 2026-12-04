@@ -65,6 +65,10 @@ class TrickConfig:
     # A makita flip (roll with yaw) is held to a closer match: a fast roll or spin alone
     # leaks into the other sideways axis far more than into pitch.
     makita_ratio: float = 1.5
+    # A sideways turn with yaw and roll the same way is a roll only while yaw stays under
+    # this share of roll: the pilot's yaw spins measured 0.74 and up, the rolls (and the
+    # Tricktionary's) 0.66 and under, bar one at 0.79.
+    roll_yaw_share: float = 0.72
     corkscrew_deg: float = 700.0  # measured roll of three rolls in a row (a single ~250)
     corkscrew_whole: int = 3  # ... or about this many rolls by gravity
     # A tic-toc: at least `tic_toc_count` turns on one axis, each `tic_toc_deg` and
@@ -121,7 +125,13 @@ def _lateral_kind(yaw: float, roll: float, config: TrickConfig) -> str:
     small = min(abs(yaw), abs(roll)) < config.lateral_partner * max(abs(yaw), abs(roll))
     # Without a partner axis the larger one decides; with one, the same direction is the
     # up-tilt seen in a roll, the opposite direction a yaw spin.
-    is_roll = abs(roll) >= abs(yaw) if small else (yaw > 0) == (roll > 0)
+    # A roll seen through the tilted camera leaks yaw the same way, but well under the
+    # roll; turning yaw about as much as roll is a yaw spin.
+    is_roll = (
+        abs(roll) >= abs(yaw)
+        if small
+        else (yaw > 0) == (roll > 0) and abs(yaw) < config.roll_yaw_share * abs(roll)
+    )
     return "roll" if is_roll else "yaw spin"
 
 
