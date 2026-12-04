@@ -24,8 +24,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from fpvedit.tricktionary import TEMPLATES
+
 NAMES_FILE = "my-names.jsonl"
 NOT_A_TRICK = "not a trick"  # an answer that takes the turn out of the score
+UNSURE = "flip"  # the rules' name for a turn whose axes they cannot tell apart
+# Names too general to show: a turn the rules call one of these is named after the
+# closest Tricktionary trick instead.
+GENERAL = frozenset({UNSURE, "roll"})
 RADIUS = 0.35  # how close two turns must be, as a share of the larger one's size
 MIN_VOTES = 2  # answered turns that must be close before a name is learned
 AGREE = 2 / 3  # share of those that must give the same name
@@ -47,6 +53,11 @@ def distance(a: Sequence[float], b: Sequence[float]) -> float:
     return min(math.dist(a, b), math.dist(a, mirrored(b))) / size
 
 
+def closest_trick(turn: Sequence[float]) -> str:
+    """The Tricktionary trick (`tricktionary.py`) whose measured turn is closest to ``turn``."""
+    return min(TEMPLATES, key=lambda template: distance(template[1], turn))[0]
+
+
 @dataclass(frozen=True)
 class Example:
     turn: Turn
@@ -60,15 +71,18 @@ class LearnedNames:
 
     def name(self, shown: str, turn: Sequence[float] | None) -> str:
         """The learned name for ``turn`` if the pilot's answers agree on one, else
-        ``shown`` (the rules' name)."""
-        if turn is None or len(turn) != 3 or not self.examples:
+        ``shown`` (the rules' name). A turn the rules could only call a plain "flip" or
+        "roll" is named after the closest Tricktionary trick, so the app always says
+        which trick."""
+        if turn is None or len(turn) != 3:
             return shown
         votes = Counter(e.name for e in self.examples if distance(e.turn, turn) <= RADIUS)
         total = sum(votes.values())
-        if total < MIN_VOTES:
-            return shown
-        best, count = votes.most_common(1)[0]
-        return best if count >= AGREE * total else shown
+        if total >= MIN_VOTES:
+            best, count = votes.most_common(1)[0]
+            if count >= AGREE * total:
+                return best
+        return closest_trick(turn) if shown in GENERAL else shown
 
     def check(self) -> tuple[int, int, int]:
         """How well the answers teach, measured on the answers themselves: each answered

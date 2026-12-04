@@ -32,7 +32,7 @@ def test_only_measured_turns_are_labelled() -> None:
     assert [t.name for t in turns_of(run)] == ["roll"]
 
 
-def test_unsure_turns_come_first_then_one_of_each_name(tmp_path: Path) -> None:
+def test_guessed_names_come_first_then_one_of_each_name(tmp_path: Path) -> None:
     info = _info(tmp_path / "a.mp4")
     items = [
         (info, _trick(1, "roll", ROLL)),
@@ -41,14 +41,16 @@ def test_unsure_turns_come_first_then_one_of_each_name(tmp_path: Path) -> None:
         (info, _trick(4, "flip", MIXED)),
     ]
     order = teaching_order(items, LearnedNames())
-    assert [t.start for _, t in order] == [4, 1, 3, 2]
+    # "roll" and "flip" are guesses from the Tricktionary (roll, rodeo flip): one of each
+    # of those first, then the back flip, then the second roll
+    assert [t.start for _, t in order] == [1, 4, 3, 2]
 
 
 def test_turns_like_answered_ones_wait(tmp_path: Path) -> None:
     info = _info(tmp_path / "a.mp4")
-    covered = _trick(1, "roll", ROLL)
-    fresh = _trick(2, "roll", (0.0, 340.0, -120.0))
-    learned = LearnedNames((Example(ROLL, "roll"),))
+    covered = _trick(1, "back flip", FLIP)
+    fresh = _trick(2, "back flip", (200.0, -40.0, 0.0))
+    learned = LearnedNames((Example(FLIP, "back flip"),))
     order = teaching_order([(info, covered), (info, fresh)], learned)
     assert [t.start for _, t in order] == [2, 1]
 
@@ -159,3 +161,16 @@ def test_any_tricktionary_name_can_be_typed(
     lines = (tmp_path / "my-names.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(lines[-1])["answer"] == "Immelmann"
     assert page._current is not None and page._current[1].start == 5
+
+
+def test_a_trick_plays_without_the_tricks_next_to_it() -> None:
+    from fpvedit.app.labelpage import play_window
+
+    before, trick, after = (
+        _trick(10.0, "back flip", FLIP),
+        _trick(10.7, "roll", ROLL),
+        _trick(11.5, "roll", ROLL),
+    )
+    assert play_window(trick, [before, trick, after]) == (10.5, 11.5)
+    alone = play_window(trick, [trick])
+    assert alone[0] < 10.5 and alone[1] > 11.2

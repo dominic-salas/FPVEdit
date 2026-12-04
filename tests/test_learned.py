@@ -121,3 +121,16 @@ def test_the_check_names_each_answer_from_the_others() -> None:
     ]
     # each roll is learned from the two others; the lone flip keeps the rules' name
     assert from_answers(answers).check() == (4, 1, 4)
+
+
+def test_a_plain_flip_or_roll_gets_the_closest_tricktionary_name() -> None:
+    from fpvedit.learned import GENERAL, closest_trick
+    from fpvedit.tricktionary import TEMPLATES
+
+    names = LearnedNames()
+    for shown in GENERAL:
+        guess = names.name(shown, (250.0, 30.0, 240.0))
+        assert guess == closest_trick((250.0, 30.0, 240.0))
+        assert guess in {name for name, _ in TEMPLATES}
+    assert names.name("back flip", (360.0, 0.0, 0.0)) == "back flip"  # already specific
+    assert names.name("flip", None) == "flip"  # nothing measured to guess from

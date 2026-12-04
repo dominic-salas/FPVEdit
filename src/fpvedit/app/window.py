@@ -1114,7 +1114,9 @@ class MainWindow(QMainWindow):
             if clip is None or clip.cuts is None:
                 continue
             run = score_combos(clip.cuts.signals, clip.cuts.usable)
-            self._label.add_tricks(state.info, turns_of(run))
+            self._label.add_tricks(
+                state.info, turns_of(run), [t for c in run.combos for t in c.tricks]
+            )
         self._label.set_waiting(waiting, *self._analysis_status(self._labeling_since))
 
     def _analysis_status(self, since: float) -> tuple[float, str]:

@@ -384,8 +384,6 @@ def relabel(run: ComboRun, learned: LearnedNames) -> ComboRun:
     """``run`` with each turn renamed as the pilot taught (`learned.py`) and the points
     worked out again from the new names; tricks without a measured turn keep theirs, and
     turns taught to be "not a trick" leave (with their combo, if nothing else is left)."""
-    if not learned.examples:
-        return run
     combos = []
     for combo in run.combos:
         tricks = []

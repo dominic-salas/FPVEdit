@@ -33,7 +33,7 @@ from fpvedit.app.myratings import MyRatings
 from fpvedit.app.preview import PreviewView, Segment
 from fpvedit.app.widgets import BusyBar
 from fpvedit.combo import ComboRun, Trick, title
-from fpvedit.learned import NOT_A_TRICK, RADIUS, LearnedNames, distance
+from fpvedit.learned import GENERAL, NOT_A_TRICK, RADIUS, LearnedNames, distance
 from fpvedit.media import MediaInfo, Tools
 from fpvedit.trickbook import TRICKTIONARY
 
@@ -41,7 +41,6 @@ LEAD_S = 0.8  # shown before the trick starts ...
 AFTER_S = 0.6  # ... and after it ends
 MIN_WATCH_S = 0.6  # an answer within this long of a trick appearing is ignored
 CHECK_FROM = 6  # answers before the screen shows how well they teach
-UNSURE = "flip"  # the rules' name when the axis is unclear
 # The names to pick from, each with its key. Tricks the rules cannot name yet are here
 # too: the app learns them from the answers.
 NAMES = (
@@ -76,19 +75,33 @@ def turns_of(run: ComboRun) -> list[Trick]:
     return [t for c in run.combos for t in c.tricks if t.turn is not None]
 
 
+def play_window(trick: Trick, others: Sequence[Trick]) -> tuple[float, float]:
+    """The stretch of video shown for ``trick``: a little before and after it, but never
+    into the tricks next to it, so the answer is about this trick and not the one before."""
+    start = max(0.0, trick.start - LEAD_S)
+    end = trick.end + AFTER_S
+    for other in others:
+        if other.end <= trick.start:
+            start = max(start, other.end)
+        elif other.start >= trick.end:
+            end = min(end, other.start)
+    return start, end
+
+
 def teaching_order(items: Sequence[Item], learned: LearnedNames) -> list[Item]:
-    """``items`` with the ones that teach the most first: unsure turns, then one of each
-    name the app would show in turn, each name's least covered turns first."""
-    groups: dict[str, list[tuple[int, Item]]] = {}
+    """``items`` with the ones that teach the most first: one of each name the app would
+    show in turn, the names it only guessed from the Tricktionary (the rules said just
+    "flip" or "roll") first, each name's least covered turns first."""
+    groups: dict[tuple[bool, str], list[tuple[int, Item]]] = {}
     for item in items:
         trick = item[1]
         shown = learned.name(trick.name, trick.turn)
         turn = trick.turn or (0.0, 0.0, 0.0)
         close = sum(1 for e in learned.examples if distance(e.turn, turn) <= RADIUS)
-        groups.setdefault(shown, []).append((close, item))
+        groups.setdefault((trick.name not in GENERAL, shown), []).append((close, item))
     queues = [
         [item for _, item in sorted(group, key=lambda pair: pair[0])]
-        for _, group in sorted(groups.items(), key=lambda kv: (kv[0] != UNSURE, -len(kv[1])))
+        for _, group in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1])))
     ]
     order: list[Item] = []
     while any(queues):
@@ -119,6 +132,7 @@ class LabelPage(QWidget):
         super().__init__(parent)
         self._mine = mine
         self._items: list[Item] = []  # every trick not answered yet, in no order
+        self._windows: dict[str, tuple[float, float]] = {}  # what to play for each trick
         self._queue: list[Item] = []
         self._seen: set[str] = set()
         self._current: Item | None = None
@@ -198,10 +212,14 @@ class LabelPage(QWidget):
         shortcut("Escape", self._escape)
         self._show_progress()
 
-    def add_tricks(self, info: MediaInfo, tricks: Sequence[Trick]) -> None:
-        """Queue the not yet answered tricks of one analysed clip."""
+    def add_tricks(
+        self, info: MediaInfo, tricks: Sequence[Trick], others: Sequence[Trick] = ()
+    ) -> None:
+        """Queue the not yet answered tricks of one analysed clip; ``others`` are all the
+        clip's tricks, so each one plays without its neighbours."""
         for trick in tricks:
             key = self._key(info, trick)
+            self._windows[key] = play_window(trick, others or tricks)
             if key in self._seen or self._mine.answer(info.path, trick.start) is not None:
                 continue
             self._seen.add(key)
@@ -354,14 +372,11 @@ class LabelPage(QWidget):
             return
         info, trick = self._current
         self._shown_at = time.monotonic()
-        start = max(0.0, trick.start - LEAD_S)
-        self._video.play([Segment(info, start, trick.end + AFTER_S)], loop=True)
-        shown = self._shown(trick)
-        self._guess.setText(
-            "THE APP CAN'T TELL. WHICH IS IT?"
-            if shown == UNSURE
-            else f"THE APP SAYS: {title(shown).upper()}"
+        start, end = self._windows.get(
+            self._key(info, trick), (max(0.0, trick.start - LEAD_S), trick.end + AFTER_S)
         )
+        self._video.play([Segment(info, start, end)], loop=True)
+        self._guess.setText(f"THE APP SAYS: {title(self._shown(trick)).upper()}")
         self._about.setText(
             f"{info.path.name.upper()}   {start // 60:.0f}:{start % 60:04.1f}   "
             f"{trick.end - trick.start:.1f} S"
