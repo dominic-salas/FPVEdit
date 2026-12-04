@@ -71,6 +71,7 @@ from fpvedit.app.clips import clip_key, default_output_folder, describe_clip, is
 from fpvedit.app.clips import clock as clock_short
 from fpvedit.app.dialogs import ExportDialog, SettingsDialog, about_text, ask_for_ffmpeg
 from fpvedit.app.homepage import MODULES, HomePage, ModuleTab, SandwichButton
+from fpvedit.app.labelpage import LabelPage, turns_of
 from fpvedit.app.logs import start_logging
 from fpvedit.app.look import DotTitle, StatusDot, app_icon, icon_pixmap
 from fpvedit.app.model import ShotList, lines_montage
@@ -271,7 +272,7 @@ class Steps(QWidget):
 class MainWindow(QMainWindow):
     """Four screens, one step each: add clips, find shots, review, export."""
 
-    CLIPS, WORK, REVIEW, DONE, RATE, PILOT, ANAHD, HOME = range(8)
+    CLIPS, WORK, REVIEW, DONE, RATE, PILOT, ANAHD, HOME, LABEL = range(9)
 
     def __init__(
         self,
@@ -404,6 +405,10 @@ class MainWindow(QMainWindow):
             self._pages.addWidget(QWidget())  # keeps the page numbers
         self._pages.addWidget(self._build_anahd_page())
         self._pages.addWidget(self._build_home_page())
+        self._label = LabelPage(self._tools, self._review.ratings)
+        self._label.back.connect(lambda: self._show_page(self.CLIPS))
+        self._pages.addWidget(self._label)
+        self._labelled_clips: set[Path] = set()  # clips whose tricks went to the label screen
 
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -433,6 +438,11 @@ class MainWindow(QMainWindow):
         self._quick_rate = button("★  RATE SHOTS", self._rate_folder)
         self._quick_rate.setToolTip("Pick a folder of recordings and rate their shots, no montage")
         buttons.addWidget(self._quick_rate)
+        self._quick_label = button("LABEL TRICKS", self._label_folder)
+        self._quick_label.setToolTip(
+            "Pick a folder of recordings and name their tricks, so the app learns your names"
+        )
+        buttons.addWidget(self._quick_label)
         buttons.addStretch(1)
         zone = QVBoxLayout(self._drop_zone)
         zone.setContentsMargins(72, 48, 72, 48)
@@ -462,6 +472,7 @@ class MainWindow(QMainWindow):
         tools.addWidget(self._clips_summary)
         self._find = button("Find shots  →", self._find_shots, primary=True)
         self._rate_button = button("RATE SHOTS", self._open_rating)
+        self._label_button = button("LABEL TRICKS", self._open_labeling)
         list_page = DotGrid()
         self._list_page = list_page
         column = QVBoxLayout(list_page)
@@ -494,7 +505,7 @@ class MainWindow(QMainWindow):
                     "EVERY FLIP, SPIN AND CLOSE PASS FROM EVERY CLIP. REMOVE ANY YOU DON'T WANT."
                 )
             ],
-            [self._rate_button, self._find],
+            [self._label_button, self._rate_button, self._find],
         )
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -648,6 +659,7 @@ class MainWindow(QMainWindow):
         menu.addAction(action("Show the log file", self._show_log))
         self._rate_action = action("Rate shots…", self._open_rating, "Ctrl+R")
         menu.addAction(self._rate_action)
+        menu.addAction(action("Label tricks…", self._open_labeling, "Ctrl+L"))
         menu.addAction(action("Show my shot ratings", self._show_my_ratings))
         menu.addAction(action("Pilot: my scores", self._open_pilot))
         menu.addAction(action("About FPVEdit", self._about))
@@ -663,11 +675,15 @@ class MainWindow(QMainWindow):
             self._review.deactivate()
         if page != self.RATE:
             self._rate.stop()
+        if page != self.LABEL:
+            self._label.stop()
         self._pages.setCurrentIndex(page)
         if page == self.REVIEW:
             self._review.activate()
         elif page == self.RATE:
             self._rate.start()
+        elif page == self.LABEL:
+            self._label.start()
         if page not in (self.HOME, self.PILOT, self.ANAHD):
             self._edit_page = page
         self._refresh_modes()
@@ -1001,6 +1017,49 @@ class MainWindow(QMainWindow):
         self.add_paths([Path(name)])
         self._open_rating()
 
+    def _label_folder(self) -> None:
+        """Straight to labeling: the clips of a folder (the last one used is offered first)."""
+        start = str(self._settings.clip_folder or "")
+        name = QFileDialog.getExistingDirectory(self, "Label the tricks in the clips in", start)
+        if not name:
+            return
+        self._settings.clip_folder = Path(name)
+        self.add_paths([Path(name)])
+        self._open_labeling()
+
+    def _open_labeling(self) -> None:
+        """The label screen: tricks of the clips on step 1, one at a time."""
+        if self._busy():
+            return
+        if not self._clips.count():
+            self._label_folder()
+            return
+        for path in self.clip_paths():
+            info = self._infos.get(clip_key(path))
+            if info is not None:
+                self._analysis.add(info)
+        self._show_page(self.LABEL)
+        self._feed_labeling()
+
+    def _feed_labeling(self) -> None:
+        """Give the label screen the tricks of every clip analysed since last time."""
+        waiting = False
+        for path in self.clip_paths():
+            key = clip_key(path)
+            state = self._analysis.state(key)
+            if state is None or not state.finished:
+                waiting = waiting or key not in self._unreadable
+                continue
+            if key in self._labelled_clips or state.result is None:
+                continue
+            self._labelled_clips.add(key)
+            clip = state.result.clip
+            if clip is None or clip.cuts is None:
+                continue
+            run = score_combos(clip.cuts.signals, clip.cuts.usable)
+            self._label.add_tricks(state.info, turns_of(run))
+        self._label.set_waiting(waiting)
+
     def _choose_folder(self) -> None:
         start = str(self._settings.clip_folder or "")
         name = QFileDialog.getExistingDirectory(self, "Add the clips in a folder", start)
@@ -1061,6 +1120,8 @@ class MainWindow(QMainWindow):
             return
         self._clips_changed()  # the shots found before no longer match this clip
         self._rate.drop_clip(Path(path))
+        self._label.drop_clip(Path(path))
+        self._labelled_clips.discard(clip_key(Path(path)))
         self._rated_clips.discard(clip_key(Path(path)))  # its new shots go to the Rate page
         self._refresh_clips()
 
@@ -1191,6 +1252,9 @@ class MainWindow(QMainWindow):
         return (done / total if total else 1.0), text
 
     def _analysis_changed(self) -> None:
+        if self._pages.currentIndex() == self.LABEL:
+            self._feed_labeling()
+            return
         if self._pages.currentIndex() == self.RATE:
             self._feed_rating()  # the clip cards are not on screen: keep the player smooth
             return

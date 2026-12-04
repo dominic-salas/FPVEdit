@@ -8,8 +8,9 @@ import pytest
 
 from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
 from fpvedit.history import FlightHistory
+from fpvedit.learned import NOT_A_TRICK
 from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
-from fpvedit.trickbook import BY_NAME, NOT_A_TRICK, PICKS, base_name, sightings
+from fpvedit.trickbook import BY_NAME, PICKS, base_name, sightings
 from fpvedit.tricks import COMBOS
 
 

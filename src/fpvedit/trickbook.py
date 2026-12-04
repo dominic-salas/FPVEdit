@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from fpvedit.combo import Trick
 from fpvedit.history import Flight
+from fpvedit.learned import NOT_A_TRICK
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,6 @@ ENTRIES = (
     Entry("dive", "Drops straight down a face.", False),
 )
 BY_NAME = {entry.name: entry for entry in ENTRIES}
-NOT_A_TRICK = "not a trick"
 PICKS = (*(entry.name for entry in ENTRIES), NOT_A_TRICK)  # the "which trick?" list
 
 _SIZE = re.compile(r"^(?:double |triple |\d+x |quarter |half |3/4 |\d+ \d/\d )")

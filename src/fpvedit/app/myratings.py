@@ -69,7 +69,10 @@ class MyRatings:
                 self._edits[entry["key"]] = entry
         for entry in _read(self.names_file):
             if isinstance(entry.get("key"), str) and isinstance(entry.get("answer"), str):
-                self._names[entry["key"]] = entry
+                if entry["answer"]:
+                    self._names[entry["key"]] = entry
+                else:  # a taken-back answer
+                    self._names.pop(entry["key"], None)
 
     @property
     def count(self) -> int:
@@ -143,6 +146,13 @@ class MyRatings:
         if turn is not None:
             entry["turn"] = [round(v, 1) for v in turn]
         self._names[entry["key"]] = entry
+        self._learned = None
+        _append(self.names_file, [entry])
+
+    def forget_name(self, path: Path, time: float) -> None:
+        """Take back the answer for the trick at ``time`` (the file is only appended to)."""
+        entry = {"key": moment_key(path, time), "answer": "", "named_at": time_stamp()}
+        self._names.pop(entry["key"], None)
         self._learned = None
         _append(self.names_file, [entry])
 

@@ -1,0 +1,326 @@
+"""Label tricks: one trick plays on a loop, press the key of its name, the next one comes.
+
+The tricks are the fast turns the combo score finds (`combo.py`) in the clips on step 1,
+as soon as each clip is analysed. Each answer goes to the same file as the "right name?"
+answers in Review, with the turn it was about, so the app learns the pilot's names from
+it (`learned.py`). The tricks that teach the most come first: turns the app could only
+call "flip", then a turn of each name in turn, those least like any answered turn first.
+Tricks already answered are skipped.
+"""
+
+from __future__ import annotations
+
+import functools
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from fpvedit.app.clips import clip_key
+from fpvedit.app.myratings import MyRatings
+from fpvedit.app.preview import PreviewView, Segment
+from fpvedit.combo import ComboRun, Trick, title
+from fpvedit.learned import NOT_A_TRICK, RADIUS, LearnedNames, distance
+from fpvedit.media import MediaInfo, Tools
+
+LEAD_S = 0.8  # shown before the trick starts ...
+AFTER_S = 0.6  # ... and after it ends
+MIN_WATCH_S = 0.6  # an answer within this long of a trick appearing is ignored
+UNSURE = "flip"  # the rules' name when the axis is unclear
+# The names to pick from, each with its key. Tricks the rules cannot name yet are here
+# too: the app learns them from the answers.
+NAMES = (
+    ("1", "back flip"),
+    ("2", "front flip"),
+    ("3", "roll"),
+    ("4", "yaw spin"),
+    ("5", "double back flip"),
+    ("6", "double front flip"),
+    ("7", "double roll"),
+    ("8", "corkscrew"),
+    ("9", "rodeo flip"),
+    ("0", "hurricane flip"),
+    ("Q", "makita flip"),
+    ("W", "inverted yaw spin"),
+    ("E", "split-S"),
+    ("R", "Matty flip"),
+    ("T", "juicy flick"),
+    ("X", NOT_A_TRICK),
+)
+Item = tuple[MediaInfo, Trick]
+
+
+def turns_of(run: ComboRun) -> list[Trick]:
+    """The tricks in ``run`` that are measured turns (the ones a name can be learned for)."""
+    return [t for c in run.combos for t in c.tricks if t.turn is not None]
+
+
+def teaching_order(items: Sequence[Item], learned: LearnedNames) -> list[Item]:
+    """``items`` with the ones that teach the most first: unsure turns, then one of each
+    name the app would show in turn, each name's least covered turns first."""
+    groups: dict[str, list[tuple[int, Item]]] = {}
+    for item in items:
+        trick = item[1]
+        shown = learned.name(trick.name, trick.turn)
+        turn = trick.turn or (0.0, 0.0, 0.0)
+        close = sum(1 for e in learned.examples if distance(e.turn, turn) <= RADIUS)
+        groups.setdefault(shown, []).append((close, item))
+    queues = [
+        [item for _, item in sorted(group, key=lambda pair: pair[0])]
+        for _, group in sorted(groups.items(), key=lambda kv: (kv[0] != UNSURE, -len(kv[1])))
+    ]
+    order: list[Item] = []
+    while any(queues):
+        for queue in queues:
+            if queue:
+                order.append(queue.pop(0))
+    return order
+
+
+def _label(text: str = "", role: str = "eyebrow") -> QLabel:
+    widget = QLabel(text)
+    widget.setProperty("role", role)
+    return widget
+
+
+def _button(text: str, slot: Callable[[], object]) -> QPushButton:
+    widget = QPushButton(text)
+    widget.clicked.connect(slot)
+    return widget
+
+
+class LabelPage(QWidget):
+    """``back`` when the user leaves."""
+
+    back = Signal()
+
+    def __init__(self, tools: Tools, mine: MyRatings, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._mine = mine
+        self._items: list[Item] = []  # every trick not answered yet, in no order
+        self._queue: list[Item] = []
+        self._seen: set[str] = set()
+        self._current: Item | None = None
+        self._last: tuple[Item, str] | None = None  # the trick answered last, for undo
+        self._shown_at = 0.0
+        self._waiting = False
+        self._answered = 0  # this session
+
+        self._video = PreviewView(tools)
+        self._progress = _label(role="hero")
+        self._guess = _label(role="heading")
+        self._about = _label()
+        self._about.setWordWrap(True)
+        self._note = _label()
+        self._names = QWidget()
+        grid = QGridLayout(self._names)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(8)
+        for i, (key, name) in enumerate(NAMES):
+            pick = _button(f"{key}   {title(name).upper()}", functools.partial(self.answer, name))
+            pick.setMinimumHeight(40)
+            grid.addWidget(pick, i // 4, i % 4)
+        controls = QHBoxLayout()
+        controls.addWidget(_button("←  BACK", self.back.emit))
+        controls.addStretch(1)
+        controls.addWidget(
+            _label("ENTER IF THE APP IS RIGHT   KEY OF THE RIGHT NAME   S SKIPS   BACKSPACE UNDOES")
+        )
+        controls.addStretch(1)
+        controls.addWidget(_button("↶  UNDO LAST", self.undo))
+        controls.addWidget(_button("SKIP  →", self.skip))
+        self._right = _button("✓  APP IS RIGHT", self.confirm)
+        controls.addWidget(self._right)
+
+        column = QVBoxLayout(self)
+        column.setContentsMargins(40, 28, 40, 24)
+        column.setSpacing(10)
+        column.addWidget(_label("LABEL TRICKS"))
+        column.addWidget(_label("Which trick is this?", "heading"))
+        column.addWidget(self._progress)
+        column.addWidget(self._note)
+        column.addWidget(self._video, 1)
+        self._nothing = QWidget()
+        column.addWidget(self._nothing, 1)
+        column.addWidget(self._guess)
+        column.addWidget(self._about)
+        column.addWidget(self._names)
+        column.addLayout(controls)
+
+        def shortcut(sequence: str, slot: Callable[[], object]) -> None:
+            key = QShortcut(QKeySequence(sequence), self, slot)
+            key.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            key.setAutoRepeat(False)
+
+        for key, name in NAMES:
+            shortcut(key, functools.partial(self.answer, name))
+        for sequence in ("Return", "Enter", "Y"):
+            shortcut(sequence, self.confirm)
+        for sequence in ("Backspace", "Ctrl+Z"):
+            shortcut(sequence, self.undo)
+        for sequence in ("S", "Right"):
+            shortcut(sequence, self.skip)
+        shortcut("Escape", self.back.emit)
+        self._show_progress()
+
+    def add_tricks(self, info: MediaInfo, tricks: Sequence[Trick]) -> None:
+        """Queue the not yet answered tricks of one analysed clip."""
+        for trick in tricks:
+            key = self._key(info, trick)
+            if key in self._seen or self._mine.answer(info.path, trick.start) is not None:
+                continue
+            self._seen.add(key)
+            self._items.append((info, trick))
+        self._reorder()
+        if self._current is None:
+            self._next()
+        self._show_progress()
+
+    def drop_clip(self, path: Path) -> None:
+        """Forget the tricks of one clip (its analysis is being redone)."""
+        key = clip_key(path)
+        self._items = [i for i in self._items if clip_key(i[0].path) != key]
+        self._queue = [i for i in self._queue if clip_key(i[0].path) != key]
+        prefix = f"{path}|"
+        self._seen = {seen for seen in self._seen if not seen.startswith(prefix)}
+        if self._last is not None and clip_key(self._last[0][0].path) == key:
+            self._last = None
+        if self._current is not None and clip_key(self._current[0].path) == key:
+            self._next()
+        else:
+            self._show_progress()
+
+    def set_waiting(self, waiting: bool) -> None:
+        self._waiting = waiting
+        if self._current is None:
+            self._show_progress()
+
+    def start(self) -> None:
+        if self._current is None:
+            self._next()
+        else:
+            self._play()
+
+    def stop(self) -> None:
+        self._video.stop()
+
+    def confirm(self) -> None:
+        """The name the app shows is right."""
+        if self._current is not None:
+            self._save("yes")
+
+    def answer(self, name: str) -> None:
+        if self._current is None:
+            return
+        self._save("yes" if name == self._shown(self._current[1]) else name)
+
+    def undo(self) -> None:
+        """Take back the last answer and show that trick again."""
+        if self._last is None:
+            return
+        item, _ = self._last
+        info, trick = item
+        try:
+            self._mine.forget_name(info.path, trick.start)
+        except OSError as exc:
+            self._about.setText(f"COULD NOT UNDO: {exc}")
+            return
+        self._answered = max(0, self._answered - 1)
+        if self._current is not None:
+            self._queue.insert(0, self._current)
+        self._current, self._last = item, None
+        self._items.append(item)
+        self._show_progress()
+        self._play()
+        self._toast("ANSWER TAKEN BACK: NAME THIS TRICK AGAIN")
+
+    def skip(self) -> None:
+        if self._current is not None:
+            self._next()
+
+    def _save(self, answer: str) -> None:
+        if self._current is None or time.monotonic() - self._shown_at < MIN_WATCH_S:
+            return
+        info, trick = self._current
+        shown = self._shown(trick)
+        try:
+            self._mine.note_name(info.path, trick.start, shown, answer, trick.turn)
+        except OSError as exc:
+            self._about.setText(f"COULD NOT SAVE YOUR ANSWER: {exc}")
+            return
+        self._answered += 1
+        self._last = (self._current, answer)
+        self._items = [i for i in self._items if i is not self._current]
+        said = shown if answer == "yes" else answer
+        self._reorder()  # what the app shows, and so what teaches most, may have changed
+        self._next()
+        self._toast(f"SAVED: {title(said).upper()}   BACKSPACE UNDOES IT")
+
+    def _shown(self, trick: Trick) -> str:
+        return self._mine.learned().name(trick.name, trick.turn)
+
+    def _reorder(self) -> None:
+        waiting = [i for i in self._items if i is not self._current]
+        self._queue = teaching_order(waiting, self._mine.learned())
+
+    def _toast(self, text: str) -> None:
+        self._note.setText(text)
+        QTimer.singleShot(
+            2500, lambda: self._note.setText("") if self._note.text() == text else None
+        )
+
+    @staticmethod
+    def _key(info: MediaInfo, trick: Trick) -> str:
+        return f"{info.path}|{trick.start:.2f}"
+
+    def _next(self) -> None:
+        self._current = self._queue.pop(0) if self._queue else None
+        self._show_progress()
+        if self._current is None:
+            self._video.stop()
+            self._video.clear_picture()
+            return
+        self._play()
+
+    def _play(self) -> None:
+        if self._current is None:
+            return
+        info, trick = self._current
+        self._shown_at = time.monotonic()
+        start = max(0.0, trick.start - LEAD_S)
+        self._video.play([Segment(info, start, trick.end + AFTER_S)], loop=True)
+        shown = self._shown(trick)
+        self._guess.setText(
+            "THE APP CAN'T TELL. WHICH IS IT?"
+            if shown == UNSURE
+            else f"THE APP SAYS: {title(shown).upper()}"
+        )
+        self._about.setText(
+            f"{info.path.name.upper()}   {start // 60:.0f}:{start % 60:04.1f}   "
+            f"{trick.end - trick.start:.1f} S"
+        )
+
+    def _show_progress(self) -> None:
+        taught = len(self._mine.learned().examples)
+        left = len(self._queue) + (1 if self._current is not None else 0)
+        if self._current is None and self._waiting:
+            text = "Analysing your clips; tricks appear here as each one is ready."
+        elif self._current is None:
+            text = "No tricks left to label. Add more clips on step 1."
+        else:
+            text = f"{taught} answers teaching the names   ({left} tricks waiting)"
+        self._progress.setText(text)
+        showing = self._current is not None
+        for widget in (self._video, self._names, self._guess, self._about, self._right):
+            widget.setVisible(showing)
+        self._nothing.setVisible(not showing)

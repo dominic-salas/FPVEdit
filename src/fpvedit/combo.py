@@ -26,7 +26,7 @@ from numpy.typing import NDArray
 
 from fpvedit.attitude import fast_turns
 from fpvedit.flight import runs
-from fpvedit.learned import LearnedNames, Turn
+from fpvedit.learned import NOT_A_TRICK, LearnedNames, Turn
 from fpvedit.rating import ClipSignals
 from fpvedit.tricks import (
     TRIPPY,
@@ -382,7 +382,8 @@ def score_combos(
 
 def relabel(run: ComboRun, learned: LearnedNames) -> ComboRun:
     """``run`` with each turn renamed as the pilot taught (`learned.py`) and the points
-    worked out again from the new names; tricks without a measured turn keep theirs."""
+    worked out again from the new names; tricks without a measured turn keep theirs, and
+    turns taught to be "not a trick" leave (with their combo, if nothing else is left)."""
     if not learned.examples:
         return run
     combos = []
@@ -390,8 +391,10 @@ def relabel(run: ComboRun, learned: LearnedNames) -> ComboRun:
         tricks = []
         for trick in combo.tricks:
             name = learned.name(trick.name, trick.turn)
-            tricks.append(replace(trick, name=name, points=trick_points(name)))
-        combos.append(_combo_of(tricks, combo.bailed))
+            if name != NOT_A_TRICK:
+                tricks.append(replace(trick, name=name, points=trick_points(name)))
+        if tricks:
+            combos.append(_combo_of(tricks, combo.bailed))
     return ComboRun(run.version, tuple(combos))
 
 

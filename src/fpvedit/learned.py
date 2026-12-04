@@ -10,7 +10,8 @@ says nothing about the right name and is left out.
 A new turn takes a learned name when at least ``MIN_VOTES`` answered turns are close to it
 (``RADIUS``) and at least ``AGREE`` of them gave that name. Otherwise the rules' name
 stays, so a few answers change little and one odd answer changes nothing. Left and right
-are the same trick: a turn is compared with its mirror image too.
+are the same trick: a turn is compared with its mirror image too. Turns the pilot calls
+"not a trick" teach the same way, and a turn that learns it leaves the combo score.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 NAMES_FILE = "my-names.jsonl"
+NOT_A_TRICK = "not a trick"  # an answer that takes the turn out of the score
 RADIUS = 0.35  # how close two turns must be, as a share of the larger one's size
 MIN_VOTES = 2  # answered turns that must be close before a name is learned
 AGREE = 2 / 3  # share of those that must give the same name
