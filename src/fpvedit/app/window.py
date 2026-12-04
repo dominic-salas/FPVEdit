@@ -116,6 +116,7 @@ OUTPUT_MARKERS = (
     LINES_SUFFIX,
     "_highlight",
 )  # our own renders, skipped in dropped folders
+LABEL_RECORDINGS = 12  # what the label screen starts from when no clips are added
 log = logging.getLogger("fpvedit.app")
 
 
@@ -438,9 +439,9 @@ class MainWindow(QMainWindow):
         self._quick_rate = button("★  RATE SHOTS", self._rate_folder)
         self._quick_rate.setToolTip("Pick a folder of recordings and rate their shots, no montage")
         buttons.addWidget(self._quick_rate)
-        self._quick_label = button("LABEL TRICKS", self._label_folder)
+        self._quick_label = button("LABEL TRICKS", self._open_labeling)
         self._quick_label.setToolTip(
-            "Pick a folder of recordings and name their tricks, so the app learns your names"
+            "Name the tricks in your latest recordings, so the app learns your names"
         )
         buttons.addWidget(self._quick_label)
         buttons.addStretch(1)
@@ -1032,14 +1033,30 @@ class MainWindow(QMainWindow):
         if self._busy():
             return
         if not self._clips.count():
-            self._label_folder()
-            return
+            newest = self._newest_recordings()
+            if not newest:
+                self._label_folder()
+                return
+            self.add_paths(newest)
         for path in self.clip_paths():
             info = self._infos.get(clip_key(path))
             if info is not None:
                 self._analysis.add(info)
         self._show_page(self.LABEL)
         self._feed_labeling()
+
+    def _newest_recordings(self) -> list[Path]:
+        """The latest recordings in the folder clips were last added from (or in the
+        folders inside it), to label when no clips are on step 1; none when it is gone."""
+        folder = self._settings.clip_folder
+        if folder is None or not folder.is_dir():
+            return []
+        try:  # the folder itself and the folders in it (one per import)
+            folders = [folder, *(p for p in folder.iterdir() if p.is_dir())]
+            found = sorted(video_files(folders), key=lambda p: p.stat().st_mtime, reverse=True)
+        except OSError:
+            return []
+        return found[:LABEL_RECORDINGS]
 
     def _feed_labeling(self) -> None:
         """Give the label screen the tricks of every clip analysed since last time."""
