@@ -411,6 +411,7 @@ class MainWindow(QMainWindow):
         self._pages.addWidget(self._label)
         self._labelled_clips: set[Path] = set()  # clips whose tricks went to the label screen
         self._labeling_since = 0.0  # when the label screen was opened (time.monotonic)
+        self._rating_since = 0.0  # when the rating screen was opened
 
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -1077,6 +1078,11 @@ class MainWindow(QMainWindow):
                 continue
             run = score_combos(clip.cuts.signals, clip.cuts.usable)
             self._label.add_tricks(state.info, turns_of(run))
+        self._label.set_waiting(waiting, *self._analysis_status(self._labeling_since))
+
+    def _analysis_status(self, since: float) -> tuple[float, str]:
+        """The share of the clips analysed and a line on it for a waiting screen: what is
+        running, how many clips are done, and the time left once it can be told."""
         share, doing = self._analysed_share()
         paths = self.clip_paths()
         done = sum(
@@ -1085,11 +1091,9 @@ class MainWindow(QMainWindow):
             if ((s := self._analysis.state(clip_key(p))) is not None and s.finished)
             or clip_key(p) in self._unreadable
         )
-        left = time_left(time.monotonic() - self._labeling_since, share)
-        text = f"{doing}   {done} of {len(paths)} done   {share:.0%}" + (
-            f"   {left}" if left else ""
-        )
-        self._label.set_waiting(waiting, share, text)
+        left = time_left(time.monotonic() - since, share)
+        text = f"{doing}   {done} of {len(paths)} done   {share:.0%}"
+        return share, f"{text}   {left}" if left else text
 
     def _choose_folder(self) -> None:
         start = str(self._settings.clip_folder or "")
@@ -1234,6 +1238,7 @@ class MainWindow(QMainWindow):
             info = self._infos.get(clip_key(path))
             if info is not None:
                 self._analysis.add(info)
+        self._rating_since = time.monotonic()
         self._show_page(self.RATE)
         self._feed_rating()
 
@@ -1252,7 +1257,7 @@ class MainWindow(QMainWindow):
             result = state.result.moved_to(0)
             shots = pick_shots(result.candidates, 1, PipelineConfig().montage)
             self._rate.add_shots(state.info, list(shots))
-        self._rate.set_waiting(waiting)
+        self._rate.set_waiting(waiting, *self._analysis_status(self._rating_since))
 
     def _analysed_share(self) -> tuple[float, str]:
         """Share of the clips' footage analysed so far (by length), and what is going on."""

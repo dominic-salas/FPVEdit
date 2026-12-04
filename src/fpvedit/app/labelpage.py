@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -30,6 +29,7 @@ from PySide6.QtWidgets import (
 from fpvedit.app.clips import clip_key
 from fpvedit.app.myratings import MyRatings
 from fpvedit.app.preview import PreviewView, Segment
+from fpvedit.app.widgets import BusyBar
 from fpvedit.combo import ComboRun, Trick, title
 from fpvedit.learned import NOT_A_TRICK, RADIUS, LearnedNames, distance
 from fpvedit.media import MediaInfo, Tools
@@ -115,7 +115,6 @@ class LabelPage(QWidget):
         self._last: tuple[Item, str] | None = None  # the trick answered last, for undo
         self._shown_at = 0.0
         self._waiting = False
-        self._busy_text = ""  # what the analysis is doing, while it runs
         self._answered = 0  # this session
 
         self._video = PreviewView(tools)
@@ -150,12 +149,7 @@ class LabelPage(QWidget):
         column.addWidget(_label("LABEL TRICKS"))
         column.addWidget(_label("Which trick is this?", "heading"))
         column.addWidget(self._progress)
-        self._bar = QProgressBar()  # moves while clips are analysed, so nothing looks stuck
-        self._bar.setTextVisible(False)
-        self._bar.setFixedHeight(4)
-        self._bar.setRange(0, 0)
-        self._busy = _label()
-        column.addWidget(self._bar)
+        self._busy = BusyBar()  # moves while clips are analysed, so nothing looks stuck
         column.addWidget(self._busy)
         column.addWidget(self._note)
         column.addWidget(self._video, 1)
@@ -213,12 +207,7 @@ class LabelPage(QWidget):
         """Whether clips are still being analysed, how much of them is done (0-1) and a
         line on what is going on. The bar pulses until there is a share to show."""
         self._waiting = waiting
-        self._busy_text = text
-        if share < 0.01:
-            self._bar.setRange(0, 0)  # a moving busy bar
-        else:
-            self._bar.setRange(0, 1000)
-            self._bar.setValue(round(share * 1000))
+        self._busy.set(waiting, share, text)
         self._show_progress()
 
     def start(self) -> None:
@@ -336,9 +325,6 @@ class LabelPage(QWidget):
         else:
             text = f"{taught} answers teaching the names   ({left} tricks waiting)"
         self._progress.setText(text)
-        self._bar.setVisible(self._waiting)
-        self._busy.setVisible(self._waiting)
-        self._busy.setText(self._busy_text.upper() if self._waiting else "")
         showing = self._current is not None
         for widget in (self._video, self._names, self._guess, self._about, self._right):
             widget.setVisible(showing)

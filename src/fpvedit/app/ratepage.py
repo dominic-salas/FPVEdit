@@ -22,6 +22,7 @@ from fpvedit.app.clips import clip_key
 from fpvedit.app.myratings import MyRatings
 from fpvedit.app.preview import PreviewView, Segment
 from fpvedit.app.timeline import rating_colour
+from fpvedit.app.widgets import BusyBar
 from fpvedit.media import MediaInfo, Tools
 from fpvedit.montage import Shot
 
@@ -101,6 +102,8 @@ class RatePage(QWidget):
         column.addWidget(_label("RATE SHOTS"))
         column.addWidget(_label("How good is this shot?", "heading"))
         column.addWidget(self._progress)
+        self._busy = BusyBar()  # moves while clips are analysed, so nothing looks stuck
+        column.addWidget(self._busy)
         self._note = _label()
         column.addWidget(self._note)
         column.addWidget(self._video, 1)
@@ -158,8 +161,11 @@ class RatePage(QWidget):
         else:
             self._show_progress()
 
-    def set_waiting(self, waiting: bool) -> None:
+    def set_waiting(self, waiting: bool, share: float = 0.0, text: str = "") -> None:
+        """Whether clips are still being analysed, how much is done (0-1) and what is
+        going on, shown under a bar that moves."""
         self._waiting = waiting
+        self._busy.set(waiting, share, text)
         if self._current is None:
             self._show_progress()
 
