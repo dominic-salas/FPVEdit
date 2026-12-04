@@ -36,6 +36,7 @@ taps, perches, skids, gaps, orbits) are not named.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -84,11 +85,27 @@ class TrickConfig:
     trippy_max_rate: float = 300.0
     trippy_approach: float = 0.8
     trippy_confidence: float = 0.6
+    # A split-S: a fast half turn sideways (roll or yaw, `split_half_deg` to
+    # `split_half_max` measured, mostly sideways), then over the next `split_after_s` a
+    # pitch of `split_pitch_deg` to `split_pitch_max` (more is a flip of its own) while
+    # diving at something (median |divergence| `split_approach` or more).
+    split_half_deg: float = 100.0
+    split_half_max: float = 230.0  # a whole roll measures 250 or more
+    split_after_s: float = 1.2
+    split_pitch_deg: float = 50.0
+    split_pitch_max: float = 170.0
+    split_approach: float = 1.5
+    # A half turn mostly about yaw (under `half_yaw_max` measured, yaw at least
+    # `half_yaw_share` of roll) is turning round, not a trick: the pilot's labels marked
+    # 16 of 20 such turns "not a trick", and 2 real tricks measured like them.
+    half_yaw_max: float = 185.0
+    half_yaw_share: float = 0.6
 
 
 # Names of a pattern found over several turns or a slow one, not of a single fast turn:
 # gravity measuring one of its turns does not rename it.
 TRIPPY = "trippy spin"
+REVERSE_S = "split-S reverse"
 PATTERNS = frozenset({"power loop", "tic-toc", TRIPPY})
 
 COMBOS = {
@@ -183,6 +200,41 @@ def name_fast_turn(
     if float(np.mean(confidence[low:high])) < config.min_confidence:
         return "flip"
     return name_turn(*turn_degrees(rotation, index, fps), config)
+
+
+def split_s_frames(
+    rotation: FloatArray, divergence: FloatArray, fps: float, config: TrickConfig | None = None
+) -> list[tuple[int, int, str]]:
+    """Frame spans [start, end) and names of split-Ss: a fast half turn sideways, then
+    within `split_after_s` a pitch (fast or slow) through the half loop, diving down under
+    something: "split-S" when it pulls back, "split-S reverse" when it pushes forward."""
+    config = config or TrickConfig()
+    after = max(1, round(config.split_after_s * fps))
+    found = []
+    for a, b in fast_turns(rotation, fps):
+        pitch, yaw, roll = rotation[a:b].sum(axis=0) / fps
+        side = float(np.hypot(yaw, roll))
+        if not (config.split_half_deg <= side <= config.split_half_max and side >= 2 * abs(pitch)):
+            continue
+        dive = float(rotation[b : b + after, 0].sum()) / fps
+        approach = float(np.median(np.abs(divergence[a : b + after])))
+        if config.split_pitch_deg <= abs(dive) <= config.split_pitch_max and (
+            approach >= config.split_approach
+        ):
+            found.append((a, min(len(rotation), b + after), "split-S" if dive > 0 else REVERSE_S))
+    return found
+
+
+def half_yaw(turn: Sequence[float], config: TrickConfig | None = None) -> bool:
+    """Whether a fast turn is only a half turn mostly about yaw: turning round, not a trick."""
+    config = config or TrickConfig()
+    pitch, yaw, roll = turn
+    side = float(np.hypot(yaw, roll))
+    return (
+        float(np.linalg.norm(turn)) < config.half_yaw_max
+        and abs(pitch) < 0.5 * side
+        and abs(yaw) >= config.half_yaw_share * abs(roll)
+    )
 
 
 def tic_toc_frames(

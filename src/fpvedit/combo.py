@@ -29,12 +29,15 @@ from fpvedit.flight import runs
 from fpvedit.learned import NOT_A_TRICK, LearnedNames, Turn
 from fpvedit.rating import ClipSignals
 from fpvedit.tricks import (
+    REVERSE_S,
     TRIPPY,
     TrickConfig,
+    half_yaw,
     name_fast_turn,
     name_measured,
     name_turn,
     power_loop_frames,
+    split_s_frames,
     tic_toc_frames,
     trippy_frames,
 )
@@ -51,6 +54,8 @@ FIXED_POINTS = {
     "tic-toc": 300,
     TRIPPY: 350,
     "tornado dive": 450,
+    "split-S": 250,
+    REVERSE_S: 250,
 }
 # Two axes at once, or rolls strung together, are worth more than a plain turn that size.
 STYLE_BONUS = {
@@ -256,6 +261,11 @@ def find_tricks(
         if inside(start, end) and not taken[start:end].any():
             found.append((start / fps, end / fps, "tic-toc", 0.0, True, None))
             taken[start:end] = True
+    divergence = np.nan_to_num(signals.approach)
+    for start, end, split in split_s_frames(rotation, divergence, fps, trick_config):
+        if inside(start, end) and not taken[start:end].any():
+            found.append((start / fps, end / fps, split, 0.0, True, None))
+            taken[start:end] = True
     for start, end, joined in joined_turns(fast_turns(rotation, fps), rotation, fps, config):
         if not inside(start, end) or taken[start:end].any():
             continue
@@ -277,9 +287,11 @@ def find_tricks(
             turns /= config.full_turn_deg
         if turns + 1e-9 < config.min_turns:
             continue
-        clean = is_clean(rate[start:end], config)
         pitch, yaw, roll = (rotation[start:end].sum(axis=0) / fps).tolist()
         turned = (float(pitch), float(yaw), float(roll))
+        if half_yaw(turned, trick_config):
+            continue
+        clean = is_clean(rate[start:end], config)
         found.append((start / fps, end / fps, name, turns, clean, turned))
         taken[start:end] = True
     loops = power_loop_frames(rotation, usable, fps, trick_config) > 0

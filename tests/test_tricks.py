@@ -5,9 +5,11 @@ from __future__ import annotations
 import numpy as np
 
 from fpvedit.tricks import (
+    half_yaw,
     name_fast_turn,
     name_turn,
     power_loop_frames,
+    split_s_frames,
     tic_toc_frames,
     trippy_frames,
 )
@@ -105,3 +107,27 @@ def test_a_makita_flip_needs_roll_and_yaw_close_to_even() -> None:
     # A fast roll leaks into yaw: a third as much is still a roll, not a makita flip.
     assert _combo(400, 180, kinds, TrickConfig()) is None
     assert _combo(400, 180, ("back flip", "roll"), TrickConfig()) == "rodeo flip"
+
+
+def half_then_dive(pitch: float, fps: int = 30) -> np.ndarray:
+    """A fast half roll (150 degrees in 9 frames), then ``pitch`` degrees over a second."""
+    rotation = np.zeros((150, 3))
+    rotation[30:39, 2] = 150 * fps / 9
+    rotation[40:70, 0] = pitch
+    return rotation
+
+
+def test_a_half_roll_then_a_dive_under_is_a_split_s() -> None:
+    fps, diving = 30, np.full(150, 2.0)
+    assert [n for *_, n in split_s_frames(half_then_dive(90), diving, fps)] == ["split-S"]
+    assert [n for *_, n in split_s_frames(half_then_dive(-90), diving, fps)] == ["split-S reverse"]
+    assert split_s_frames(half_then_dive(0), diving, fps) == []  # no dive after it
+    assert split_s_frames(half_then_dive(300), diving, fps) == []  # a flip of its own
+    assert split_s_frames(half_then_dive(90), np.zeros(150), fps) == []  # nothing below
+
+
+def test_a_half_yaw_turn_is_turning_round_not_a_trick() -> None:
+    assert half_yaw((10.0, -110.0, -80.0))  # half a turn, mostly yaw
+    assert not half_yaw((7.0, -30.0, 139.0))  # a half roll can be a trick
+    assert not half_yaw((0.0, 283.0, 4.0))  # a whole yaw spin
+    assert not half_yaw((150.0, 30.0, 20.0))  # mostly pitch

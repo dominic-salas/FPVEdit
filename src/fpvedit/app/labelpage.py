@@ -62,6 +62,7 @@ NAMES = (
     ("A", "tic-toc"),
     ("P", "power loop"),
     ("D", "trippy spin"),
+    ("V", "tornado dive"),
     ("X", NOT_A_TRICK),
 )
 SEARCH_KEY = "/"  # types any other Tricktionary name
