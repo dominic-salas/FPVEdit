@@ -139,3 +139,23 @@ def test_a_flight_with_goggle_footage_is_labelled_from_the_goggles(tmp_path: Pat
     paths = [tmp_path / f"{n}.mp4" for n in names]
     kept = [p.stem for p in without_camera_twins(paths)]
     assert kept == [names[1], names[2], names[3], names[4]]
+
+
+def test_any_tricktionary_name_can_be_typed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fpvedit.app.labelpage import ALL_NAMES
+
+    _ = QApplication.instance() or QApplication([])
+    monkeypatch.setattr("fpvedit.app.labelpage.MIN_WATCH_S", 0.0)
+    page = LabelPage(Tools("ffmpeg", "ffprobe", 7), MyRatings(tmp_path / "my-ratings.jsonl"))
+    monkeypatch.setattr(page._video, "play", lambda *a, **k: None)
+    info = _info(tmp_path / "a.mp4")
+    page.add_tricks(info, [_trick(1, "flip", MIXED), _trick(5, "flip", MIXED)])
+    assert "tic-toc" in ALL_NAMES and "Immelmann" in ALL_NAMES
+    page._search.setText("immelmann")
+    page._searched(page._search.text())
+    assert page._search.text() == ""
+    lines = (tmp_path / "my-names.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[-1])["answer"] == "Immelmann"
+    assert page._current is not None and page._current[1].start == 5

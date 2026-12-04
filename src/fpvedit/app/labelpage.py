@@ -18,9 +18,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QCompleter,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -33,6 +35,7 @@ from fpvedit.app.widgets import BusyBar
 from fpvedit.combo import ComboRun, Trick, title
 from fpvedit.learned import NOT_A_TRICK, RADIUS, LearnedNames, distance
 from fpvedit.media import MediaInfo, Tools
+from fpvedit.trickbook import TRICKTIONARY
 
 LEAD_S = 0.8  # shown before the trick starts ...
 AFTER_S = 0.6  # ... and after it ends
@@ -57,8 +60,14 @@ NAMES = (
     ("E", "split-S"),
     ("R", "Matty flip"),
     ("T", "juicy flick"),
+    ("A", "tic-toc"),
+    ("P", "power loop"),
+    ("D", "trippy spin"),
     ("X", NOT_A_TRICK),
 )
+SEARCH_KEY = "/"  # types any other Tricktionary name
+# Every name the search box offers: the quick picks, then the whole Tricktionary.
+ALL_NAMES = tuple(dict.fromkeys([*(n for _, n in NAMES if n != NOT_A_TRICK), *TRICKTIONARY]))
 Item = tuple[MediaInfo, Trick]
 
 
@@ -132,8 +141,18 @@ class LabelPage(QWidget):
             pick = _button(f"{key}   {title(name).upper()}", functools.partial(self.answer, name))
             pick.setMinimumHeight(40)
             grid.addWidget(pick, i // 4, i % 4)
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("/  ANY OTHER TRICK: TYPE ITS NAME")
+        self._search.setMinimumWidth(300)
+        completer = QCompleter(list(ALL_NAMES), self._search)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        completer.activated.connect(self._searched)
+        self._search.setCompleter(completer)
+        self._search.returnPressed.connect(lambda: self._searched(self._search.text()))
         controls = QHBoxLayout()
         controls.addWidget(_button("←  BACK", self.back.emit))
+        controls.addWidget(self._search)
         controls.addStretch(1)
         controls.addWidget(
             _label("ENTER IF THE APP IS RIGHT   KEY OF THE RIGHT NAME   S SKIPS   BACKSPACE UNDOES")
@@ -167,14 +186,16 @@ class LabelPage(QWidget):
             key.setAutoRepeat(False)
 
         for key, name in NAMES:
-            shortcut(key, functools.partial(self.answer, name))
+            shortcut(key, self._unless_typing(functools.partial(self.answer, name)))
         for sequence in ("Return", "Enter", "Y"):
-            shortcut(sequence, self.confirm)
+            shortcut(sequence, self._unless_typing(self.confirm))
         for sequence in ("Backspace", "Ctrl+Z"):
-            shortcut(sequence, self.undo)
+            shortcut(sequence, self._unless_typing(self.undo))
         for sequence in ("S", "Right"):
-            shortcut(sequence, self.skip)
-        shortcut("Escape", self.back.emit)
+            shortcut(sequence, self._unless_typing(self.skip))
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # the keys come back here after a search
+        shortcut(SEARCH_KEY, self._start_search)
+        shortcut("Escape", self._escape)
         self._show_progress()
 
     def add_tricks(self, info: MediaInfo, tricks: Sequence[Trick]) -> None:
@@ -253,6 +274,36 @@ class LabelPage(QWidget):
     def skip(self) -> None:
         if self._current is not None:
             self._next()
+
+    def _unless_typing(self, slot: Callable[[], object]) -> Callable[[], None]:
+        """``slot``, except while a name is typed in the search box (the keys type)."""
+
+        def run() -> None:
+            if not self._search.hasFocus():
+                slot()
+
+        return run
+
+    def _start_search(self) -> None:
+        if self._current is not None:
+            self._search.setFocus()
+            self._search.selectAll()
+
+    def _escape(self) -> None:
+        if self._search.hasFocus():
+            self._search.clear()
+            self.setFocus()
+        else:
+            self.back.emit()
+
+    def _searched(self, text: str) -> None:
+        """A name picked or typed in the search box answers the trick shown."""
+        typed = text.strip()
+        name = next((n for n in ALL_NAMES if n.lower() == typed.lower()), typed)
+        self._search.clear()
+        self.setFocus()
+        if name:
+            self.answer(name)
 
     def _save(self, answer: str) -> None:
         if self._current is None or time.monotonic() - self._shown_at < MIN_WATCH_S:
