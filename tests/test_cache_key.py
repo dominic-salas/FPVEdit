@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+from fractions import Fraction
 from pathlib import Path
+
+import pytest
 
 import fpvedit
 from fpvedit.analysis import MEASUREMENT_MODULES, MEASUREMENT_VERSION
+from fpvedit.media import MediaInfo, Tools, VideoStream
 
 # The measuring code that MEASUREMENT_VERSION describes (line endings normalised). Version 1
 # kept its number when recordings above 1080p got a faster decode (no loop filter, GPU
@@ -28,3 +32,28 @@ def test_measuring_code_matches_its_measurement_version() -> None:
         "analysis.MEASUREMENT_VERSION; either way, pin this hash for the version: "
         + digest.hexdigest()
     )
+
+
+def test_frame_times_are_listed_once_per_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import numpy as np
+
+    from fpvedit import pipeline
+    from fpvedit.analysis import AnalysisConfig
+
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"x")
+    info = MediaInfo(clip, "mov", 1.0, 0.0, VideoStream(0, "h264", 64, 36, Fraction(30), 1.0), None)
+    calls: list[Path] = []
+
+    def listed(tools: Tools, info: MediaInfo) -> np.ndarray:
+        calls.append(info.path)
+        return np.array([0.0, 1 / 30, 2 / 30])
+
+    monkeypatch.setattr(pipeline, "frame_times", listed)
+    tools = Tools("ffmpeg", "ffprobe", 7)
+    first = pipeline._frame_times(tools, info, tmp_path, AnalysisConfig())
+    again = pipeline._frame_times(tools, info, tmp_path, AnalysisConfig())
+    assert first is not None and again is not None
+    assert np.allclose(first, again) and len(calls) == 1

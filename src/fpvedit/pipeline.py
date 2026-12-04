@@ -905,11 +905,38 @@ def _throttle(
     return throttle
 
 
+def _frame_times(
+    tools: Tools, info: MediaInfo, cache_dir: Path | None, config: AnalysisConfig
+) -> NDArray[np.float64] | None:
+    """`frame_times`, cached beside the recording's measurements: listing every packet of
+    a large recording on a network drive takes a minute or more, which made a measured
+    clip as slow to open again as a new one."""
+    path = None
+    if cache_dir is not None:
+        try:
+            measured = cache_path(cache_dir, tools, info, config)
+            path = measured.with_name(measured.name.replace(".measurements.npz", ".times.npz"))
+        except OSError:
+            path = None
+    if path is not None and path.is_file():
+        try:
+            with np.load(path, allow_pickle=False) as data:
+                values = np.asarray(data["times"], dtype=np.float64)
+                return values if values.size else None
+        except (OSError, ValueError, KeyError):
+            pass  # damaged: list them again
+    times = frame_times(tools, info)
+    if path is not None:
+        with contextlib.suppress(OSError):  # an unwritable cache only costs listing again
+            np.savez(path, times=times if times is not None else np.zeros(0))
+    return times
+
+
 def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
     """Analyse one clip and find its candidate shots (runs in a worker process)."""
     tools, info, name = job.tools, job.info, job.info.path.name
     step(0.0)
-    times = frame_times(tools, info)
+    times = _frame_times(tools, info, job.cache_dir, job.config.analysis)
     if is_variable_rate(info.video, times):
         warning = (
             f"{name} has a variable frame rate and was left out; convert it first, e.g. "

@@ -141,6 +141,7 @@ def without_camera_twins(paths: list[Path]) -> list[Path]:
     return kept
 
 
+_DATED = re.compile(r"^\d{4}-\d{2}-\d{2}")  # a folder named for the day it was made
 LABEL_ARG = "--label-tricks"  # a launch option: start on the label screen
 LABEL_RECORDINGS = 12  # what the label screen starts from when no clips are added
 log = logging.getLogger("fpvedit.app")
@@ -467,7 +468,7 @@ class MainWindow(QMainWindow):
         self._quick_rate = button("★  RATE SHOTS", self._rate_folder)
         self._quick_rate.setToolTip("Pick a folder of recordings and rate their shots, no montage")
         buttons.addWidget(self._quick_rate)
-        self._quick_label = button("LABEL TRICKS", self.open_labeling)
+        self._quick_label = button("LABEL TRICKS", lambda: self.open_labeling())
         self._quick_label.setToolTip(
             "Name the tricks in your latest recordings, so the app learns your names"
         )
@@ -501,7 +502,7 @@ class MainWindow(QMainWindow):
         tools.addWidget(self._clips_summary)
         self._find = button("Find shots  →", self._find_shots, primary=True)
         self._rate_button = button("RATE SHOTS", self._open_rating)
-        self._label_button = button("LABEL TRICKS", self.open_labeling)
+        self._label_button = button("LABEL TRICKS", lambda: self.open_labeling())
         list_page = DotGrid()
         self._list_page = list_page
         column = QVBoxLayout(list_page)
@@ -688,7 +689,7 @@ class MainWindow(QMainWindow):
         menu.addAction(action("Show the log file", self._show_log))
         self._rate_action = action("Rate shots…", self._open_rating, "Ctrl+R")
         menu.addAction(self._rate_action)
-        menu.addAction(action("Label tricks…", self.open_labeling, "Ctrl+L"))
+        menu.addAction(action("Label tricks…", lambda: self.open_labeling(), "Ctrl+L"))
         menu.addAction(action("Show my shot ratings", self._show_my_ratings))
         menu.addAction(action("Pilot: my scores", self._open_pilot))
         menu.addAction(action("About FPVEdit", self._about))
@@ -1056,17 +1057,18 @@ class MainWindow(QMainWindow):
         self.add_paths([Path(name)])
         self.open_labeling()
 
-    def open_labeling(self) -> None:
-        """The label screen: tricks of the clips on step 1, one at a time."""
+    def open_labeling(self, newest: bool = False) -> None:
+        """The label screen: tricks of the clips on step 1, one at a time (with ``newest``,
+        or when step 1 is empty, the latest recordings are added first)."""
         if self._busy():
             return
-        if not self._clips.count():
-            newest = self._newest_recordings()
-            if not newest:
+        if newest or not self._clips.count():
+            latest = self._newest_recordings()
+            if not latest and not self._clips.count():
                 self._label_folder()
                 return
-            self.add_paths(newest)
-        for path in self.clip_paths():
+            self.add_paths(latest)
+        for path in self._label_paths():
             info = self._infos.get(clip_key(path))
             if info is not None:
                 self._analysis.add(info)
@@ -1074,12 +1076,21 @@ class MainWindow(QMainWindow):
         self._show_page(self.LABEL)
         self._feed_labeling()
 
+    def _label_paths(self) -> list[Path]:
+        """The clips on step 1 whose tricks are labelled: a flight's goggle recording
+        stands for its camera recording."""
+        return without_camera_twins(self.clip_paths())
+
     def _newest_recordings(self) -> list[Path]:
         """The latest recordings in the folder clips were last added from (or in the
-        folders inside it), to label when no clips are on step 1; none when it is gone."""
+        folders inside it), to label when no clips are on step 1; none when it is gone.
+        When that folder is one dated import ("2026-11-29 imported ..."), the imports
+        next to it count too, so the newest flights are found whichever was opened last."""
         folder = self._settings.clip_folder
         if folder is None or not folder.is_dir():
             return []
+        if _DATED.match(folder.name) and folder.parent != folder:
+            folder = folder.parent
         try:  # the folder itself and the folders in it (one per import)
             folders = [folder, *(p for p in folder.iterdir() if p.is_dir())]
             found = sorted(video_files(folders), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -1090,7 +1101,7 @@ class MainWindow(QMainWindow):
     def _feed_labeling(self) -> None:
         """Give the label screen the tricks of every clip analysed since last time."""
         waiting = False
-        for path in self.clip_paths():
+        for path in self._label_paths():
             key = clip_key(path)
             state = self._analysis.state(key)
             if state is None or not state.finished:
@@ -1840,5 +1851,5 @@ def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
     window.add_paths([Path(arg) for arg in argv[1:] if arg != LABEL_ARG])
     window.show()
     if label:
-        window.open_labeling()
+        window.open_labeling(newest=True)
     return app.exec()
