@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QProgressBar,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -114,6 +115,7 @@ class LabelPage(QWidget):
         self._last: tuple[Item, str] | None = None  # the trick answered last, for undo
         self._shown_at = 0.0
         self._waiting = False
+        self._busy_text = ""  # what the analysis is doing, while it runs
         self._answered = 0  # this session
 
         self._video = PreviewView(tools)
@@ -148,6 +150,13 @@ class LabelPage(QWidget):
         column.addWidget(_label("LABEL TRICKS"))
         column.addWidget(_label("Which trick is this?", "heading"))
         column.addWidget(self._progress)
+        self._bar = QProgressBar()  # moves while clips are analysed, so nothing looks stuck
+        self._bar.setTextVisible(False)
+        self._bar.setFixedHeight(4)
+        self._bar.setRange(0, 0)
+        self._busy = _label()
+        column.addWidget(self._bar)
+        column.addWidget(self._busy)
         column.addWidget(self._note)
         column.addWidget(self._video, 1)
         self._nothing = QWidget()
@@ -200,10 +209,17 @@ class LabelPage(QWidget):
         else:
             self._show_progress()
 
-    def set_waiting(self, waiting: bool) -> None:
+    def set_waiting(self, waiting: bool, share: float = 0.0, text: str = "") -> None:
+        """Whether clips are still being analysed, how much of them is done (0-1) and a
+        line on what is going on. The bar pulses until there is a share to show."""
         self._waiting = waiting
-        if self._current is None:
-            self._show_progress()
+        self._busy_text = text
+        if share < 0.01:
+            self._bar.setRange(0, 0)  # a moving busy bar
+        else:
+            self._bar.setRange(0, 1000)
+            self._bar.setValue(round(share * 1000))
+        self._show_progress()
 
     def start(self) -> None:
         if self._current is None:
@@ -314,12 +330,15 @@ class LabelPage(QWidget):
         taught = len(self._mine.learned().examples)
         left = len(self._queue) + (1 if self._current is not None else 0)
         if self._current is None and self._waiting:
-            text = "Analysing your clips; tricks appear here as each one is ready."
+            text = "Finding the tricks in your clips. They show up as each clip is done."
         elif self._current is None:
             text = "No tricks left to label. Add more clips on step 1."
         else:
             text = f"{taught} answers teaching the names   ({left} tricks waiting)"
         self._progress.setText(text)
+        self._bar.setVisible(self._waiting)
+        self._busy.setVisible(self._waiting)
+        self._busy.setText(self._busy_text.upper() if self._waiting else "")
         showing = self._current is not None
         for widget in (self._video, self._names, self._guess, self._about, self._right):
             widget.setVisible(showing)

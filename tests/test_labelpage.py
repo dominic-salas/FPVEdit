@@ -90,3 +90,16 @@ def test_the_label_screen_teaches_the_names(
     again = LabelPage(Tools("ffmpeg", "ffprobe", 7), MyRatings(tmp_path / "my-ratings.jsonl"))
     again.add_tricks(info, [_trick(1, "roll", ROLL), _trick(5, "roll", ROLL)])
     assert again._current is None  # both answered already
+
+
+def test_the_label_screen_shows_analysis_moving(tmp_path: Path) -> None:
+    _ = QApplication.instance() or QApplication([])
+    page = LabelPage(Tools("ffmpeg", "ffprobe", 7), MyRatings(tmp_path / "my-ratings.jsonl"))
+    page.show()
+    page.set_waiting(True)
+    assert page._bar.isVisible() and page._bar.maximum() == 0  # a moving busy bar
+    page.set_waiting(True, 0.4, "Analysed 3 of 12 clips   40%")
+    assert page._bar.value() == 400 and page._busy.text() == "ANALYSED 3 OF 12 CLIPS   40%"
+    assert "Finding the tricks" in page._progress.text()
+    page.set_waiting(False)
+    assert not page._bar.isVisible() and not page._busy.isVisible()

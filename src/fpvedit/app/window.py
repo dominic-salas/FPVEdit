@@ -410,6 +410,7 @@ class MainWindow(QMainWindow):
         self._label.back.connect(lambda: self._show_page(self.CLIPS))
         self._pages.addWidget(self._label)
         self._labelled_clips: set[Path] = set()  # clips whose tricks went to the label screen
+        self._labeling_since = 0.0  # when the label screen was opened (time.monotonic)
 
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -1042,6 +1043,7 @@ class MainWindow(QMainWindow):
             info = self._infos.get(clip_key(path))
             if info is not None:
                 self._analysis.add(info)
+        self._labeling_since = time.monotonic()
         self._show_page(self.LABEL)
         self._feed_labeling()
 
@@ -1075,7 +1077,19 @@ class MainWindow(QMainWindow):
                 continue
             run = score_combos(clip.cuts.signals, clip.cuts.usable)
             self._label.add_tricks(state.info, turns_of(run))
-        self._label.set_waiting(waiting)
+        share, doing = self._analysed_share()
+        paths = self.clip_paths()
+        done = sum(
+            1
+            for p in paths
+            if ((s := self._analysis.state(clip_key(p))) is not None and s.finished)
+            or clip_key(p) in self._unreadable
+        )
+        left = time_left(time.monotonic() - self._labeling_since, share)
+        text = f"{doing}   {done} of {len(paths)} done   {share:.0%}" + (
+            f"   {left}" if left else ""
+        )
+        self._label.set_waiting(waiting, share, text)
 
     def _choose_folder(self) -> None:
         start = str(self._settings.clip_folder or "")
