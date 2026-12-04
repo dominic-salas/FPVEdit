@@ -51,6 +51,7 @@ def distance(a: Sequence[float], b: Sequence[float]) -> float:
 class Example:
     turn: Turn
     name: str
+    shown: str = ""  # the rules' name for the turn when it was answered
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,21 @@ class LearnedNames:
             return shown
         best, count = votes.most_common(1)[0]
         return best if count >= AGREE * total else shown
+
+    def check(self) -> tuple[int, int, int]:
+        """How well the answers teach, measured on the answers themselves: each answered
+        turn is named from all the other answers (as a new flight's turn would be), and
+        compared with what the pilot said. Returns (right now, right by the rules alone,
+        answered turns checked)."""
+        now = before = total = 0
+        for i, example in enumerate(self.examples):
+            if not example.shown:
+                continue
+            others = LearnedNames(self.examples[:i] + self.examples[i + 1 :])
+            total += 1
+            now += others.name(example.shown, example.turn) == example.name
+            before += example.shown == example.name
+        return now, before, total
 
 
 def from_answers(entries: Iterable[Mapping[str, Any]]) -> LearnedNames:
@@ -87,7 +103,8 @@ def from_answers(entries: Iterable[Mapping[str, Any]]) -> LearnedNames:
         name = shown if answer == "yes" else answer
         if answer == "no" or not isinstance(name, str) or not name:
             continue
-        examples.append(Example((float(turn[0]), float(turn[1]), float(turn[2])), name))
+        turn3 = (float(turn[0]), float(turn[1]), float(turn[2]))
+        examples.append(Example(turn3, name, shown if isinstance(shown, str) else ""))
     return LearnedNames(tuple(examples))
 
 

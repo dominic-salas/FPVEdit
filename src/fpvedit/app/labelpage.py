@@ -37,6 +37,7 @@ from fpvedit.media import MediaInfo, Tools
 LEAD_S = 0.8  # shown before the trick starts ...
 AFTER_S = 0.6  # ... and after it ends
 MIN_WATCH_S = 0.6  # an answer within this long of a trick appearing is ignored
+CHECK_FROM = 6  # answers before the screen shows how well they teach
 UNSURE = "flip"  # the rules' name when the axis is unclear
 # The names to pick from, each with its key. Tricks the rules cannot name yet are here
 # too: the app learns them from the answers.
@@ -316,7 +317,8 @@ class LabelPage(QWidget):
         )
 
     def _show_progress(self) -> None:
-        taught = len(self._mine.learned().examples)
+        learned = self._mine.learned()
+        taught = len(learned.examples)
         left = len(self._queue) + (1 if self._current is not None else 0)
         if self._current is None and self._waiting:
             text = "Finding the tricks in your clips. They show up as each clip is done."
@@ -324,6 +326,12 @@ class LabelPage(QWidget):
             text = "No tricks left to label. Add more clips on step 1."
         else:
             text = f"{taught} answers teaching the names   ({left} tricks waiting)"
+            now, before, checked = learned.check()
+            if checked >= CHECK_FROM:
+                text += (
+                    f"\nTested on your own answers: the app now gets {now} of {checked}"
+                    f" right, {before} before your labels"
+                )
         self._progress.setText(text)
         showing = self._current is not None
         for widget in (self._video, self._names, self._guess, self._about, self._right):

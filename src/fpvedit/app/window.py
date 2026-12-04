@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -116,6 +117,31 @@ OUTPUT_MARKERS = (
     LINES_SUFFIX,
     "_highlight",
 )  # our own renders, skipped in dropped folders
+# "2026-12-03 flight 2 sunny 2m27 cam": one flight's camera or goggle recording
+_FLIGHT_FILE = re.compile(r"^(?P<flight>.*flight \d+)\b.* (?P<kind>cam|goggles)$", re.IGNORECASE)
+
+
+def without_camera_twins(paths: list[Path]) -> list[Path]:
+    """``paths`` less each camera file whose flight also has a goggle file next to it
+    ("... flight 2 ... cam" and "... flight 2 ... goggles"): the goggle file turns with
+    the quad, so it measures the tricks better, and labelling both would ask each trick
+    twice."""
+    goggles = set()
+    for path in paths:
+        match = _FLIGHT_FILE.match(path.stem)
+        if match and match["kind"].lower() == "goggles":
+            goggles.add((path.parent, match["flight"].lower()))
+    kept = []
+    for path in paths:
+        match = _FLIGHT_FILE.match(path.stem)
+        twin = match is not None and match["kind"].lower() == "cam"
+        if twin and match is not None and (path.parent, match["flight"].lower()) in goggles:
+            continue
+        kept.append(path)
+    return kept
+
+
+LABEL_ARG = "--label-tricks"  # a launch option: start on the label screen
 LABEL_RECORDINGS = 12  # what the label screen starts from when no clips are added
 log = logging.getLogger("fpvedit.app")
 
@@ -441,7 +467,7 @@ class MainWindow(QMainWindow):
         self._quick_rate = button("★  RATE SHOTS", self._rate_folder)
         self._quick_rate.setToolTip("Pick a folder of recordings and rate their shots, no montage")
         buttons.addWidget(self._quick_rate)
-        self._quick_label = button("LABEL TRICKS", self._open_labeling)
+        self._quick_label = button("LABEL TRICKS", self.open_labeling)
         self._quick_label.setToolTip(
             "Name the tricks in your latest recordings, so the app learns your names"
         )
@@ -475,7 +501,7 @@ class MainWindow(QMainWindow):
         tools.addWidget(self._clips_summary)
         self._find = button("Find shots  →", self._find_shots, primary=True)
         self._rate_button = button("RATE SHOTS", self._open_rating)
-        self._label_button = button("LABEL TRICKS", self._open_labeling)
+        self._label_button = button("LABEL TRICKS", self.open_labeling)
         list_page = DotGrid()
         self._list_page = list_page
         column = QVBoxLayout(list_page)
@@ -662,7 +688,7 @@ class MainWindow(QMainWindow):
         menu.addAction(action("Show the log file", self._show_log))
         self._rate_action = action("Rate shots…", self._open_rating, "Ctrl+R")
         menu.addAction(self._rate_action)
-        menu.addAction(action("Label tricks…", self._open_labeling, "Ctrl+L"))
+        menu.addAction(action("Label tricks…", self.open_labeling, "Ctrl+L"))
         menu.addAction(action("Show my shot ratings", self._show_my_ratings))
         menu.addAction(action("Pilot: my scores", self._open_pilot))
         menu.addAction(action("About FPVEdit", self._about))
@@ -1028,9 +1054,9 @@ class MainWindow(QMainWindow):
             return
         self._settings.clip_folder = Path(name)
         self.add_paths([Path(name)])
-        self._open_labeling()
+        self.open_labeling()
 
-    def _open_labeling(self) -> None:
+    def open_labeling(self) -> None:
         """The label screen: tricks of the clips on step 1, one at a time."""
         if self._busy():
             return
@@ -1059,7 +1085,7 @@ class MainWindow(QMainWindow):
             found = sorted(video_files(folders), key=lambda p: p.stat().st_mtime, reverse=True)
         except OSError:
             return []
-        return found[:LABEL_RECORDINGS]
+        return without_camera_twins(found)[:LABEL_RECORDINGS]
 
     def _feed_labeling(self) -> None:
         """Give the label screen the tricks of every clip analysed since last time."""
@@ -1810,6 +1836,9 @@ def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
     if tools is None:
         return 1
     window = MainWindow(tools, cache_folder(), settings, log_file, product)
-    window.add_paths([Path(arg) for arg in argv[1:]])
+    label = LABEL_ARG in argv[1:]  # open straight on the label screen
+    window.add_paths([Path(arg) for arg in argv[1:] if arg != LABEL_ARG])
     window.show()
+    if label:
+        window.open_labeling()
     return app.exec()

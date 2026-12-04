@@ -124,3 +124,18 @@ def test_a_video_that_is_slow_to_start_says_it_is_loading(
     view.stop()
     view.deleteLater()
     QApplication.processEvents()
+
+
+def test_a_flight_with_goggle_footage_is_labelled_from_the_goggles(tmp_path: Path) -> None:
+    from fpvedit.app.window import without_camera_twins
+
+    names = [
+        "2026-12-03 flight 2 sunny 2m27 cam",
+        "2026-12-03 flight 1 sunny 2m26 cam",
+        "2026-12-03 flight 2 sunny 4m33 goggles",
+        "2026-12-03 flight 12 sunny 1m00 cam",
+        "random clip",
+    ]
+    paths = [tmp_path / f"{n}.mp4" for n in names]
+    kept = [p.stem for p in without_camera_twins(paths)]
+    assert kept == [names[1], names[2], names[3], names[4]]

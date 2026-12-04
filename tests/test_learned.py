@@ -109,3 +109,15 @@ def test_saved_flights_show_the_names_taught_since(tmp_path: Path) -> None:
     run = history.flights()[0].combo_run
     assert run is not None and run.combos[0].tricks[0].name == "double roll"
     history.close()
+
+
+def test_the_check_names_each_answer_from_the_others() -> None:
+    roll, flip = (20.0, 60.0, 350.0), (360.0, 10.0, 5.0)
+    answers = [
+        {"key": "a", "turn": list(roll), "shown": "roll", "answer": "double roll"},
+        {"key": "b", "turn": list(roll), "shown": "roll", "answer": "double roll"},
+        {"key": "c", "turn": list(roll), "shown": "roll", "answer": "double roll"},
+        {"key": "d", "turn": list(flip), "shown": "back flip", "answer": "yes"},
+    ]
+    # each roll is learned from the two others; the lone flip keeps the rules' name
+    assert from_answers(answers).check() == (4, 1, 4)
