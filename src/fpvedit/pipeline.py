@@ -16,7 +16,7 @@ import queue
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,6 +27,7 @@ from numpy.typing import NDArray
 
 from fpvedit import __version__, attitude, osd
 from fpvedit.analysis import Analysis, AnalysisConfig, analysis_document, analyze, cache_path
+from fpvedit.combo import Combo, ComboRun, score_combos
 from fpvedit.errors import (
     CancelledError,
     FPVEditError,
@@ -36,6 +37,7 @@ from fpvedit.errors import (
 )
 from fpvedit.flight import FlightConfig
 from fpvedit.highlights import Interval, Selection, SelectionConfig
+from fpvedit.learned import LearnedNames
 from fpvedit.lines import Line, LinesConfig, find_lines, no_lines_message, pick_lines
 from fpvedit.measure import MeasureConfig
 from fpvedit.media import (
@@ -61,7 +63,23 @@ from fpvedit.montage import (
     find_moments,
     pick_shots,
 )
-from fpvedit.picture import PictureConfig, decoded_size
+from fpvedit.overlay import (
+    VERTICAL,
+    OverlayConfig,
+    ass_filter,
+    ass_for_parts,
+    ass_for_segments,
+    canvas_for,
+)
+from fpvedit.pairing import Pair, Recording, pair_recordings, turning
+from fpvedit.picture import (
+    PictureConfig,
+    decoded_size,
+    detect_active_area,
+    sample_frames,
+    sample_size,
+    scale_area,
+)
 from fpvedit.rating import rate_shot
 from fpvedit.render import (
     EncodeConfig,
@@ -78,9 +96,10 @@ from fpvedit.render import (
     validate_output,
     with_fallback,
 )
-from fpvedit.source import AUTO, Source
+from fpvedit.source import AUTO, Source, SourceKind
+from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
-from fpvedit.tricks import name_measured
+from fpvedit.tricks import PATTERNS, TRIPPY, name_measured
 
 DEFAULT_MIN_STARS = 3  # shots rated below this are left out of a montage (can be added)
 
@@ -252,6 +271,8 @@ class MontagePlan:
     config: MontageConfig
     warnings: tuple[str, ...]
     left_out: tuple[Shot, ...] = ()  # shots rated below the minimum, offered to add back
+    # Goggle recordings rendered from the camera file filmed with them (`pairing.py`).
+    pairs: tuple[Pair, ...] = ()
 
     @property
     def footage_duration(self) -> float:
@@ -320,6 +341,7 @@ def run_montage(
                 encode=encode,
                 music=tracks,
                 vertical=vertical,
+                pairs=plan.pairs,
             ),
         )
         encoder = used.video_codec
@@ -410,6 +432,7 @@ def run_lines(
                 encode=encode,
                 music=tracks,
                 vertical=vertical,
+                pairs=plan.pairs,
             ),
         )
         encoder = used.video_codec
@@ -506,6 +529,16 @@ def combine_clips(
             clips.append(result.clip)
         candidates.extend(result.candidates)
     clips.sort(key=lambda clip: clip.index)
+    pairs = tuple(pair_recordings([r for clip in clips if (r := _recording(clip)) is not None]))
+    # A paired camera file is the goggle recording's better picture, not more shots.
+    shown = {pair.camera for pair in pairs}
+    candidates = [shot for shot in candidates if shot.clip not in shown]
+    for pair in pairs:
+        names = infos[pair.goggle].path.name, infos[pair.camera].path.name
+        notes.setdefault(pair.goggle, []).append(
+            f"{names[0]} is shown from {names[1]}, filmed on the same flight "
+            f"({pair.alignment.offset:+.2f} s)"
+        )
     return MontagePlan(
         infos=tuple(infos),
         clips=tuple(clips),
@@ -513,7 +546,52 @@ def combine_clips(
         shots=pick_shots(candidates, len(infos), config),
         config=config,
         warnings=tuple(note for index in sorted(notes) for note in notes[index]),
+        pairs=pairs,
     )
+
+
+def _recording(clip: Clip) -> Recording | None:
+    """What pairing needs from an analysed clip; None without measurements or a kind."""
+    if clip.cuts is None or clip.source is None:
+        return None
+    signals = clip.cuts.signals
+    try:
+        start: float | None = clip.info.path.stat().st_mtime - clip.analysed_duration
+    except OSError:
+        start = None
+    return Recording(
+        clip.index,
+        clip.source.kind is SourceKind.ACTION_CAM,
+        start,
+        clip.analysed_duration,
+        turning(signals.rotation),
+        signals.fps,
+    )
+
+
+def shown_from_camera(
+    clips: Sequence[Clip], shots: Sequence[Shot], pairs: Sequence[Pair]
+) -> list[Shot]:
+    """``shots`` with every shot of a paired goggle recording moved to its camera file,
+    where the camera filmed it; a shot the camera did not cover stays on the goggles."""
+    by_index = {clip.index: clip for clip in clips}
+    moved = []
+    for shot in shots:
+        pair = next((p for p in pairs if p.goggle == shot.clip), None)
+        camera = by_index.get(pair.camera) if pair is not None else None
+        if pair is None or camera is None:
+            moved.append(shot)
+            continue
+        offset = pair.alignment.offset
+        start, end = shot.start + offset, shot.end + offset
+        if start < 0 or end > camera.analysed_duration:
+            moved.append(shot)
+            continue
+        moments = tuple(dataclasses.replace(m, time=m.time + offset) for m in shot.moments)
+        moved.append(
+            dataclasses.replace(shot, clip=camera.index, start=start, end=end, moments=moments)
+        )
+    return moved
 
 
 def is_cached(tools: Tools, info: MediaInfo, cache_dir: Path, config: PipelineConfig) -> bool:
@@ -664,6 +742,9 @@ def keep_rated(
     )
 
 
+SPIN_LOOKS_S = (-0.5, 0.0, 0.5)  # where to read gravity around a slow lens spin
+
+
 def measure_turns(
     tools: Tools,
     plan: MontagePlan,
@@ -675,23 +756,47 @@ def measure_turns(
     """Measure each clip's fast turns with gravity (`attitude.py`, in its own process), then
     name the flips by what was measured and rate their shots again."""
     clips = [(c, c.cuts) for c in plan.clips if c.cuts is not None]
+    everything = (*plan.shots, *plan.candidates, *plan.left_out)
     wanted = []
+    spun: dict[int, set[float]] = {}
     for clip, cuts in clips:
         spans = attitude.fast_turns(cuts.signals.rotation, cuts.fps)
-        wanted.append((clip.info, attitude.anchor_times(spans, cuts.fps)))
+        # A slow spin about the lens is a trippy spin when the camera looks up and a
+        # tornado dive when it looks down: read gravity through each one too.
+        spins = {
+            round(m.time + offset, 2)
+            for shot in everything
+            if shot.clip == clip.index
+            for m in shot.moments
+            if m.trick == TRIPPY
+            for offset in SPIN_LOOKS_S
+            if m.time + offset >= 0
+        }
+        spun[clip.index] = spins
+        wanted.append((clip.info, sorted({*attitude.anchor_times(spans, cuts.fps), *spins})))
     if not any(times for _, times in wanted):
         return plan
     readings = attitude.read_gravity_in_process(
         tools, wanted, cache_dir=cache_dir, device=device, progress=progress
     )
     measured: dict[int, CutMap] = {}
+    looks: dict[int, Mapping[float, attitude.Gravity | None]] = {}
     for (clip, cuts), gravity in zip(clips, readings, strict=True):
         found = attitude.measure(cuts.signals.rotation, cuts.fps, gravity)
         signals = dataclasses.replace(cuts.signals, attitude=found)
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
+        looks[clip.index] = gravity
 
-    def named(moment: Moment, found: attitude.Attitude) -> Moment:
-        if moment.kind is not MomentKind.FLIP or moment.trick == "power loop":
+    def named(moment: Moment, found: attitude.Attitude, clip: int) -> Moment:
+        if moment.trick == TRIPPY:
+            # Every reading through the spin, so the moments of one spin share a name.
+            seen, near = looks.get(clip, {}), max(SPIN_LOOKS_S) * 2
+            times = (t for t in spun.get(clip, ()) if abs(t - moment.time) <= near)
+            ups = [u for t in times if (u := seen.get(t))]
+            if ups and attitude.looks_down(ups):
+                return dataclasses.replace(moment, trick="tornado dive")
+            return moment
+        if moment.kind is not MomentKind.FLIP or moment.trick in PATTERNS:
             return moment
         turn = found.turn_at(moment.time)
         if turn is None or not turn.checked:
@@ -706,7 +811,7 @@ def measure_turns(
             if cuts is None or found is None or shot.quality is None:
                 result.append(shot)
                 continue
-            moments = tuple(named(m, found) for m in shot.moments)
+            moments = tuple(named(m, found, shot.clip) for m in shot.moments)
             quality = rate_shot(
                 shot.start, shot.end, [(m.time, m.name) for m in moments], cuts.signals
             )
@@ -800,11 +905,38 @@ def _throttle(
     return throttle
 
 
+def _frame_times(
+    tools: Tools, info: MediaInfo, cache_dir: Path | None, config: AnalysisConfig
+) -> NDArray[np.float64] | None:
+    """`frame_times`, cached beside the recording's measurements: listing every packet of
+    a large recording on a network drive takes a minute or more, which made a measured
+    clip as slow to open again as a new one."""
+    path = None
+    if cache_dir is not None:
+        try:
+            measured = cache_path(cache_dir, tools, info, config)
+            path = measured.with_name(measured.name.replace(".measurements.npz", ".times.npz"))
+        except OSError:
+            path = None
+    if path is not None and path.is_file():
+        try:
+            with np.load(path, allow_pickle=False) as data:
+                values = np.asarray(data["times"], dtype=np.float64)
+                return values if values.size else None
+        except (OSError, ValueError, KeyError):
+            pass  # damaged: list them again
+    times = frame_times(tools, info)
+    if path is not None:
+        with contextlib.suppress(OSError):  # an unwritable cache only costs listing again
+            np.savez(path, times=times if times is not None else np.zeros(0))
+    return times
+
+
 def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
     """Analyse one clip and find its candidate shots (runs in a worker process)."""
     tools, info, name = job.tools, job.info, job.info.path.name
     step(0.0)
-    times = frame_times(tools, info)
+    times = _frame_times(tools, info, job.cache_dir, job.config.analysis)
     if is_variable_rate(info.video, times):
         warning = (
             f"{name} has a variable frame rate and was left out; convert it first, e.g. "
@@ -927,6 +1059,39 @@ def montage_parts(
     ]
 
 
+def _scored_parts(
+    clip: Clip,
+    segments: Sequence[Interval],
+    clips: Mapping[int, Clip],
+    pairs: Sequence[Pair],
+    runs: dict[int, ComboRun],
+    learned: LearnedNames | None = None,
+) -> list[tuple[ComboRun, float, float]]:
+    """Each segment of a part with the combos it shows, on the timeline they were measured
+    on: a camera file's segment takes the score of the goggle recording it shows."""
+    parts = []
+    for segment in segments:
+        pair = next(
+            (
+                p
+                for p in pairs
+                if p.camera == clip.index
+                and p.alignment.offset <= segment.start
+                and segment.end <= p.alignment.offset + clips[p.goggle].analysed_duration
+            ),
+            None,
+        )
+        measured = clips[pair.goggle] if pair is not None else clip
+        shift = pair.alignment.offset if pair is not None else 0.0
+        if measured.cuts is None:
+            continue
+        if measured.index not in runs:
+            cuts = measured.cuts
+            runs[measured.index] = score_combos(cuts.signals, cuts.usable, learned=learned)
+        parts.append((runs[measured.index], segment.start - shift, segment.end - shift))
+    return parts
+
+
 def render_montage(
     tools: Tools,
     clips: Sequence[Clip],
@@ -938,14 +1103,26 @@ def render_montage(
     progress: Progress | None = None,
     music: Sequence[AudioFile] = (),
     vertical: bool = False,
+    score_overlay: bool = False,
+    pairs: Sequence[Pair] = (),
+    sounds: Sequence[Path] = (),
+    learned: LearnedNames | None = None,
 ) -> float:
     """Render ``shots`` in the order given to ``final`` and validate it; returns its duration.
 
-    ``music`` tracks play one after another as the soundtrack, in place of the
-    recordings' own sound (kept otherwise). ``vertical`` makes a 9:16 video for phones
-    (`montage_fit`)."""
+        ``music`` tracks play one after another as the soundtrack, in place of the
+        recordings' own sound (kept otherwise). ``vertical`` makes a 9:16 video for phones
+        (`montage_fit`). ``score_overlay`` draws each recording's combo score over its shots
+        (`combo.py`, `overlay.py`). Shots of a goggle recording in ``pairs`` are rendered from
+        its camera file (`shown_from_camera`). With the score drawn, each trick also lands with
+        its step of ``sounds`` (`streak.py`) over the recordings' sound. The score's trick names
+    follow what the pilot taught (``learned``, `learned.py`)."""
     if not shots:
         raise InvalidInputError("no shots to render")
+    scored = {clip.index: clip for clip in clips}  # whose measurements give the score
+    runs: dict[int, ComboRun] = {}
+    canvases: dict[int, OverlayConfig] = {}
+    shots = shown_from_camera(clips, shots, pairs)
     fit = montage_fit(clips, shots, vertical=vertical)
     parts = montage_parts(clips, shots)
     sizes = [_fitted_frames(clip, segments, fit) for clip, segments in parts]
@@ -954,11 +1131,26 @@ def render_montage(
     try:
         with tempfile.TemporaryDirectory(prefix="fpvedit-", ignore_cleanup_errors=True) as work:
             work_dir = Path(work)
-            files, sounds = [], []
+            files: list[Path] = []
+            parts_sound: list[Path] = []
             for number, (clip, segments) in enumerate(parts):
                 text = f"Rendering part {number + 1} of {len(parts)} ({clip.info.path.name})"
                 part = work_dir / f"part{number:03d}.mp4"
                 sound = None if music else work_dir / f"part{number:03d}.wav"
+                drawn = None
+                shown: list[tuple[ComboRun, float, float]] = []
+                if score_overlay:
+                    script = work_dir / f"part{number:03d}.ass"
+                    shown = _scored_parts(clip, segments, scored, pairs, runs, learned)
+                    if clip.index not in canvases:
+                        canvases[clip.index] = (
+                            VERTICAL if fit.fill else overlay_canvas(tools, clip.info)
+                        )
+                    canvas = canvases[clip.index]
+                    script.write_text(
+                        ass_for_parts(shown, total=False, config=canvas), encoding="utf-8"
+                    )
+                    drawn = ass_filter(script)
                 render(
                     tools,
                     clip.info,
@@ -970,10 +1162,13 @@ def render_montage(
                     on_frames=_frame_progress(progress, text, sum(sizes[:number]), frames),
                     sound=sound,
                     length=sizes[number] / float(fit.rate),
+                    overlay=drawn,
                 )
                 files.append(part)
                 if sound is not None:
-                    sounds.append(sound)
+                    cues = cue_times(shown, len(sounds))
+                    mixed = work_dir / f"part{number:03d}.cues.wav"
+                    parts_sound.append(mix_cues(tools, sound, cues, sounds, mixed))
             if progress is not None:
                 progress("Joining and checking the montage", 1.0)
             if music:
@@ -988,7 +1183,7 @@ def render_montage(
                 add_music(tools, video, music, with_music, frames / float(fit.rate))
                 shutil.copyfile(with_music, temporary)
             else:
-                join_parts(tools, files, temporary, work_dir, sounds)
+                join_parts(tools, files, temporary, work_dir, parts_sound)
         validate_output(
             tools,
             temporary,
@@ -1043,6 +1238,20 @@ def _display_size(info: MediaInfo) -> tuple[int, int]:
     if info.video.rotation % 180 == 90:
         return width, round(height * aspect)
     return round(width * aspect), height
+
+
+def overlay_canvas(tools: Tools, info: MediaInfo) -> OverlayConfig:
+    """The score overlay's canvas for ``info``: the frame's shape, with the picture found
+    inside any black bars, so nothing is drawn on the bars."""
+    full = decoded_size(info)
+    canvas = canvas_for(*_display_size(info))
+    shown = sample_size(info)
+    area = scale_area(detect_active_area(sample_frames(tools, info), shown), shown, full)
+    if (area.width, area.height) == full:
+        return canvas
+    sx, sy = canvas.width / full[0], canvas.height / full[1]
+    box = (round(area.x * sx), round(area.y * sy), round(area.width * sx), round(area.height * sy))
+    return dataclasses.replace(canvas, area=box)
 
 
 def _fitted_frames(clip: Clip, segments: Sequence[Interval], fit: Fit) -> int:
@@ -1116,7 +1325,19 @@ def render_trim(
     config: PipelineConfig,
     times: NDArray[np.float64] | None = None,
     encode: EncodeConfig | None = None,
+    draw: Callable[[list[tuple[float, float]]], str] | None = None,
+    on_frames: Callable[[int], None] | None = None,
+    fit: Fit | None = None,
+    cues: Callable[[list[tuple[float, float]]], list[tuple[float, int]]] | None = None,
+    sounds: Sequence[Path] = (),
 ) -> None:
+    """Render ``segments`` of one recording, with its sound, to ``final`` and validate it.
+
+    ``draw`` makes an overlay script (`overlay.ass_for_segments`) for the segments, drawn
+    over the picture. ``fit`` reshapes the picture (at the recording's own frame rate).
+    ``cues`` gives the times and steps of ``sounds`` mixed over the sound (`streak.py`)."""
+    if fit is not None and fit.rate != output_rate(info):
+        raise ValueError("a trim keeps the recording's own frame rate")
     rate = output_rate(info)
     frames = expected_frame_count(segments, rate, times)
     temporary = temporary_output(final)
@@ -1124,6 +1345,12 @@ def render_trim(
         with tempfile.TemporaryDirectory(prefix="fpvedit-", ignore_cleanup_errors=True) as work:
             work_dir = Path(work)
             picture, sound = work_dir / "edit.mp4", work_dir / "edit.wav"
+            drawn = None
+            spans = [(segment.start, segment.end) for segment in segments]
+            if draw is not None:
+                script = work_dir / "edit.ass"
+                script.write_text(draw(spans), encoding="utf-8")
+                drawn = ass_filter(script)
             render(
                 tools,
                 info,
@@ -1133,7 +1360,12 @@ def render_trim(
                 work_dir=work_dir,
                 sound=sound,
                 length=frames / float(rate),
+                overlay=drawn,
+                on_frames=on_frames,
+                fit=fit,
             )
+            if cues is not None and sounds:
+                sound = mix_cues(tools, sound, cues(spans), sounds, work_dir / "cues.wav")
             join_parts(tools, [picture], temporary, work_dir, [sound])
         validate_output(
             tools,
@@ -1170,3 +1402,140 @@ def _write_analysis(path: Path, analysis: Analysis, tools: Tools, config: Pipeli
         "crf": config.encode.crf,
     }
     path.write_text(json.dumps(document, indent=1), encoding="utf-8")
+
+
+def render_replay(
+    tools: Tools,
+    source: Path,
+    scores: ComboRun,
+    final: Path,
+    *,
+    force: bool,
+    encode: EncodeConfig,
+    progress: Progress | None = None,
+    sounds: Sequence[Path] = (),
+) -> float:
+    """The whole recording with its combo score drawn over it, to ``final``; returns its
+    duration. Each trick lands with its step of ``sounds`` (`streak.py`). The recording
+    itself is only read."""
+    info = probe(tools, source)
+    times = frame_times(tools, info)
+    end = _recording_end(info, times)
+    canvas = overlay_canvas(tools, info)
+    return _render_scored(
+        tools,
+        info,
+        times,
+        (0.0, end),
+        final,
+        lambda spans: ass_for_segments(scores, spans, config=canvas),
+        force=force,
+        encode=encode,
+        progress=progress,
+        text=f"Making the replay of {source.name}",
+        cues=lambda spans: cue_times([(scores, *span) for span in spans], len(sounds)),
+        sounds=sounds,
+    )
+
+
+SCORE_CLIP_S = (15.0, 30.0)  # shortest and longest score clip
+SCORE_CLIP_AFTER_S = 2.5  # kept after the combo's last trick, for its rating word
+
+
+def score_clip_span(combo: Combo, length: float) -> tuple[float, float]:
+    """The part of a recording ``length`` seconds long that its score clip shows: the
+    combo with its rating word, and lead-in up to the shortest clip, at most the longest
+    (then the combo's end is kept)."""
+    shortest, longest = SCORE_CLIP_S
+    start, end = combo.start - 2.0, min(length, combo.end + SCORE_CLIP_AFTER_S)
+    if end - start < shortest:
+        extra = shortest - (end - start)
+        start -= extra * 0.75
+        end = min(length, end + extra * 0.25)
+    start = max(0.0, max(start, end - longest))
+    end = min(length, max(end, start + min(shortest, length)))
+    return start, end
+
+
+def render_score_clip(
+    tools: Tools,
+    source: Path,
+    scores: ComboRun,
+    final: Path,
+    *,
+    force: bool,
+    encode: EncodeConfig,
+    progress: Progress | None = None,
+    sounds: Sequence[Path] = (),
+) -> float:
+    """A vertical 1080x1920 video of the flight's best combo with its score drawn over it,
+    and its tricks' steps of ``sounds``, to post; returns its length. The recording itself
+    is only read."""
+    best = scores.best
+    if best is None:
+        raise InvalidInputError(f"{source.name} has no combo to show")
+    info = probe(tools, source)
+    times = frame_times(tools, info)
+    span = score_clip_span(best, _recording_end(info, times))
+    run = ComboRun(scores.version, (best,))
+    return _render_scored(
+        tools,
+        info,
+        times,
+        span,
+        final,
+        lambda spans: ass_for_segments(run, spans, total=False, config=VERTICAL),
+        force=force,
+        encode=encode,
+        progress=progress,
+        text=f"Making the score clip of {source.name}",
+        fit=Fit(*VERTICAL_SIZE, output_rate(info), fill=True),
+        cues=lambda spans: cue_times([(run, *span) for span in spans], len(sounds)),
+        sounds=sounds,
+    )
+
+
+def _recording_end(info: MediaInfo, times: NDArray[np.float64] | None) -> float:
+    """Where the recording's last frame ends, on the analysis timeline."""
+    if times is not None and len(times):
+        return float(times[-1]) + 1.0 / float(output_rate(info))
+    return info.duration or 0.0
+
+
+def _render_scored(
+    tools: Tools,
+    info: MediaInfo,
+    times: NDArray[np.float64] | None,
+    span: tuple[float, float],
+    final: Path,
+    draw: Callable[[list[tuple[float, float]]], str],
+    *,
+    force: bool,
+    encode: EncodeConfig,
+    progress: Progress | None,
+    text: str,
+    fit: Fit | None = None,
+    cues: Callable[[list[tuple[float, float]]], list[tuple[float, int]]] | None = None,
+    sounds: Sequence[Path] = (),
+) -> float:
+    if span[1] - span[0] <= 0:
+        raise InvalidInputError(f"{info.path.name} has no frames to show")
+    rate = output_rate(info)
+    segments = tuple(snap_to_frames([Interval(*span)], rate))
+    frames = expected_frame_count(segments, rate, times)
+    render_trim(
+        tools,
+        info,
+        segments,
+        final,
+        force=force,
+        config=PipelineConfig(),
+        times=times,
+        encode=encode,
+        draw=draw,
+        on_frames=_frame_progress(progress, text, 0, frames),
+        fit=fit,
+        cues=cues,
+        sounds=sounds,
+    )
+    return frames / float(rate)

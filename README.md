@@ -62,9 +62,14 @@ you are editing.
   second), spins and orbits, and sudden close passes, measured from the picture's motion.
   A short flight between two crashes can be a shot of its own; the moment just before a
   crash is kept, the impact is not.
-- **What it does not do**: it does not recognise named tricks or gates beyond these motion
-  patterns, and its star ratings are estimates, not judgements. You always have the final
-  say in the montage page.
+- **Trick names**: each flip or roll gets a name from the axes it turned about (back flip,
+  roll, yaw spin, combos such as a rodeo or hurricane flip, corkscrew, tic-toc, power loop,
+  trippy spin). [docs/tricks.md](docs/tricks.md) lists 93 freestyle tricks, what each looks
+  like on camera and which name the app gives it.
+- **What it does not do**: it does not recognise tricks the way a person does, or gates;
+  tricks defined by where the quad is (wall rides, taps, perches, orbits) are not named.
+  Its star ratings are estimates, not judgements. You always have the final say in the
+  montage page.
 
 ## Supported recordings
 
@@ -189,7 +194,7 @@ FPVEdit is free and open source. If it saves you editing time, you can buy me a 
 
 FPVEdit is MIT licensed ([LICENSE](LICENSE)). The Windows build includes FFmpeg (GPL build,
 run as a separate program; source at https://ffmpeg.org), Qt for Python (LGPL-3.0), Python,
-NumPy, OpenCV and the fonts Instrument Sans and Geist Mono (SIL Open Font License); their
+NumPy, OpenCV and the fonts Instrument Sans, Geist Mono and Bungee (SIL Open Font License); their
 licences are in the `licenses` folder of the installation. The
 optional image model's weights are Google's SigLIP 2 (Apache-2.0), downloaded on first use
 and never shipped. The optional gravity model is GeoCalib by Veicht, Sarlin, Lindenberger and

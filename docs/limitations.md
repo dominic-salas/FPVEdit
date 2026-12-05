@@ -25,8 +25,10 @@ but are less tested.
   seen from video alone and may be kept; remove such shots in the app before exporting.
 - **Crashes**: the last 1.5 s before a crash is cut; a long failed move before that may be
   partly kept.
-- **Taste**: the motion signals find flips, rolls, spins and close passes, not named tricks or
-  gates, and they cannot tell which of two similar shots you prefer. Ratings (Settings >
+- **Taste**: the motion signals find flips, rolls, spins and close passes. Trick names come
+  from the axes a turn went about, not from recognising the trick, and some tricks cannot be
+  told apart on camera ([tricks.md](tricks.md)). The signals cannot tell which of two
+  similar shots you prefer. Ratings (Settings >
   My ratings) help with that over time. The picture-based part of the learned ratings needs
   the optional image model, which is not in the Windows installer.
 - **OSD menus** are read as stats screens. This is harmless (both are downtime).

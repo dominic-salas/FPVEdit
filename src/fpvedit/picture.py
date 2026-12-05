@@ -8,12 +8,15 @@ moving scene look still, so analysis crops the bars and ignores the OSD.
 Both are estimated from a few frames spread over the whole recording. Only keyframes
 are decoded for this: they are intra-coded, so they are clean even in HEVC MPEG-TS
 files whose frames right after a seek decode as grey garbage, and decoding them is
-cheap.
+cheap. Large indexed files (an action camera's 4K MP4) are sampled by seeking straight
+to each keyframe instead: reading the whole file just for its keyframes took longer than
+measuring it, and over a network drive it showed as analysis stuck at 0 %.
 """
 
 from __future__ import annotations
 
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import cv2
@@ -30,6 +33,11 @@ MIN_FRAMES = 6
 # Sample frames of larger recordings are scaled down while decoding: finding bars and the
 # OSD needs no more detail, and a 4K grey frame is 8 MB to pipe, store and crop.
 SAMPLE_MAX_WIDTH = 1920
+# Recordings larger than this, in a container with an index (MP4, MOV), are sampled by
+# seeking; smaller ones and MPEG-TS (no index, frames after a seek can be garbage) are read.
+SEEK_PIXELS = 1920 * 1080
+SEEK_CONTAINERS = frozenset({"mov", "mp4"})
+SEEK_AT_ONCE = 8  # FFmpeg runs at a time while seeking for samples
 
 
 @dataclass(frozen=True)
@@ -105,11 +113,48 @@ def sample_frames(
     streams); then every frame is decoded once and frames are picked by time.
     """
     duration = info.duration or 0.0
+    if seeks_for_samples(info) and duration > 0:
+        frames = _seek_grab(tools, info, count, max_width)
+        if len(frames) >= min(MIN_FRAMES, count):
+            return frames[:count]
     step = max(duration / count, 0.5) if duration > 0 else 1.0
     frames = _grab(tools, info, step, max_width, keyframes_only=True)
     if len(frames) < min(MIN_FRAMES, count) and duration > step * MIN_FRAMES:
         frames = _grab(tools, info, step, max_width, keyframes_only=False)
     return frames[:count]
+
+
+def seeks_for_samples(info: MediaInfo) -> bool:
+    """Whether `sample_frames` seeks to its frames instead of reading the whole file."""
+    large = info.video.width * info.video.height > SEEK_PIXELS
+    return large and bool(SEEK_CONTAINERS & set(info.format_name.split(",")))
+
+
+def _seek_grab(tools: Tools, info: MediaInfo, count: int, max_width: int | None) -> list[GrayFrame]:
+    """One keyframe near each of ``count`` evenly spaced times, each found by seeking."""
+    duration = info.duration or 0.0
+    times = [duration * (k + 0.5) / count for k in range(count)]
+    with ThreadPoolExecutor(SEEK_AT_ONCE) as pool:
+        found = list(pool.map(lambda at: _keyframe_at(tools, info, at, max_width), times))
+    return [frame for frame in found if frame is not None and float(frame.std()) > 3.0]
+
+
+def _keyframe_at(
+    tools: Tools, info: MediaInfo, at: float, max_width: int | None
+) -> GrayFrame | None:
+    """The keyframe at or before ``at`` seconds, grey, at `sample_size`; None if none."""
+    width, height = sample_size(info, max_width)
+    shrink = f"scale={width}:{height}:flags=area," if (width, height) != decoded_size(info) else ""
+    args = [
+        *(tools.ffmpeg, "-nostdin", "-hide_banner", "-v", "quiet"),
+        *("-noaccurate_seek", "-ss", f"{at:.3f}", "-skip_frame", "nokey", "-i", str(info.path)),
+        *("-map", f"0:{info.video.index}", "-an", "-sn", "-dn", "-frames:v", "1"),
+        *("-vf", f"{shrink}format=gray", "-f", "rawvideo", "-pix_fmt", "gray", "-"),
+    ]
+    raw = subprocess.run(args, capture_output=True, check=False, creationflags=NO_WINDOW).stdout
+    if len(raw) < width * height:
+        return None
+    return np.frombuffer(raw[: width * height], dtype=np.uint8).reshape(height, width)
 
 
 def _grab(

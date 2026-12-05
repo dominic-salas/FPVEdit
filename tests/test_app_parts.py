@@ -359,6 +359,44 @@ def test_pilot_page_shows_the_best_line_only_when_there_is_one(tmp_path: Path) -
     assert page._stats["line"].text() == "1:23"
 
 
+def test_pilot_page_shows_the_best_combo_and_offers_its_replay(tmp_path: Path) -> None:
+    from fpvedit.app.pilotpage import PilotPage
+    from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
+    from fpvedit.history import FlightHistory
+    from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
+
+    _ = QApplication.instance() or QApplication([])
+    good = FlightScore(Status.SCORED, SCORER_VERSION, 60.0, "daylight", freestyle=40.0, flow=50.0)
+    history = FlightHistory(":memory:")
+    flight = tmp_path / "a.mp4"
+    flight.write_bytes(b"1")
+    history.record([(flight, good)])
+    page = PilotPage(history, show_back=False)
+    page.show()
+    page.refresh()
+    assert not page._columns["combo"].isVisible()
+    assert not page._replay.isVisible()
+    roll = Trick(1.0, 1.5, "roll", 1.0, True, 250)
+    history.set_combos(
+        flight, ComboRun(COMBO_VERSION, (Combo((roll, roll), 1000, "NICE!", "57FF6B"),))
+    )
+    page.refresh()
+    assert page._columns["combo"].isVisible()
+    assert page._stats["combo"].text() == "1,000"
+    assert "Roll 250 x2" in page._combo_chain.text()
+    assert "YOUR BEST" in page._combo_chain.text()
+    assert page._replay.isVisible()
+    asked: list[object] = []
+    page.replay.connect(asked.append)
+    page._replay.click()
+    assert len(asked) == 1
+    assert page._clip.isVisible()
+    clips: list[object] = []
+    page.score_clip.connect(clips.append)
+    page._clip.click()
+    assert len(clips) == 1
+
+
 def lines_page(tmp_path: Path):  # type: ignore[no-untyped-def]
     from fpvedit.app.model import ShotList
     from fpvedit.app.review import ReviewPage
@@ -501,3 +539,57 @@ def test_the_card_menu_offers_auto_with_the_found_kind_and_names_a_kind() -> Non
     assert offered == [["RECORDING TYPE", "Auto (Analog)", "Analog", "HDZero", "Action cam"]]
     assert chosen == [("b.mp4", "hdzero")]
     clips.close()
+
+
+def test_a_clip_path_is_resolved_only_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The window looks clips up many times a second; on a network drive each resolve asks
+    the server, so it is done once per path."""
+    from fpvedit.app.clips import clip_key
+
+    clip = tmp_path / "flight.mp4"
+    calls: list[Path] = []
+    resolve = Path.resolve
+
+    def counting(self: Path, strict: bool = False) -> Path:
+        calls.append(self)
+        return resolve(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", counting)
+    clip_key.cache_clear()
+    keys = {clip_key(clip) for _ in range(50)}
+    assert keys == {resolve(clip)}
+    assert calls == [clip]
+
+
+def test_pilot_page_lists_the_tricks_with_the_pilots_best_one(tmp_path: Path) -> None:
+    from fpvedit.app.pilotpage import PilotPage
+    from fpvedit.app.trickspage import example_span
+    from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
+    from fpvedit.history import FlightHistory
+    from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
+
+    _ = QApplication.instance() or QApplication([])
+    good = FlightScore(Status.SCORED, SCORER_VERSION, 60.0, "daylight", freestyle=40.0, flow=50.0)
+    history = FlightHistory(":memory:")
+    flight = tmp_path / "a.mp4"
+    flight.write_bytes(b"1")
+    history.record([(flight, good)])
+    roll = Trick(10.0, 10.5, "roll", 1.0, True, 250)
+    flip = Trick(12.0, 12.4, "back flip", 1.0, True, 250)
+    run = ComboRun(COMBO_VERSION, (Combo((roll, flip, roll), 2250, "GREAT!", "x"),))
+    history.set_combos(flight, run)
+    page = PilotPage(history, show_back=False)  # no FFmpeg: the cards show, nothing plays
+    page.show()
+    page.refresh()
+    page._tricks_button.click()
+    assert page._tricks_button.text() == "FLIGHTS"
+    items = [page._tricks._list.item(i).text() for i in range(page._tricks._list.count())]
+    assert items[0] == "ROLL   2x" and items[1] == "BACK FLIP   1x"
+    assert any(item.endswith("not yet") for item in items)
+    assert "CLOSE PASS" not in " ".join(items)
+    assert page._tricks._count.text() == "IN YOUR FLIGHTS 2 TIMES"
+    page._tricks._list.setCurrentRow(len(items) - 1)
+    assert page._tricks._count.text() == "NOT IN YOUR FLIGHTS YET"
+    assert example_span(page._tricks._rows[0][1]) == (9.0, 11.3)  # type: ignore[arg-type]
+    page._tricks_button.click()
+    assert page._tricks_button.text() == "TRICKS"

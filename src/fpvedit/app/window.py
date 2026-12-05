@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
+import re
 import sqlite3
 import sys
 import threading
@@ -69,10 +70,11 @@ from fpvedit.app.cliplist import (
     ClipReader,
     thumbnail_pixmap,
 )
+from fpvedit.app.clips import clip_key, default_output_folder, describe_clip, is_removable
 from fpvedit.app.clips import clock as clock_short
-from fpvedit.app.clips import default_output_folder, describe_clip, is_removable
 from fpvedit.app.dialogs import ExportDialog, SettingsDialog, about_text, ask_for_ffmpeg
 from fpvedit.app.homepage import MODULES, HomePage, ModuleTab, SandwichButton
+from fpvedit.app.labelpage import LabelPage, turns_of
 from fpvedit.app.logs import start_logging
 from fpvedit.app.look import DotTitle, StatusDot, app_icon, icon_pixmap
 from fpvedit.app.model import ShotList, lines_montage
@@ -81,8 +83,10 @@ from fpvedit.app.ratepage import RatePage
 from fpvedit.app.review import ReviewPage, describe_music
 from fpvedit.app.settings import AppSettings
 from fpvedit.app.widgets import button, plural, timecode
+from fpvedit.combo import score_combos
 from fpvedit.errors import CancelledError, FPVEditError
-from fpvedit.history import FlightHistory, summarise
+from fpvedit.history import Flight, FlightHistory, summarise
+from fpvedit.learned import NAMES_FILE
 from fpvedit.lines import Line, no_lines_message
 from fpvedit.media import MediaInfo, Tools, find_tools, run_tool
 from fpvedit.montage import Shot, pick_shots
@@ -95,6 +99,8 @@ from fpvedit.pipeline import (
     combine_clips,
     keep_rated,
     render_montage,
+    render_replay,
+    render_score_clip,
 )
 from fpvedit.render import (
     NVENC,
@@ -105,6 +111,7 @@ from fpvedit.render import (
     with_fallback,
 )
 from fpvedit.scoring import score_flight
+from fpvedit.streak import streak_sounds
 
 VIDEO_SUFFIXES = (".ts", ".mp4")
 OUTPUT_MARKERS = (
@@ -112,6 +119,33 @@ OUTPUT_MARKERS = (
     LINES_SUFFIX,
     "_highlight",
 )  # our own renders, skipped in dropped folders
+# "2026-12-03 flight 2 sunny 2m27 cam": one flight's camera or goggle recording
+_FLIGHT_FILE = re.compile(r"^(?P<flight>.*flight \d+)\b.* (?P<kind>cam|goggles)$", re.IGNORECASE)
+
+
+def without_camera_twins(paths: list[Path]) -> list[Path]:
+    """``paths`` less each camera file whose flight also has a goggle file next to it
+    ("... flight 2 ... cam" and "... flight 2 ... goggles"): the goggle file turns with
+    the quad, so it measures the tricks better, and labelling both would ask each trick
+    twice."""
+    goggles = set()
+    for path in paths:
+        match = _FLIGHT_FILE.match(path.stem)
+        if match and match["kind"].lower() == "goggles":
+            goggles.add((path.parent, match["flight"].lower()))
+    kept = []
+    for path in paths:
+        match = _FLIGHT_FILE.match(path.stem)
+        twin = match is not None and match["kind"].lower() == "cam"
+        if twin and match is not None and (path.parent, match["flight"].lower()) in goggles:
+            continue
+        kept.append(path)
+    return kept
+
+
+_DATED = re.compile(r"^\d{4}-\d{2}-\d{2}")  # a folder named for the day it was made
+LABEL_ARG = "--label-tricks"  # a launch option: start on the label screen
+LABEL_RECORDINGS = 12  # what the label screen starts from when no clips are added
 log = logging.getLogger("fpvedit.app")
 
 
@@ -268,7 +302,7 @@ class Steps(QWidget):
 class MainWindow(QMainWindow):
     """Four screens, one step each: add clips, find shots, review, export."""
 
-    CLIPS, WORK, REVIEW, DONE, RATE, PILOT, ANAHD, HOME = range(8)
+    CLIPS, WORK, REVIEW, DONE, RATE, PILOT, ANAHD, HOME, LABEL = range(9)
 
     def __init__(
         self,
@@ -390,14 +424,26 @@ class MainWindow(QMainWindow):
         self._pages.addWidget(self._rate)
         self._rated_clips: set[Path] = set()  # clips whose shots went to the rating screen
         self._history = open_history()
-        self._pilot = PilotPage(self._history, not self._product.modes) if self._history else None
+        self._pilot = (
+            PilotPage(self._history, not self._product.modes, tools=self._tools)
+            if self._history
+            else None
+        )
         if self._pilot is not None:
             self._pilot.back.connect(lambda: self._show_page(self.CLIPS))
+            self._pilot.replay.connect(lambda flight: self._make_replay(flight, clip=False))
+            self._pilot.score_clip.connect(lambda flight: self._make_replay(flight, clip=True))
             self._pages.addWidget(self._pilot)
         else:
             self._pages.addWidget(QWidget())  # keeps the page numbers
         self._pages.addWidget(self._build_anahd_page())
         self._pages.addWidget(self._build_home_page())
+        self._label = LabelPage(self._tools, self._review.ratings)
+        self._label.back.connect(lambda: self._show_page(self.CLIPS))
+        self._pages.addWidget(self._label)
+        self._labelled_clips: set[Path] = set()  # clips whose tricks went to the label screen
+        self._labeling_since = 0.0  # when the label screen was opened (time.monotonic)
+        self._rating_since = 0.0  # when the rating screen was opened
 
         central = QWidget()
         layout = QVBoxLayout(central)
@@ -428,6 +474,11 @@ class MainWindow(QMainWindow):
         self._quick_rate = button("★  RATE SHOTS", self._rate_folder)
         self._quick_rate.setToolTip("Pick a folder of recordings and rate their shots, no montage")
         buttons.addWidget(self._quick_rate)
+        self._quick_label = button("LABEL TRICKS", lambda: self.open_labeling())
+        self._quick_label.setToolTip(
+            "Name the tricks in your latest recordings, so the app learns your names"
+        )
+        buttons.addWidget(self._quick_label)
         buttons.addStretch(1)
         zone = QVBoxLayout(self._drop_zone)
         zone.setContentsMargins(72, 48, 72, 48)
@@ -457,6 +508,7 @@ class MainWindow(QMainWindow):
         tools.addWidget(self._clips_summary)
         self._find = button("Find shots  →", self._find_shots, primary=True)
         self._rate_button = button("RATE SHOTS", self._open_rating)
+        self._label_button = button("LABEL TRICKS", lambda: self.open_labeling())
         list_page = DotGrid()
         self._list_page = list_page
         column = QVBoxLayout(list_page)
@@ -489,7 +541,7 @@ class MainWindow(QMainWindow):
                     "EVERY FLIP, SPIN AND CLOSE PASS FROM EVERY CLIP. REMOVE ANY YOU DON'T WANT."
                 )
             ],
-            [self._rate_button, self._find],
+            [self._label_button, self._rate_button, self._find],
         )
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -643,6 +695,7 @@ class MainWindow(QMainWindow):
         menu.addAction(action("Show the log file", self._show_log))
         self._rate_action = action("Rate shots…", self._open_rating, "Ctrl+R")
         menu.addAction(self._rate_action)
+        menu.addAction(action("Label tricks…", lambda: self.open_labeling(), "Ctrl+L"))
         menu.addAction(action("Show my shot ratings", self._show_my_ratings))
         menu.addAction(action("Pilot: my scores", self._open_pilot))
         menu.addAction(action("About FPVEdit", self._about))
@@ -660,11 +713,15 @@ class MainWindow(QMainWindow):
             self._review.deactivate()
         if page != self.RATE:
             self._rate.stop()
+        if page != self.LABEL:
+            self._label.stop()
         self._pages.setCurrentIndex(page)
         if page == self.REVIEW:
             self._review.activate()
         elif page == self.RATE:
             self._rate.start()
+        elif page == self.LABEL:
+            self._label.start()
         if page not in (self.HOME, self.PILOT, self.ANAHD):
             self._edit_page = page
         self._refresh_modes()
@@ -867,8 +924,71 @@ class MainWindow(QMainWindow):
                 if clip.cuts is not None and clip.lines:
                     longest = max(line.duration for line in clip.lines)
                     self._history.set_longest_line(clip.info.path, longest)
+                if clip.cuts is not None:
+                    combos = score_combos(clip.cuts.signals, clip.cuts.usable)
+                    self._history.set_combos(clip.info.path, combos)
         except (OSError, sqlite3.Error) as error:
             logging.getLogger("fpvedit.app").warning("could not save flight scores: %s", error)
+
+    def _streak_sounds(self) -> tuple[Path, ...]:
+        """The combo sounds the pilot put in the data folder's "streak sounds" folder,
+        lowest step first (`streak.py`); none when it is missing or empty."""
+        base = data_folder()
+        return streak_sounds(base / STREAK_FOLDER if base else None)
+
+    def _make_replay(self, flight: Flight, *, clip: bool) -> None:
+        """Save the flight's replay (the whole recording with its combo score over it), or
+        with ``clip`` its score clip (the best combo, vertical)."""
+        run = flight.combo_run
+        if self._busy() or run is None or not flight.source or (clip and run.best is None):
+            return
+        sounds = self._streak_sounds()
+        source = Path(flight.source)
+        if not source.is_file():
+            QMessageBox.warning(
+                self, "Recording not found", f"The recording is no longer at {source}."
+            )
+            return
+        folder = self._settings.output_folder or source.parent
+        what = "score clip" if clip else "replay"
+        name, _ = QFileDialog.getSaveFileName(
+            self, f"Save {what}", str(folder / f"{source.stem} {what}.mp4"), "MP4 video (*.mp4)"
+        )
+        if not name:
+            return
+        final = Path(name).with_suffix(".mp4")
+        if final.resolve() == source.resolve():
+            QMessageBox.warning(self, f"Save {what}", f"The {what} cannot replace the recording.")
+            return
+        tools, device = self._tools, self._settings.encoder
+        force = final.exists()  # the save dialog already asked before replacing it
+
+        make = render_score_clip if clip else render_replay
+
+        def work(progress: Progress) -> object:
+            choices = encoders(tools, device, EncodeConfig())
+            with_fallback(
+                choices,
+                lambda encode: make(
+                    tools,
+                    source,
+                    run,
+                    final,
+                    force=force,
+                    encode=encode,
+                    progress=progress,
+                    sounds=sounds,
+                ),
+            )
+            return final
+
+        self._run(work, self._replay_saved, self.PILOT, "FLOWFLIGHT", f"Making the {what}")
+
+    def _replay_saved(self, result: object) -> None:
+        if not isinstance(result, Path):
+            raise TypeError(f"expected the replay's path, got {type(result).__name__}")
+        self._show_page(self.PILOT)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.parent)))
 
     def _go_to_step(self, step: int) -> None:
         """A click on a step in the header."""
@@ -911,14 +1031,14 @@ class MainWindow(QMainWindow):
         return [Path(self._clips.item(i).data(PATH)) for i in range(self._clips.count())]
 
     def _clip_items(self, path: Path) -> list[QListWidgetItem]:
-        key = path.resolve()
+        key = clip_key(path)
         items = (self._clips.item(i) for i in range(self._clips.count()))
-        return [item for item in items if Path(item.data(PATH)).resolve() == key]
+        return [item for item in items if clip_key(Path(item.data(PATH))) == key]
 
     def _clip_probed(self, info: object) -> None:
         if not isinstance(info, MediaInfo):
             raise TypeError(f"expected MediaInfo, got {type(info).__name__}")
-        self._infos[info.path] = info
+        self._infos[clip_key(info.path)] = info
         for item in self._clip_items(info.path):
             item.setData(DETAILS, describe_clip(info))
         self._analysis.add(info)  # start measuring now; Find shots then waits less
@@ -926,7 +1046,7 @@ class MainWindow(QMainWindow):
 
     def _clip_unreadable(self, path: object, why: str) -> None:
         if isinstance(path, Path):
-            self._unreadable[path.resolve()] = why
+            self._unreadable[clip_key(path)] = why
             for item in self._clip_items(path):
                 item.setData(DETAILS, "NOT A READABLE RECORDING")
                 item.setData(BASE_TIP, f"{path}\n{why}")
@@ -941,7 +1061,7 @@ class MainWindow(QMainWindow):
 
     def _clip_status(self, path: Path) -> tuple[str, float | None, bool]:
         """What a clip's card says on the right: (text, progress share or None, problem)."""
-        key = path.resolve()
+        key = clip_key(path)
         if key in self._unreadable:
             return "CAN'T READ", None, True
         if key not in self._infos:
@@ -976,7 +1096,7 @@ class MainWindow(QMainWindow):
             state = self._analysis.state(path)
             self._show_source(item, path)
             ready += state is not None and state.finished
-            info = self._infos.get(path.resolve())
+            info = self._infos.get(clip_key(path))
             footage += (info.duration or 0.0) if info is not None else 0.0
         self._mirror_clips()
         count = self._clips.count()
@@ -988,12 +1108,12 @@ class MainWindow(QMainWindow):
     def add_paths(self, paths: list[Path]) -> None:
         if self._busy():
             return
-        known = {p.resolve() for p in self.clip_paths()}
+        known = {clip_key(p) for p in self.clip_paths()}
         added = 0
         for path in video_files(paths):
-            if path.resolve() in known:
+            if clip_key(path) in known:
                 continue
-            known.add(path.resolve())
+            known.add(clip_key(path))
             item = QListWidgetItem(path.name)
             item.setData(PATH, str(path))
             item.setData(BASE_TIP, str(path))
@@ -1023,6 +1143,93 @@ class MainWindow(QMainWindow):
         self._settings.clip_folder = Path(name)
         self.add_paths([Path(name)])
         self._open_rating()
+
+    def _label_folder(self) -> None:
+        """Straight to labeling: the clips of a folder (the last one used is offered first)."""
+        start = str(self._settings.clip_folder or "")
+        name = QFileDialog.getExistingDirectory(self, "Label the tricks in the clips in", start)
+        if not name:
+            return
+        self._settings.clip_folder = Path(name)
+        self.add_paths([Path(name)])
+        self.open_labeling()
+
+    def open_labeling(self, newest: bool = False) -> None:
+        """The label screen: tricks of the clips on step 1, one at a time (with ``newest``,
+        or when step 1 is empty, the latest recordings are added first)."""
+        if self._busy():
+            return
+        if newest or not self._clips.count():
+            latest = self._newest_recordings()
+            if not latest and not self._clips.count():
+                self._label_folder()
+                return
+            self.add_paths(latest)
+        for path in self._label_paths():
+            info = self._infos.get(clip_key(path))
+            if info is not None:
+                self._analysis.add(info)
+        self._labeling_since = time.monotonic()
+        self._show_page(self.LABEL)
+        self._feed_labeling()
+
+    def _label_paths(self) -> list[Path]:
+        """The clips on step 1 whose tricks are labelled: a flight's goggle recording
+        stands for its camera recording."""
+        return without_camera_twins(self.clip_paths())
+
+    def _newest_recordings(self) -> list[Path]:
+        """The latest recordings in the folder clips were last added from (or in the
+        folders inside it), to label when no clips are on step 1; none when it is gone.
+        When that folder is one dated import ("2026-11-29 imported ..."), the imports
+        next to it count too, so the newest flights are found whichever was opened last."""
+        folder = self._settings.clip_folder
+        if folder is None or not folder.is_dir():
+            return []
+        if _DATED.match(folder.name) and folder.parent != folder:
+            folder = folder.parent
+        try:  # the folder itself and the folders in it (one per import)
+            folders = [folder, *(p for p in folder.iterdir() if p.is_dir())]
+            found = sorted(video_files(folders), key=lambda p: p.stat().st_mtime, reverse=True)
+        except OSError:
+            return []
+        return without_camera_twins(found)[:LABEL_RECORDINGS]
+
+    def _feed_labeling(self) -> None:
+        """Give the label screen the tricks of every clip analysed since last time."""
+        waiting = False
+        for path in self._label_paths():
+            key = clip_key(path)
+            state = self._analysis.state(key)
+            if state is None or not state.finished:
+                waiting = waiting or key not in self._unreadable
+                continue
+            if key in self._labelled_clips or state.result is None:
+                continue
+            self._labelled_clips.add(key)
+            clip = state.result.clip
+            if clip is None or clip.cuts is None:
+                continue
+            run = score_combos(clip.cuts.signals, clip.cuts.usable)
+            self._label.add_tricks(
+                state.info, turns_of(run), [t for c in run.combos for t in c.tricks]
+            )
+        self._label.set_waiting(waiting, *self._analysis_status(self._labeling_since))
+
+    def _analysis_status(self, since: float) -> tuple[float, str]:
+        """The share of the clips analysed and a line on it for a waiting screen: what is
+        running, how many clips are done, and the time left once it can be told."""
+        share, doing = self._analysed_share()
+        paths = self.clip_paths()
+        done = sum(
+            1
+            for p in paths
+            if ((s := self._analysis.state(clip_key(p))) is not None and s.finished)
+            or clip_key(p) in self._unreadable
+        )
+        left = time_left(time.monotonic() - since, share)
+        text = f"{doing}   {done} of {len(paths)} done   {share:.0%}"
+        return share, f"{text}   {left}" if left else text
 
     def _choose_folder(self) -> None:
         start = str(self._settings.clip_folder or "")
@@ -1084,7 +1291,9 @@ class MainWindow(QMainWindow):
             return
         self._clips_changed()  # the shots found before no longer match this clip
         self._rate.drop_clip(Path(path))
-        self._rated_clips.discard(Path(path).resolve())  # its new shots go to the Rate page
+        self._label.drop_clip(Path(path))
+        self._labelled_clips.discard(clip_key(Path(path)))
+        self._rated_clips.discard(clip_key(Path(path)))  # its new shots go to the Rate page
         self._refresh_clips()
 
     def _mirror_clips(self) -> None:
@@ -1113,7 +1322,7 @@ class MainWindow(QMainWindow):
                 note = f"{usable} FLYING   {plural(shots[index], 'shot').upper()}"
             else:
                 note = "NOTHING USABLE"
-            self._clip_notes[info.path.resolve()] = note
+            self._clip_notes[clip_key(info.path)] = note
             for item in self._clip_items(info.path):
                 item.setData(BASE_TIP, "\n".join([str(info.path), *notes]))
         self._refresh_clips()
@@ -1143,7 +1352,7 @@ class MainWindow(QMainWindow):
         self._say_on_clips("")
         self._analysis.retry_failed()
         for path in self.clip_paths():
-            info = self._infos.get(path.resolve())
+            info = self._infos.get(clip_key(path))
             if info is not None:
                 self._analysis.add(info)  # again after a cancel; no-op when done or running
         log.info("finding shots in %d clips", self._clips.count())
@@ -1162,9 +1371,10 @@ class MainWindow(QMainWindow):
             )
             return
         for path in self.clip_paths():
-            info = self._infos.get(path.resolve())
+            info = self._infos.get(clip_key(path))
             if info is not None:
                 self._analysis.add(info)
+        self._rating_since = time.monotonic()
         self._show_page(self.RATE)
         self._feed_rating()
 
@@ -1172,7 +1382,7 @@ class MainWindow(QMainWindow):
         """Give the rating screen the shots of every clip analysed since last time."""
         waiting = False
         for path in self.clip_paths():
-            key = path.resolve()
+            key = clip_key(path)
             state = self._analysis.state(key)
             if state is None or not state.finished:
                 waiting = waiting or key not in self._unreadable
@@ -1183,14 +1393,14 @@ class MainWindow(QMainWindow):
             result = state.result.moved_to(0)
             shots = pick_shots(result.candidates, 1, PipelineConfig().montage)
             self._rate.add_shots(state.info, list(shots))
-        self._rate.set_waiting(waiting)
+        self._rate.set_waiting(waiting, *self._analysis_status(self._rating_since))
 
     def _analysed_share(self) -> tuple[float, str]:
         """Share of the clips' footage analysed so far (by length), and what is going on."""
         total = done = 0.0
         running = waiting = 0
         for path in self.clip_paths():
-            key = path.resolve()
+            key = clip_key(path)
             info = self._infos.get(key)
             weight = (info.duration or 60.0) if info is not None else 60.0
             total += weight
@@ -1214,6 +1424,9 @@ class MainWindow(QMainWindow):
         return (done / total if total else 1.0), text
 
     def _analysis_changed(self) -> None:
+        if self._pages.currentIndex() == self.LABEL:
+            self._feed_labeling()
+            return
         if self._pages.currentIndex() == self.RATE:
             self._feed_rating()  # the clip cards are not on screen: keep the player smooth
             return
@@ -1232,7 +1445,7 @@ class MainWindow(QMainWindow):
         results = []
         warnings: dict[int, list[str]] = {}
         for path in self.clip_paths():
-            key = path.resolve()
+            key = clip_key(path)
             if key in self._unreadable:
                 warnings[-1] = [*warnings.get(-1, []), f"{path.name}: {self._unreadable[key]}"]
                 continue
@@ -1423,6 +1636,8 @@ class MainWindow(QMainWindow):
         self._refresh_output()
         plan, shots = self._plan, self._shots.shots
         tools, force, device, vertical = self._tools, self._force, choice.encoder, choice.vertical
+        score_overlay = choice.score_overlay
+        sounds = self._streak_sounds()
         try:
             final = resolve_output_path(
                 [info.path for info in plan.infos],
@@ -1433,6 +1648,8 @@ class MainWindow(QMainWindow):
         except FPVEditError as exc:
             QMessageBox.warning(self, "Cannot export", str(exc))
             return
+
+        learned = self._review.ratings.learned()
 
         def work(progress: Progress) -> object:
             started = time.monotonic()
@@ -1451,6 +1668,10 @@ class MainWindow(QMainWindow):
                     progress=progress,
                     music=music,
                     vertical=vertical,
+                    score_overlay=score_overlay,
+                    pairs=plan.pairs,
+                    sounds=sounds,
+                    learned=learned,
                 ),
             )
             where = "the GPU (NVENC)" if used == NVENC else "the CPU"
@@ -1652,10 +1873,13 @@ def open_history() -> FlightHistory | None:
         return None
     try:
         base.mkdir(parents=True, exist_ok=True)
-        return FlightHistory(base / "flights.sqlite")
+        return FlightHistory(base / "flights.sqlite", names_file=base / NAMES_FILE)
     except (OSError, sqlite3.Error) as error:
         logging.getLogger("fpvedit.app").warning("could not open flight scores: %s", error)
         return None
+
+
+STREAK_FOLDER = "streak sounds"  # in the data folder: the combo sounds, lowest step first
 
 
 def data_folder(name: str = "FPVEdit") -> Path | None:
@@ -1723,6 +1947,9 @@ def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
     if tools is None:
         return 1
     window = MainWindow(tools, cache_folder(), settings, log_file, product)
-    window.add_paths([Path(arg) for arg in argv[1:]])
+    label = LABEL_ARG in argv[1:]  # open straight on the label screen
+    window.add_paths([Path(arg) for arg in argv[1:] if arg != LABEL_ARG])
     window.show()
+    if label:
+        window.open_labeling(newest=True)
     return app.exec()

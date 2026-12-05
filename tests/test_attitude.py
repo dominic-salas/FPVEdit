@@ -6,6 +6,7 @@ and `-m model` runs the real one."""
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from pathlib import Path
 
@@ -181,6 +182,32 @@ def test_measure_turns_renames_and_rates_the_flips_again(monkeypatch: pytest.Mon
     # --keep-intermediates writes what was measured, for anyone tuning the names.
     turns = cuts.signals.attitude.to_json()["turns"]
     assert turns[0]["checked"] and turns[0]["whole"] == 1
+
+
+@pytest.mark.parametrize(
+    ("up", "name"),
+    [(np.array([0.1, -0.97, -0.2]), "tornado dive"), (UP, "trippy spin")],
+)
+def test_a_slow_lens_spin_looking_down_is_a_tornado_dive(
+    monkeypatch: pytest.MonkeyPatch, up: np.ndarray, name: str
+) -> None:
+    plan = a_plan(np.zeros((int(6 * FPS), 3)))
+    spin = Moment(2.2, MomentKind.SPIN, 1.0, "trippy spin")
+    turn = Moment(2.42, MomentKind.FLIP, 3.0, "trippy spin")  # a turn inside the same spin
+    shot = dataclasses.replace(plan.shots[0], moments=(spin, turn))
+    plan = dataclasses.replace(plan, shots=(shot,), candidates=(shot,))
+    asked: list[float] = []
+
+    def fake(
+        tools: Tools, wanted: list[tuple[object, list[float]]], **_: object
+    ) -> list[dict[float, Gravity | None]]:
+        asked.extend(t for _, times in wanted for t in times)
+        return [{round(t, 2): reading(up) for t in times} for _, times in wanted]
+
+    monkeypatch.setattr(attitude, "read_gravity_in_process", fake)
+    measured = measure_turns(TOOLS, plan)
+    assert {1.7, 2.2, 2.7} <= set(asked)  # gravity is read through the spin
+    assert [m.name for m in measured.shots[0].moments] == [name, name]
 
 
 def test_without_the_gravity_model_names_stay_and_a_note_says_why() -> None:

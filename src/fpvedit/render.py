@@ -240,6 +240,7 @@ def build_filter_graph(
     rate: Fraction,
     fit: Fit | None = None,
     origin: float | None = None,
+    overlay: str | None = None,
 ) -> str:
     """Filter graph that keeps ``intervals`` of input 0 as one continuous ``[v]``.
 
@@ -249,11 +250,17 @@ def build_filter_graph(
     ``fit.fill``: scaled to fill it, the middle kept).
     ``origin`` is the first frame's timestamp in seconds, for input that was seeked with
     ``-copyts`` (its first frame is then not the recording's).
+    ``overlay`` is a filter that draws on the frames (`overlay.ass_filter`): on the
+    recording's own picture, with square pixels, before it is scaled to ``fit`` (so the
+    text stays inside the picture and is no sharper than it), or on the finished frames
+    when ``fit.fill`` crops the picture.
     """
     if not intervals:
         raise ValueError("at least one interval is required")
     margin = BOUNDARY_FRAMES / float(rate)
     keep = "+".join(f"between(t,{i.start - margin:.6f},{i.end - margin:.6f})" for i in intervals)
+    drawn = f"{overlay}," if overlay else ""
+    early = fit is not None and not fit.fill
     if fit is None:
         # yuv420p H.264 needs even dimensions; uses the post-rotation size, so it is
         # safe for footage with rotation metadata.
@@ -262,6 +269,7 @@ def build_filter_graph(
         crop = (
             "scale=trunc(iw*sar/2)*2:ih,setsar=1,"  # square pixels first
             f"fps={fit.rate.numerator}/{fit.rate.denominator},"
+            + (drawn if early else "")
             + (
                 f"scale={fit.width}:{fit.height}:force_original_aspect_ratio=increase:"
                 "flags=lanczos,"
@@ -282,7 +290,8 @@ def build_filter_graph(
         f"setpts=N*{rate.denominator}/{rate.numerator}/TB,fps={rate.numerator}/{rate.denominator}"
     )
     start = "PTS-STARTPTS" if origin is None else f"PTS-{origin:.6f}/TB"
-    return f"[0:{video_index}]setpts={start},select='{keep}',{retime},{crop},{colour}[v]"
+    late = "" if early else drawn
+    return f"[0:{video_index}]setpts={start},select='{keep}',{retime},{crop},{late}{colour}[v]"
 
 
 AUDIO_RATE = 48000
@@ -365,6 +374,7 @@ def render(
     seek: bool = True,
     sound: Path | None = None,
     length: float | None = None,
+    overlay: str | None = None,
 ) -> None:
     """Encode frame-snapped ``intervals`` to ``destination`` (picture only), a temporary
     path the caller owns; with ``sound``, also write their sound there as PCM WAV,
@@ -374,12 +384,18 @@ def render(
     ``on_frames`` is called with the number of frames written so far; if it raises, the
     encode stops. With ``seek``, intervals late in the recording are reached by seeking
     instead of decoding everything before them; the frames kept are the same.
+    ``overlay`` is drawn on the frames (`build_filter_graph`).
     """
     rate = output_rate(info)
     first, last = min(i.start for i in intervals), max(i.end for i in intervals)
     origin = first_frame_time(tools, info) if seek and first > SEEK_AFTER_S else None
     graph = build_filter_graph(
-        intervals, video_index=info.video.index, rate=rate, fit=fit, origin=origin
+        intervals,
+        video_index=info.video.index,
+        rate=rate,
+        fit=fit,
+        origin=origin,
+        overlay=overlay,
     )
     script = work_dir / f"{destination.stem}.filter_graph.txt"
     script.write_text(graph, encoding="utf-8")

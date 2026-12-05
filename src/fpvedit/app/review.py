@@ -54,6 +54,7 @@ from fpvedit.errors import FPVEditError
 from fpvedit.lines import Line, LineEnd
 from fpvedit.media import MUSIC_SUFFIXES, AudioFile, MediaInfo, Tools, probe_audio
 from fpvedit.montage import Moment, MomentKind, Shot
+from fpvedit.trickbook import PICKS
 
 THUMB_HEIGHT = 144  # grabbed once, drawn at timeline, list and panel sizes
 TRIM_STEPS = (-0.5, 0.5)
@@ -212,24 +213,8 @@ def describe(shot: Shot) -> str:
     return ", ".join(names) or "flying"
 
 
-# Names offered under "Other" for a trick the app named wrong.
-TRICK_NAMES = (
-    "back flip",
-    "front flip",
-    "double back flip",
-    "double front flip",
-    "roll",
-    "double roll",
-    "half roll",
-    "yaw spin",
-    "power loop",
-    "split-S",
-    "Matty flip",
-    "juicy flick",
-    "dive",
-    "orbit",
-    "not a trick",
-)
+# Names offered under "Other" for a trick the app named wrong: the trick book's list.
+TRICK_NAMES = PICKS
 
 
 def asked_about(shot: Shot) -> Moment | None:
@@ -1010,7 +995,7 @@ class ReviewPage(QWidget):
         )
         path = self._info(shot).path
         named = tuple(
-            dataclasses.replace(m, trick=self._mine.name(path, m.time, m.name))
+            dataclasses.replace(m, trick=self._mine.name(path, m.time, m.name, m.turn))
             for m in shot.moments
         )
         self._shot_title.setText(headline(dataclasses.replace(shot, moments=named)).capitalize())
@@ -1107,7 +1092,8 @@ class ReviewPage(QWidget):
         if asked is None:
             return
         try:
-            self._mine.note_name(self._info(shot).path, asked.time, asked.name, answer)
+            path = self._info(shot).path
+            self._mine.note_name(path, asked.time, asked.name, answer, asked.turn)
         except OSError as exc:
             self._say(f"Could not save your answer: {exc}")
             return

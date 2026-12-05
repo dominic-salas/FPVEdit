@@ -1,12 +1,22 @@
-"""The Pilot page: Freestyle and Flow over time, and a scorecard for every flight."""
+"""The Pilot page: Freestyle and Flow over time, a scorecard for every flight, and the
+tricks in them (`trickspage.py`)."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPalette, QPen, QPolygonF
+from PySide6.QtGui import (
+    QColor,
+    QHideEvent,
+    QPainter,
+    QPaintEvent,
+    QPalette,
+    QPen,
+    QPolygonF,
+)
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -16,20 +26,26 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from fpvedit.app.trickspage import TricksPanel
 from fpvedit.app.widgets import button, plural
+from fpvedit.badges import challenge_done, earned, recap, weekly_challenge
+from fpvedit.combo import shorten_chain
 from fpvedit.history import (
     Flight,
     FlightHistory,
     Summary,
+    best_combo,
     best_line,
     insight,
     leaderboard,
     summarise,
 )
+from fpvedit.media import Tools
 
 CONDITIONS = (("All flights", None), ("Daylight", "daylight"), ("Low light", "low light"))
 LABEL_WIDTH = 96
@@ -155,9 +171,15 @@ class PilotPage(QWidget):
     """``back`` when the user leaves."""
 
     back = Signal()
+    replay = Signal(object)  # a Flight whose replay the user wants made
+    score_clip = Signal(object)  # a Flight whose best combo the user wants as a clip
 
     def __init__(
-        self, history: FlightHistory, show_back: bool = True, parent: QWidget | None = None
+        self,
+        history: FlightHistory,
+        show_back: bool = True,
+        parent: QWidget | None = None,
+        tools: Tools | None = None,
     ) -> None:
         super().__init__(parent)
         self._history = history
@@ -174,6 +196,10 @@ class PilotPage(QWidget):
         if show_back:
             top.addWidget(button("←  CLIPS", self.back.emit))
         top.addStretch(1)
+        self._tricks_button = QPushButton("TRICKS")
+        self._tricks_button.setToolTip("Every trick the app names, with your best one of each")
+        self._tricks_button.clicked.connect(self._toggle_tricks)
+        top.addWidget(self._tricks_button)
         top.addWidget(self._filter)
 
         stats = QHBoxLayout()
@@ -186,6 +212,7 @@ class PilotPage(QWidget):
             ("flow", "FLOW"),
             ("best", "BEST FREESTYLE / FLOW"),
             ("line", "BEST LINE"),
+            ("combo", "BEST COMBO"),
             ("flights", "FLIGHTS COUNTED"),
         ):
             holder = QWidget()
@@ -201,12 +228,19 @@ class PilotPage(QWidget):
             stats.addWidget(holder)
         stats.addStretch(1)
 
+        self._recap = _label("", "hint")
+        self._recap.setWordWrap(True)
+        self._badges = _label("", "hint")
+        self._badges.setWordWrap(True)
+        self._challenge = _label("", "hint")
+        self._challenge.setWordWrap(True)
         self._chart = TrendChart()
         self._insight = _label("", "hint")
         self._insight.setWordWrap(True)
         note = _label(
             "An estimate from the motion in your recordings, compared only with your own "
-            "flights. It does not name tricks.",
+            "flights. Trick names describe how the camera turned; they are not recognised "
+            "tricks.",
             "hint",
         )
         note.setWordWrap(True)
@@ -235,6 +269,23 @@ class PilotPage(QWidget):
         }
         self._facts = _label("", "hint")
         self._facts.setWordWrap(True)
+        self._combo = _label("", "stat")
+        self._combo_chain = _label("", "hint")
+        self._combo_chain.setWordWrap(True)
+        self._replay = QPushButton("SAVE REPLAY")
+        self._replay.setToolTip(
+            "Makes a video of the whole flight with the tricks and combo points drawn over "
+            "it. The recording itself is not changed."
+        )
+        self._replay.clicked.connect(self._ask_replay)
+        self._replay.hide()
+        self._clip = QPushButton("SAVE SCORE CLIP")
+        self._clip.setToolTip(
+            "Makes a 15 to 30 second vertical video of the best combo, to post if you want "
+            "to. Nothing is uploaded."
+        )
+        self._clip.clicked.connect(self._ask_clip)
+        self._clip.hide()
         self._anyway = QPushButton("COUNT IT ANYWAY")
         self._anyway.clicked.connect(self._toggle_anyway)
         self._anyway.hide()
@@ -255,26 +306,53 @@ class PilotPage(QWidget):
         for bar in self._bars.values():
             card_layout.addWidget(bar)
         card_layout.addWidget(self._facts)
+        card_layout.addWidget(self._combo)
+        card_layout.addWidget(self._combo_chain)
         card_layout.addWidget(self._anyway)
+        card_layout.addWidget(self._replay)
+        card_layout.addWidget(self._clip)
         card_layout.addWidget(self._share)
         card_layout.addStretch(1)
 
         rows = QVBoxLayout()
         rows.addWidget(self._view)
         rows.addWidget(self._list, 1)
-        lower = QHBoxLayout()
+        flights = QWidget()
+        lower = QHBoxLayout(flights)
+        lower.setContentsMargins(0, 0, 0, 0)
         lower.addLayout(rows, 1)
         lower.addWidget(card)
+        self._tricks = TricksPanel(tools)
+        self._lower = QStackedWidget()
+        self._lower.addWidget(flights)
+        self._lower.addWidget(self._tricks)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 16, 24, 16)
         layout.setSpacing(12)
         layout.addLayout(top)
         layout.addLayout(stats)
+        layout.addWidget(self._recap)
+        layout.addWidget(self._badges)
+        layout.addWidget(self._challenge)
         layout.addWidget(self._chart, 1)
         layout.addWidget(self._insight)
-        layout.addLayout(lower, 1)
+        layout.addWidget(self._lower, 1)
         layout.addWidget(note)
+
+    def _toggle_tricks(self) -> None:
+        """Switch the lower half between the flight list and the tricks."""
+        showing = self._lower.currentIndex() == 1
+        self._lower.setCurrentIndex(0 if showing else 1)
+        self._tricks_button.setText("TRICKS" if showing else "FLIGHTS")
+        if showing:
+            self._tricks.stop()
+        else:
+            self._tricks.show_flights(self._shown)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self._tricks.stop()
+        super().hideEvent(event)
 
     def refresh(self) -> None:
         """Read the saved flights again."""
@@ -290,7 +368,24 @@ class PilotPage(QWidget):
             insight(self._shown) if summary else "Find shots in some clips to score your flights."
         )
         self._show_stats(summary)
+        self._show_extras(date.today())
         self._fill_list()
+
+    def _show_extras(self, today: date) -> None:
+        """The last import's recap, the badges earned and this week's challenge, from all
+        the flights whatever the filter."""
+        self._recap.setText(recap(self._flights))
+        got = earned(self._flights)
+        self._badges.setText("BADGES  " + "  ·  ".join(e.badge.name for e in got) if got else "")
+        self._badges.setToolTip(
+            "\n".join(f"{e.badge.name}: {e.badge.how} (first in {e.flight.name})" for e in got)
+        )
+        challenge = weekly_challenge(today)
+        done = challenge_done(self._flights, today)
+        self._challenge.setText(
+            f"THIS WEEK  {challenge.text}"
+            + (f"  ·  DONE in {done.name}" if done is not None else "")
+        )
 
     def _fill_list(self) -> None:
         """The flights newest first, or the leaderboard: the flights that count, best first."""
@@ -309,6 +404,11 @@ class PilotPage(QWidget):
             self._clear_card()
 
     def _show_stats(self, summary: Summary | None) -> None:
+        best = best_combo(self._shown)
+        self._columns["combo"].setVisible(best is not None)
+        if best is not None:
+            self._stats["combo"].setText(f"{best[1].points:,}")
+            self._changes["combo"].setText(best[1].word)
         if summary is None:
             self._columns["line"].hide()
             for label in self._stats.values():
@@ -371,12 +471,42 @@ class PilotPage(QWidget):
             if scored
             else f"{minutes}:{seconds:02d} of flying, {flight.conditions}."
         )
+        self._show_combo(flight)
         self._anyway.setVisible(bool(flight.disqualified))
         self._share.setVisible(flight.counts)
         self._anyway.setText("STOP COUNTING IT" if flight.count_anyway else "COUNT IT ANYWAY")
 
+    def _show_combo(self, flight: Flight) -> None:
+        run = flight.combo_run
+        top = run.best if run is not None else None
+        if run is None or top is None:
+            self._combo.setText("")
+            self._combo_chain.setText("")
+        else:
+            record = best_combo(self._flights)
+            mark = "  ·  YOUR BEST" if record is not None and record[0].id == flight.id else ""
+            self._combo.setText(f"{top.points:,}")
+            self._combo_chain.setText(
+                f"BEST COMBO  {top.word}{mark}\n{shorten_chain(top.chain, 55)}\n"
+                f"{plural(len(run.combos), 'combo')}, {run.total:,} points in all."
+            )
+        self._replay.setVisible(run is not None and bool(flight.source))
+        self._clip.setVisible(top is not None and bool(flight.source))
+
+    def _ask_replay(self) -> None:
+        if self._current is not None:
+            self.replay.emit(self._current)
+
+    def _ask_clip(self) -> None:
+        if self._current is not None:
+            self.score_clip.emit(self._current)
+
     def _clear_card(self) -> None:
         self._current = None
+        self._combo.setText("")
+        self._combo_chain.setText("")
+        self._replay.hide()
+        self._clip.hide()
         self._card_title.setText("")
         self._card_scores.setText("")
         self._reason.setText("")
@@ -396,7 +526,8 @@ class PilotPage(QWidget):
 
     def save_card(self, path: Path) -> bool:
         """The selected flight's card as a picture, without the buttons on it."""
-        buttons = [b for b in (self._anyway, self._share) if b.isVisible()]
+        every = (self._anyway, self._share, self._replay, self._clip)
+        buttons = [b for b in every if b.isVisible()]
         for item in buttons:
             item.hide()
         saved = self._card.grab().save(str(path))

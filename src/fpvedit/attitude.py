@@ -241,6 +241,15 @@ def measure(
     return Attitude(uptilt, tuple(turns))
 
 
+def looks_down(readings: Sequence[Gravity], below_deg: float = 5.0) -> bool:
+    """Whether the camera looked below the horizon (its "up" points behind it) by more than
+    ``below_deg``, going by the middle one of ``readings``. The model reads a steep view
+    down at rooftops as only 10-35 degrees down, and a trippy spin into the treetops as
+    30-40 degrees up, so the horizon is the line between them."""
+    forward = float(np.median([up[2] for up, _ in readings]))
+    return forward < -math.sin(math.radians(below_deg))
+
+
 def _best(
     gravity: Mapping[float, Gravity | None], times: Sequence[float]
 ) -> tuple[Gravity, float] | None:

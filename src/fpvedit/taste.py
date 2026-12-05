@@ -48,7 +48,7 @@ EDITS = {
 }
 EXACT_UP_TO = 80  # more samples than this: leave-one-out from the closed form
 STRENGTHS = (1.0, 3.0, 10.0, 30.0, 100.0, 300.0, 1000.0)  # ridge penalties tried
-FLIPS = ("flip", "roll", "power loop")
+FLIPS = ("flip", "roll", "power loop", "corkscrew", "tic-toc", "inverted yaw spin", "tornado dive")
 NOTES = (
     "crash right after",
     "wobbly recovery",

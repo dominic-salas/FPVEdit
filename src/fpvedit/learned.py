@@ -1,0 +1,142 @@
+"""Trick names learned from the pilot's own answers.
+
+The rules in `tricks.py` name a turn from the degrees it turned on each camera axis, tuned
+on a trick dictionary flown by other pilots. A pilot's own flying, camera tilt and quad
+turn the same tricks a little differently, so when they answer "right name?" in Review
+(`app/review.py`) the answer is kept with the turn it was about (``my-names.jsonl`` in the
+app's data folder): "yes" confirms the app's name, a picked name corrects it, "no" alone
+says nothing about the right name and is left out.
+
+A new turn takes a learned name when at least ``MIN_VOTES`` answered turns are close to it
+(``RADIUS``) and at least ``AGREE`` of them gave that name. Otherwise the rules' name
+stays, so a few answers change little and one odd answer changes nothing. Left and right
+are the same trick: a turn is compared with its mirror image too. Turns the pilot calls
+"not a trick" teach the same way, and a turn that learns it leaves the combo score.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from fpvedit.tricktionary import TEMPLATES
+
+NAMES_FILE = "my-names.jsonl"
+NOT_A_TRICK = "not a trick"  # an answer that takes the turn out of the score
+UNSURE = "flip"  # the rules' name for a turn whose axes they cannot tell apart
+# Names too general to show: a turn the rules call one of these is named after the
+# closest Tricktionary trick instead.
+GENERAL = frozenset({UNSURE, "roll"})
+RADIUS = 0.35  # how close two turns must be, as a share of the larger one's size
+MIN_VOTES = 2  # answered turns that must be close before a name is learned
+AGREE = 2 / 3  # share of those that must give the same name
+MIN_SIZE_DEG = 180.0  # small turns are compared as if they were this big
+
+Turn = tuple[float, float, float]  # net degrees turned: pitch, yaw, roll (camera axes)
+
+
+def mirrored(turn: Sequence[float]) -> Turn:
+    """The same turn flown the other way round: yaw and roll change sign together, so a
+    left roll matches a right roll and a roll still differs from a yaw spin."""
+    pitch, yaw, roll = turn
+    return (float(pitch), -float(yaw), -float(roll))
+
+
+def distance(a: Sequence[float], b: Sequence[float]) -> float:
+    """How different two turns are, as a share of the larger one (0 is the same)."""
+    size = max(math.hypot(*a), math.hypot(*b), MIN_SIZE_DEG)
+    return min(math.dist(a, b), math.dist(a, mirrored(b))) / size
+
+
+def closest_trick(turn: Sequence[float]) -> str:
+    """The Tricktionary trick (`tricktionary.py`) whose measured turn is closest to ``turn``."""
+    return min(TEMPLATES, key=lambda template: distance(template[1], turn))[0]
+
+
+@dataclass(frozen=True)
+class Example:
+    turn: Turn
+    name: str
+    shown: str = ""  # the rules' name for the turn when it was answered
+
+
+@dataclass(frozen=True)
+class LearnedNames:
+    examples: tuple[Example, ...] = ()
+
+    def name(self, shown: str, turn: Sequence[float] | None) -> str:
+        """The learned name for ``turn`` if the pilot's answers agree on one, else
+        ``shown`` (the rules' name). A turn the rules could only call a plain "flip" or
+        "roll" is named after the closest Tricktionary trick, so the app always says
+        which trick."""
+        if turn is None or len(turn) != 3:
+            return shown
+        votes = Counter(e.name for e in self.examples if distance(e.turn, turn) <= RADIUS)
+        total = sum(votes.values())
+        if total >= MIN_VOTES:
+            best, count = votes.most_common(1)[0]
+            if count >= AGREE * total:
+                return best
+        return closest_trick(turn) if shown in GENERAL else shown
+
+    def check(self) -> tuple[int, int, int]:
+        """How well the answers teach, measured on the answers themselves: each answered
+        turn is named from all the other answers (as a new flight's turn would be), and
+        compared with what the pilot said. Returns (right now, right by the rules alone,
+        answered turns checked)."""
+        now = before = total = 0
+        for i, example in enumerate(self.examples):
+            if not example.shown:
+                continue
+            others = LearnedNames(self.examples[:i] + self.examples[i + 1 :])
+            total += 1
+            now += others.name(example.shown, example.turn) == example.name
+            before += example.shown == example.name
+        return now, before, total
+
+
+def from_answers(entries: Iterable[Mapping[str, Any]]) -> LearnedNames:
+    """The examples in "right name?" answers (the latest one for each trick)."""
+    latest: dict[str, Mapping[str, Any]] = {}
+    for entry in entries:
+        key = entry.get("key")
+        if isinstance(key, str):
+            latest[key] = entry
+    examples = []
+    for entry in latest.values():
+        turn, answer, shown = entry.get("turn"), entry.get("answer"), entry.get("shown")
+        if not isinstance(turn, list) or len(turn) != 3 or not isinstance(answer, str):
+            continue
+        if not all(isinstance(v, int | float) for v in turn):
+            continue
+        name = shown if answer == "yes" else answer
+        if answer == "no" or not isinstance(name, str) or not name:
+            continue
+        turn3 = (float(turn[0]), float(turn[1]), float(turn[2]))
+        examples.append(Example(turn3, name, shown if isinstance(shown, str) else ""))
+    return LearnedNames(tuple(examples))
+
+
+def load(path: Path | None) -> LearnedNames:
+    """The learned names in the answers file at ``path``; none when it is missing or
+    unreadable (a damaged line is skipped)."""
+    if path is None:
+        return LearnedNames()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return LearnedNames()
+    entries = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            entries.append(entry)
+    return from_answers(entries)

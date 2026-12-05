@@ -17,7 +17,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QImage, QMouseEvent, QPixmap, QResizeEvent
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
@@ -25,6 +25,8 @@ from fpvedit.app.frames import grab_frame, preview_args, preview_size
 from fpvedit.media import NO_WINDOW, MediaInfo, Tools
 
 PREVIEW_HEIGHT = 360
+LOADING_AFTER_MS = 400  # a playback that shows no frame by then says it is loading
+LOADING_TICK_MS = 350
 PREVIEW_FPS = 30
 
 
@@ -212,6 +214,13 @@ class PreviewView(QLabel):
         self.setMinimumSize(320, 180)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.setStyleSheet("background: black; color: grey;")
+        # Until the first frame of a playback arrives, a moving "LOADING" after a moment,
+        # so a slow start (a recording on a network drive) never looks frozen.
+        self._got_frame = True
+        self._dots = 0
+        self._loading = QTimer(self)
+        self._loading.setInterval(LOADING_TICK_MS)
+        self._loading.timeout.connect(self._tick_loading)
 
     @property
     def playing(self) -> bool:
@@ -239,9 +248,26 @@ class PreviewView(QLabel):
         )
         playback.ended.connect(lambda: self._ended(generation))
         self._playback = playback
+        self._got_frame = False
+        QTimer.singleShot(LOADING_AFTER_MS, self, lambda: self._start_loading(generation))
         playback.start()
 
+    def _start_loading(self, generation: int) -> None:
+        if generation == self._generation and not self._got_frame:
+            self._image = None
+            self._dots = 0
+            self._tick_loading()
+            self._loading.start()
+
+    def _tick_loading(self) -> None:
+        if self._got_frame or self._playback is None:
+            self._loading.stop()
+            return
+        self.setText("LOADING THE VIDEO" + " ." * self._dots)
+        self._dots = (self._dots + 1) % 4
+
     def stop(self) -> None:
+        self._loading.stop()
         if self._playback is not None:
             self._generation += 1
             self._playback.stop()
@@ -267,6 +293,8 @@ class PreviewView(QLabel):
     def _show(self, generation: int, image: QImage, index: int, seconds: float) -> None:
         if generation != self._generation:
             return
+        self._got_frame = True
+        self._loading.stop()
         self._image = image
         self._paint()
         self.position.emit(index, seconds)
