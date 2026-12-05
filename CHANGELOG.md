@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **FlowFlight scoring and effects reworked.** Combos now score like a skateboarding game:
+  each trick has its own points from its place in the Tricktionary (a flip 100 up to a
+  trippy spin 930), the same trick again in a combo is worth less each time, and the
+  multiplier counts different tricks, so variety beats repeating one trick. A streak word
+  (GOOD, GREAT, AWESOME, PERFECT, INSANE, UNREAL) climbs in the top right as each trick
+  lands; a lone trick says JUST ONE. Each kind of trick lands with its own burst, bursts grow
+  with the streak, flames rise from PERFECT, and all colours come from one warm palette.
+  Flights already scored are scored again by the new rules when they load.
 - **Analog, HDZero and action-camera recordings.** FPVEdit now tells which kind each recording
   is (analog goggles, HDZero digital goggles or an action camera such as a RunCam Thumb 2) from
   its size, frame rate, the maker named in the file, a `.gcsv` file beside it and its picture,

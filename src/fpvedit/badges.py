@@ -57,8 +57,9 @@ BADGES = (
     Badge("double", "Double up", "A double flip or roll", _double),
     Badge("five", "Five in a row", "A combo of five tricks", _combo_of(5)),
     Badge("clean", "Clean three", "Three tricks in one combo, every turn clean", _clean_three),
-    Badge("great", "Great!", "A combo worth 1,500 points", _points_of(1_500)),
-    Badge("awesome", "Awesome!", "A combo worth 4,000 points", _points_of(4_000)),
+    # Named after the streak word a combo of those points reaches (`combo.TIERS`).
+    Badge("great", "Awesome!", "A combo worth 1,500 points", _points_of(1_500)),
+    Badge("awesome", "Perfect!", "A combo worth 4,000 points", _points_of(4_000)),
     Badge("insane", "Insane!!", "A combo worth 10,000 points", _points_of(10_000)),
     Badge("line", "No resets", "A line of a minute without landing or crashing", _long_line),
 )

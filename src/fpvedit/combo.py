@@ -1,22 +1,32 @@
-"""Combo scoring for a flight replay: each trick's points, chains of linked tricks, and a
-rating word per chain, in the spirit of skateboarding games.
+"""Combo scoring for a flight replay, in the spirit of skateboarding games: each trick has
+its own points, tricks strung together make a combo, and the combo's points are the sum
+of its tricks times a multiplier.
 
 A trick is a fast turn (named by `tricks.py`, or by gravity when `attitude.py` measured
 it), a power loop, a tic-toc or a trippy spin. Close passes are left out: the approach
 signal fires too often to score. Tricks that follow each other within ``link_gap_s`` with
 no reset between them (hovering, cruising with nothing turning, lost footage) form one
-combo. A trick's points come from its name alone, so every back flip is worth the same and
-the tally on screen adds up; a combo is worth that tally times how many tricks it has, up
-to ``MAX_MULTIPLIER``. A crash before the next trick bails it and it scores nothing.
+combo. A crash before the next trick bails it and it scores nothing.
 
-Every number here comes from the motion the analysis measured, so the same recording
-always gives the same score. The names are descriptions of the rotation (`tricks.py`), not
-a recognised trick.
+The rules, as in the games:
+
+* A trick's points come from its place in the Tricktionary, which runs roughly from easy
+  to hard: a flip is 100, a power loop 260, a rodeo flip 770, a trippy spin 930.
+* The same trick again in one combo is worth less each time (75%, 50%, 25%, then 10%).
+* The multiplier is how many different tricks the combo has, so one trick on its own is
+  worth only its points, and three different tricks beat the same hard one three times.
+* The streak word climbs with the combo's points: GOOD, GREAT, AWESOME, PERFECT, INSANE,
+  UNREAL. A lone trick, or one trick repeated, gets no tier.
+
+Every number comes from the motion the analysis measured, so the same recording always
+gives the same score. The names describe the rotation (`tricks.py`); they are not a
+recognised trick.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
@@ -45,36 +55,74 @@ from fpvedit.tricks import (
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 
-COMBO_VERSION = 2
-# Points for a turn by how many whole turns it went: half, full, one and a half, double...
-SIZE_POINTS = ((0.5, 100), (1.0, 250), (1.5, 400), (2.0, 600), (2.5, 900), (3.0, 1200))
-# Tricks whose points do not come from their size.
-FIXED_POINTS = {
-    "power loop": 300,
-    "tic-toc": 300,
-    TRIPPY: 350,
-    "tornado dive": 450,
-    "split-S": 250,
-    REVERSE_S: 250,
+COMBO_VERSION = 3
+READABLE_VERSIONS = (2, 3)  # version 2 kept the same tricks, scored the old way
+# The Tricktionary (docs/tricks.md) in its own order, which runs roughly from the easiest
+# tricks to the hardest. A trick's base points come from its place here.
+TRICK_ORDER = (
+    "hover", "skating", "flips", "rolls", "flat yaw spin", "regular shove-it",
+    "switch shove-it", "dive", "reverse dive", "regular huck", "switch huck", "stall",
+    "wacky roll", "disarm roll regular", "disarm roll switch", "disarm back flip",
+    "disarm front flip", "tornado dive", "power loop", "sideways power loop", "split-S",
+    "look back", "flare stop", "perch", "disarm perch", "gap", "rail slide",
+    "nose up wall tap", "nose down wall tap", "regular wall tap", "switch wall tap",
+    "inverted ceiling tap", "flip ceiling tap", "roll ceiling tap", "bonk",
+    "wall ride regular", "wall ride switch", "regular fakie wall ride",
+    "switch fakie wall ride", "wall ride rewind", "skimming", "flippy-floppy", "tic-toc",
+    "rewind", "regular sideways rewind", "switch sideways rewind", "Cali slide", "skidding",
+    "prop skid", "fakie skid", "fakie prop skid", "dark slide", "knife edge", "butter knife",
+    "knife edge roll", "knife edge front flip", "knife edge back flip", "regular orbit",
+    "switch orbit", "Matty flip", "Vanny roll", "juicy flick", "throw back", "Immelmann",
+    "moonwalk", "split-S reverse", "reverse power loop", "barrel roll", "corkscrew",
+    "regular rodeo flip", "switch rodeo flip", "sick flip", "Rubix cube",
+    "regular hurricane flip", "switch hurricane flip", "makita flip regular",
+    "inward makita flip", "laser flip", "switch laser flip", "double flip Matty",
+    "roll Matty flip", "regular inverted yaw spin", "switch inverted yaw spin",
+    "inverted yaw tic-toc", "double flip inverted yaw spin", "trippy spin",
+    "trippy spin direction change", "trippy spin front flip", "trippy spin back flip",
+    "trippy spin regular roll", "trippy spin switch roll", "trippy spin figure 8",
+    "trippy spin hurricane flip",
+)  # fmt: skip
+# The names the app gives, as the Tricktionary entry they stand for.
+APP_NAMES = {
+    "flip": "flips",
+    "back flip": "flips",
+    "front flip": "flips",
+    "roll": "rolls",
+    "yaw spin": "flat yaw spin",
+    "rodeo flip": "regular rodeo flip",
+    "hurricane flip": "regular hurricane flip",
+    "makita flip": "makita flip regular",
+    "inverted yaw spin": "regular inverted yaw spin",
+    "orbit": "regular orbit",
+    REVERSE_S: "split-S reverse",
 }
-# Two axes at once, or rolls strung together, are worth more than a plain turn that size.
-STYLE_BONUS = {
-    "rodeo flip": 1.6,
-    "hurricane flip": 1.6,
-    "makita flip": 1.6,
-    "inverted yaw spin": 1.6,
-    "corkscrew": 1.3,
-}
-# The rating word under a combo, by its points: (below this, word, colour as RRGGBB).
-WORDS = (
-    (500, "OK!", "7CF2FF"),
-    (1_500, "NICE!", "57FF6B"),
-    (4_000, "GREAT!", "FFE135"),
-    (10_000, "AWESOME!", "FF7A1A"),
-    (None, "INSANE!!", "FF2D95"),
+FIRST_POINTS = 100  # the Tricktionary's flips
+STEP_POINTS = 10  # each place further down the Tricktionary
+LEAST_POINTS = 50
+# A trick landed again in the same combo is worth this share of its points: the second
+# time 75%, the third 50%, then 25%, and 10% from then on. Only a different trick raises
+# the multiplier, so variety beats repeating one trick, however hard.
+REPEAT_SHARE = (1.0, 0.75, 0.5, 0.25, 0.1)
+MAX_MULTIPLIER = 10  # different tricks counted towards the multiplier
+# The streak word for a combo of two or more tricks, by its points so far:
+# (below this, word). Until a combo has two different tricks it says ``LONE`` or ``SAME``.
+TIERS = (
+    (600, "GOOD"),
+    (1_500, "GREAT"),
+    (4_000, "AWESOME"),
+    (10_000, "PERFECT"),
+    (25_000, "INSANE"),
+    (None, "UNREAL"),
 )
+LONE = "JUST ONE"
+SAME = "SAME TRICK"
 BAIL = "BAIL!"
-MAX_MULTIPLIER = 10  # a combo's points are its tricks' sum times at most this
+# One warm ramp, pale gold to deep red, so colours that follow each other always belong
+# together (RRGGBB): the lone trick's grey, then one colour per tier, then a bail.
+LONE_COLOUR = "BDB6AE"
+TIER_COLOURS = ("FFE29A", "FFC23D", "FF9A1F", "FF6A13", "F23A1D", "E0123F")
+BAIL_COLOUR = "8E8A86"
 
 
 @dataclass(frozen=True)
@@ -110,7 +158,7 @@ class Trick:
 @dataclass(frozen=True)
 class Combo:
     tricks: tuple[Trick, ...]
-    points: int  # sum of the tricks times how many there are; 0 when bailed
+    points: int  # the tricks' points (repeats worth less) times the multiplier; 0 if bailed
     word: str
     colour: str  # RRGGBB
     bailed: bool = False
@@ -124,25 +172,22 @@ class Combo:
         return self.tricks[-1].end
 
     @property
-    def tally(self) -> tuple[tuple[str, int, int], ...]:
-        """Each trick once, in the order first landed: (name, points each, how many)."""
-        found: dict[str, tuple[int, int]] = {}
-        for trick in self.tricks:
-            points, count = found.get(trick.name, (trick.points, 0))
-            found[trick.name] = (points, count + 1)
-        return tuple((name, points, count) for name, (points, count) in found.items())
+    def values(self) -> tuple[int, ...]:
+        """What each trick added, in order: its points, less each time it repeats."""
+        return repeat_values(self.tricks)
 
     @property
     def chain(self) -> str:
-        """The tally as text: "Back flip 250 x3 + Yaw spin 250"."""
+        """Each trick as it landed, with what it added: "Back flip 100 + Roll 110 + Back
+        flip 75"."""
         return " + ".join(
-            f"{title(name)} {points:,}" + (f" x{count}" if count > 1 else "")
-            for name, points, count in self.tally
+            f"{title(trick.name)} {value:,}"
+            for trick, value in zip(self.tricks, self.values, strict=True)
         )
 
     @property
     def multiplier(self) -> int:
-        return min(len(self.tricks), MAX_MULTIPLIER)
+        return multiplier_of(self.tricks)
 
 
 @dataclass(frozen=True)
@@ -175,20 +220,42 @@ def shorten_chain(chain: str, limit: int) -> str:
     return " + ".join(["...", *parts])
 
 
-def size_points(turns: float) -> int:
-    """Points for a turn of ``turns`` whole turns (rounded down to a half)."""
-    points = 0
-    for size, value in SIZE_POINTS:
-        if turns + 1e-9 >= size:
-            points = value
-    return points
+def repeat_values(tricks: Sequence[Trick]) -> tuple[int, ...]:
+    """What each of ``tricks`` adds to its combo: its points the first time, then a smaller
+    share each time the same trick comes again (`REPEAT_SHARE`)."""
+    seen: dict[str, int] = {}
+    values = []
+    for trick in tricks:
+        times = seen.get(trick.name, 0)
+        seen[trick.name] = times + 1
+        share = REPEAT_SHARE[min(times, len(REPEAT_SHARE) - 1)]
+        values.append(round(trick.points * share))
+    return tuple(values)
 
 
-def word_for(points: int) -> tuple[str, str]:
-    for below, word, colour in WORDS:
+def multiplier_of(tricks: Sequence[Trick]) -> int:
+    """How many different tricks there are, up to `MAX_MULTIPLIER`."""
+    return min(len({trick.name for trick in tricks}), MAX_MULTIPLIER)
+
+
+def tier_of(points: int, tricks: Sequence[Trick]) -> int:
+    """The streak tier of a combo of ``tricks`` worth ``points``: -1 until it has two
+    different tricks, else 0 (`TIERS`' first word) upwards."""
+    if len({trick.name for trick in tricks}) < 2:
+        return -1
+    for k, (below, _) in enumerate(TIERS):
         if below is None or points < below:
-            return word, colour
-    raise AssertionError("WORDS ends with an open bound")
+            return k
+    raise AssertionError("TIERS ends with an open bound")
+
+
+def word_for(points: int, tricks: Sequence[Trick]) -> tuple[str, str]:
+    """The streak word and its colour for a combo of ``tricks`` worth ``points``: a lone
+    trick says ``LONE`` and one trick over and over says ``SAME``, both in grey."""
+    tier = tier_of(points, tricks)
+    if tier < 0:
+        return (LONE if len(tricks) < 2 else SAME), LONE_COLOUR
+    return TIERS[tier][1], TIER_COLOURS[tier]
 
 
 def is_clean(rate: FloatArray, config: ComboConfig) -> bool:
@@ -319,15 +386,27 @@ def name_turns(name: str) -> float:
     return 1.0
 
 
+_PLACES = {name.lower(): k for k, name in enumerate(TRICK_ORDER)}
+
+
+def base_points(name: str) -> int:
+    """Points for one of a trick, by its place in the Tricktionary: the flips 100, and 10
+    more for each place after them. A name the Tricktionary lacks counts as a flip."""
+    entry = APP_NAMES.get(name, name).lower()
+    place = _PLACES.get(entry, _PLACES["flips"])
+    return max(LEAST_POINTS, FIRST_POINTS + STEP_POINTS * (place - _PLACES["flips"]))
+
+
 def trick_points(name: str) -> int:
-    """A trick's points, from its name alone, so every trick of one name is worth the
-    same and the tally on screen adds up."""
-    if name in FIXED_POINTS:
-        return FIXED_POINTS[name]
+    """A trick's points from its name alone: its Tricktionary points times how many turns
+    the name says ("double back flip" twice a back flip's), to the nearest 10."""
     base = name
     for size in (*_SIZES, "1x", "2x", "3x", "4x"):
         base = base.removeprefix(f"{size} ")
-    return round(size_points(name_turns(name)) * STYLE_BONUS.get(base, 1.0))
+    base = re.sub(r"^\d+ \d/\d ", "", base)
+    if base.endswith("s") and base[:-1] in APP_NAMES:
+        base = base[:-1]  # "1 1/2 rolls"
+    return round(base_points(base) * name_turns(name) / 10) * 10
 
 
 def _reset_between(
@@ -348,11 +427,16 @@ def _reset_between(
     return longest >= config.reset_s * fps
 
 
-def _combo_of(tricks: Sequence[Trick], bailed: bool) -> Combo:
-    """A combo of ``tricks``: their points added up, times how many there are."""
-    multiplier = min(len(tricks), MAX_MULTIPLIER)
-    points = 0 if bailed else sum(t.points for t in tricks) * multiplier
-    word, colour = (BAIL, "FF3B3B") if bailed else word_for(points)
+def combo_points(tricks: Sequence[Trick]) -> int:
+    """What ``tricks`` landed as one combo are worth: what each added (`repeat_values`)
+    times how many different tricks there are."""
+    return sum(repeat_values(tricks)) * multiplier_of(tricks)
+
+
+def combo_of(tricks: Sequence[Trick], bailed: bool = False) -> Combo:
+    """A combo of ``tricks``, scored by the rules above."""
+    points = 0 if bailed else combo_points(tricks)
+    word, colour = (BAIL, BAIL_COLOUR) if bailed else word_for(points, tricks)
     return Combo(tuple(tricks), points, word, colour, bailed)
 
 
@@ -387,7 +471,7 @@ def score_combos(
     for group in groups:
         end = group[-1].end
         bailed = any(group[0].start <= c <= end + config.bail_after_s for c in signals.crashes)
-        combos.append(_combo_of(group, bailed))
+        combos.append(combo_of(group, bailed))
     run = ComboRun(COMBO_VERSION, tuple(combos))
     return relabel(run, learned) if learned is not None else run
 
@@ -404,7 +488,7 @@ def relabel(run: ComboRun, learned: LearnedNames) -> ComboRun:
             if name != NOT_A_TRICK:
                 tricks.append(replace(trick, name=name, points=trick_points(name)))
         if tricks:
-            combos.append(_combo_of(tricks, combo.bailed))
+            combos.append(combo_of(tricks, combo.bailed))
     return ComboRun(run.version, tuple(combos))
 
 
@@ -419,21 +503,19 @@ def _trick(data: dict[str, Any]) -> Trick:
 
 
 def run_from_json(text: str) -> ComboRun | None:
-    """The combos `run_to_json` wrote; None when they were written by another version."""
+    """The combos `run_to_json` wrote, scored again by today's rules (older versions kept
+    the same tricks); None when the text cannot be read."""
     try:
         data = json.loads(text)
-        if data.get("version") != COMBO_VERSION:
+        if data.get("version") not in READABLE_VERSIONS:
             return None
-        combos = tuple(
-            Combo(
-                tricks=tuple(_trick(trick) for trick in combo["tricks"]),
-                points=int(combo["points"]),
-                word=str(combo["word"]),
-                colour=str(combo["colour"]),
-                bailed=bool(combo["bailed"]),
-            )
-            for combo in data["combos"]
-        )
-    except (ValueError, KeyError, TypeError, AttributeError):
+        combos = []
+        for combo in data["combos"]:
+            tricks = []
+            for item in combo["tricks"]:
+                trick = _trick(item)
+                tricks.append(replace(trick, points=trick_points(trick.name)))
+            combos.append(combo_of(tricks, bool(combo["bailed"])))
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
         return None
-    return ComboRun(COMBO_VERSION, combos)
+    return ComboRun(COMBO_VERSION, tuple(combos))

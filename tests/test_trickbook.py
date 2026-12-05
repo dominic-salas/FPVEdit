@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
+from fpvedit.combo import COMBO_VERSION, ComboRun, Trick, combo_of, trick_points
 from fpvedit.history import FlightHistory
 from fpvedit.learned import NOT_A_TRICK
 from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
@@ -44,10 +44,10 @@ def test_sightings_count_each_trick_and_keep_the_best(tmp_path: Path) -> None:
     for number, path in enumerate(paths):
         path.write_bytes(str(number).encode())
     history.record([(p, good) for p in paths])
-    low = Trick(1, 2, "roll", 1, True, 250)
-    high = Trick(5, 6, "double roll", 2, True, 600)
-    history.set_combos(paths[0], ComboRun(COMBO_VERSION, (Combo((low,), 250, "OK!", "x"),)))
-    history.set_combos(paths[1], ComboRun(COMBO_VERSION, (Combo((high, low), 1700, "NICE!", "x"),)))
+    low = Trick(1, 2, "roll", 1, True, trick_points("roll"))
+    high = Trick(5, 6, "double roll", 2, True, trick_points("double roll"))
+    history.set_combos(paths[0], ComboRun(COMBO_VERSION, (combo_of((low,)),)))
+    history.set_combos(paths[1], ComboRun(COMBO_VERSION, (combo_of((high, low)),)))
     seen = sightings(history.flights())
     assert seen["roll"].count == 3
     assert seen["roll"].trick == high

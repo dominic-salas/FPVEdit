@@ -125,15 +125,16 @@ def test_best_line_skips_disqualified_flights_and_is_none_without_values(tmp_pat
 
 
 def test_combos_are_kept_with_the_flight_and_the_best_found(tmp_path: Path) -> None:
-    from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
+    from fpvedit.combo import COMBO_VERSION, ComboRun, Trick, combo_of, trick_points
     from fpvedit.history import best_combo
 
     history = FlightHistory(":memory:")
     first, second = clip(tmp_path, "a.mp4", b"1"), clip(tmp_path, "b.mp4", b"2")
     history.record([(first, GOOD), (second, GOOD)])
-    roll = Trick(1.0, 1.5, "roll", 1.0, True, 250)
-    small = ComboRun(COMBO_VERSION, (Combo((roll,), 250, "OK!", "7CF2FF"),))
-    big = ComboRun(COMBO_VERSION, (Combo((roll, roll), 1000, "NICE!", "57FF6B"),))
+    roll = Trick(1.0, 1.5, "roll", 1.0, True, trick_points("roll"))
+    flip = Trick(2.0, 2.5, "back flip", 1.0, True, trick_points("back flip"))
+    small = ComboRun(COMBO_VERSION, (combo_of((roll,)),))
+    big = ComboRun(COMBO_VERSION, (combo_of((roll, flip)),))
     history.set_combos(first, small)
     history.set_combos(second, big)
     flights = history.flights()
@@ -142,7 +143,7 @@ def test_combos_are_kept_with_the_flight_and_the_best_found(tmp_path: Path) -> N
     found = best_combo(flights)
     assert found is not None
     assert found[0].name == "b.mp4"
-    assert found[1].points == 1000
+    assert found[1].points == (110 + 100) * 2
 
 
 def test_a_database_from_before_combos_gains_the_columns(tmp_path: Path) -> None:

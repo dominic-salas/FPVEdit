@@ -17,13 +17,15 @@ from fpvedit.combo import (
     ComboConfig,
     ComboRun,
     Trick,
+    base_points,
+    combo_points,
     is_clean,
     name_turns,
     run_from_json,
     run_to_json,
     score_combos,
     shorten_chain,
-    size_points,
+    tier_of,
     trick_points,
     word_for,
 )
@@ -81,27 +83,102 @@ def scored(signals: ClipSignals, config: ComboConfig | None = None) -> ComboRun:
     return score_combos(signals, everywhere(signals), config)
 
 
-def test_points_grow_with_the_size_of_the_turn() -> None:
-    assert size_points(0.4) == 0
-    assert size_points(0.5) == 100
-    assert size_points(1.0) == 250
-    assert size_points(2.1) == 600
-    assert size_points(5.0) == 1200
+def test_harder_tricktionary_tricks_are_worth_more() -> None:
+    order = (
+        "back flip",
+        "roll",
+        "yaw spin",
+        "power loop",
+        "split-S",
+        "tic-toc",
+        "Matty flip",
+        "rodeo flip",
+        "makita flip",
+        "inverted yaw spin",
+        "trippy spin",
+    )
+    points = [base_points(name) for name in order]
+    assert points == sorted(points)
+    assert len(set(points)) == len(points)
+    assert base_points("back flip") == base_points("front flip") == 100
+    assert base_points("trippy spin") == 930
+
+
+def test_names_the_tricktionary_lacks_count_as_a_flip() -> None:
+    assert base_points("flip") == base_points("something new") == 100
+
+
+def _tricks(*names: str) -> tuple[Trick, ...]:
+    return tuple(
+        Trick(float(i), i + 0.5, name, 1.0, True, trick_points(name))
+        for i, name in enumerate(names)
+    )
+
+
+def test_a_repeated_trick_is_worth_less_each_time() -> None:
+    combo = Combo(_tricks(*["roll"] * 6), 0, "", "")
+    assert combo.values == (110, 82, 55, 28, 11, 11)
+    assert combo.multiplier == 1
+
+
+def test_only_different_tricks_raise_the_multiplier() -> None:
+    assert Combo(_tricks("roll", "back flip", "roll", "yaw spin"), 0, "", "").multiplier == 3
+
+
+def test_three_of_one_hard_trick_lose_to_a_hard_an_easy_and_a_medium_one() -> None:
+    same = combo_points(_tricks("inverted yaw spin", "inverted yaw spin", "inverted yaw spin"))
+    mixed = combo_points(_tricks("inverted yaw spin", "back flip", "tic-toc"))
+    assert mixed > same
+
+
+def test_variety_beats_repeating_an_easy_trick() -> None:
+    assert combo_points(_tricks("back flip", "roll", "yaw spin")) > 3 * combo_points(
+        _tricks("back flip", "back flip", "back flip")
+    )
+
+
+def test_a_lone_trick_is_worth_only_its_points_and_gets_no_tier() -> None:
+    (trick,) = _tricks("trippy spin")
+    assert combo_points((trick,)) == trick.points
+    assert tier_of(trick.points, (trick,)) == -1
+    assert word_for(trick.points, (trick,))[0] == "JUST ONE"
+
+
+def test_one_trick_over_and_over_gets_no_tier() -> None:
+    flips = _tricks("back flip", "back flip", "back flip")
+    assert word_for(combo_points(flips), flips) == ("SAME TRICK", word_for(0, flips[:1])[1])
 
 
 @pytest.mark.parametrize(
     ("points", "word"),
     [
-        (0, "OK!"),
-        (499, "OK!"),
-        (500, "NICE!"),
-        (3999, "GREAT!"),
-        (9999, "AWESOME!"),
-        (10**6, "INSANE!!"),
+        (0, "GOOD"),
+        (599, "GOOD"),
+        (600, "GREAT"),
+        (3_999, "AWESOME"),
+        (9_999, "PERFECT"),
+        (24_999, "INSANE"),
+        (10**6, "UNREAL"),
     ],
 )
-def test_rating_word_follows_the_points(points: int, word: str) -> None:
-    assert word_for(points)[0] == word
+def test_streak_word_follows_the_points(points: int, word: str) -> None:
+    assert word_for(points, _tricks("back flip", "roll"))[0] == word
+
+
+def test_tier_colours_are_one_warm_ramp() -> None:
+    from fpvedit.combo import TIER_COLOURS
+
+    def hue_and_value(rgb: str) -> tuple[float, float]:
+        import colorsys
+
+        r, g, b = (int(rgb[i : i + 2], 16) / 255 for i in (0, 2, 4))
+        h, _, v = colorsys.rgb_to_hsv(r, g, b)
+        return (h * 360 + 180) % 360 - 180, v  # reds near 0, either side
+
+    hues = [hue_and_value(c)[0] for c in TIER_COLOURS]
+    # Every tier is a warm colour between deep red and gold, and they run gold to red.
+    assert all(-25 <= h <= 50 for h in hues)
+    assert hues == sorted(hues, reverse=True)
 
 
 def test_one_smooth_rotation_is_clean_and_a_stalled_one_is_not() -> None:
@@ -113,7 +190,7 @@ def test_a_quiet_flight_has_no_combos() -> None:
     assert scored(flight()).combos == ()
 
 
-def test_one_flip_is_a_combo_of_one() -> None:
+def test_one_flip_is_acombo_of_one() -> None:
     run = scored(flight(flips=(5.0,)))
     assert len(run.combos) == 1
     (combo,) = run.combos
@@ -129,8 +206,8 @@ def test_linked_flips_multiply_and_far_ones_do_not() -> None:
     assert len(linked.combos) == 1
     assert len(apart.combos) == 2
     (combo,) = linked.combos
-    assert combo.points == sum(t.points for t in combo.tricks) * 2
-    assert linked.total > apart.total
+    assert combo.values == (combo.tricks[0].points, round(combo.tricks[1].points * 0.75))
+    assert combo.points == sum(combo.values) * combo.multiplier
 
 
 def test_hovering_between_tricks_breaks_the_combo() -> None:
@@ -156,13 +233,13 @@ def test_every_trick_of_one_name_is_worth_the_same() -> None:
 @pytest.mark.parametrize(
     ("name", "turns", "points"),
     [
-        ("back flip", 1.0, 250),
-        ("double back flip", 2.0, 600),
-        ("half roll", 0.5, 100),
-        ("1 1/2 rolls", 1.5, 400),
-        ("3x roll", 3.0, 1200),
-        ("rodeo flip", 1.0, 400),
-        ("power loop", 1.0, 300),
+        ("back flip", 1.0, 100),
+        ("double back flip", 2.0, 200),
+        ("half roll", 0.5, 60),
+        ("1 1/2 rolls", 1.5, 160),
+        ("3x roll", 3.0, 330),
+        ("rodeo flip", 1.0, 770),
+        ("power loop", 1.0, 260),
     ],
 )
 def test_points_come_from_the_name(name: str, turns: float, points: int) -> None:
@@ -171,11 +248,12 @@ def test_points_come_from_the_name(name: str, turns: float, points: int) -> None
 
 
 def test_the_multiplier_is_capped() -> None:
-    flips = tuple(5.0 + 1.0 * i for i in range(MAX_MULTIPLIER + 2))
-    (combo,) = scored(flight(seconds=40.0, flips=flips)).combos
-    assert len(combo.tricks) == MAX_MULTIPLIER + 2
+    names = ("back flip", "roll", "yaw spin", "power loop", "split-S", "tic-toc")
+    many = _tricks(*names, "Matty flip", "corkscrew", "rodeo flip", "makita flip", "trippy spin")
+    combo = Combo(many, 0, "", "")
+    assert len({t.name for t in many}) == MAX_MULTIPLIER + 1
     assert combo.multiplier == MAX_MULTIPLIER
-    assert combo.points == sum(t.points for t in combo.tricks) * MAX_MULTIPLIER
+    assert combo_points(many) == sum(combo.values) * MAX_MULTIPLIER
 
 
 def test_close_passes_are_not_tricks() -> None:
@@ -199,14 +277,9 @@ def test_tricks_outside_usable_footage_do_not_count() -> None:
     assert score_combos(signals, usable).combos == ()
 
 
-def test_the_tally_counts_each_trick_once() -> None:
-    tricks = tuple(
-        Trick(float(i), i + 0.5, n, 1.0, True, 100)
-        for i, n in enumerate(("back flip", "back flip", "roll"))
-    )
-    combo = Combo(tricks, 900, "NICE!", "57FF6B")
-    assert combo.chain == "Back flip 100 x2 + Roll 100"
-    assert combo.tally == (("back flip", 100, 2), ("roll", 100, 1))
+def test_the_chain_shows_what_each_trick_added() -> None:
+    combo = Combo(_tricks("back flip", "back flip", "roll"), 0, "", "")
+    assert combo.chain == "Back flip 100 + Back flip 75 + Roll 110"
 
 
 def test_ass_times_are_centiseconds() -> None:
@@ -265,7 +338,7 @@ def test_combos_survive_a_round_trip_as_text() -> None:
 
 def test_combos_from_another_version_or_broken_text_are_ignored() -> None:
     run = scored(flight(flips=(5.0,)))
-    other = run_to_json(run).replace('"version":2', '"version":99')
+    other = run_to_json(run).replace('"version":3', '"version":99')
     assert run_from_json(other) is None
     assert run_from_json("not json") is None
     assert run_from_json('{"version": 1}') is None
@@ -314,11 +387,110 @@ def test_everything_is_drawn_inside_a_4_3_picture() -> None:
     assert any(x == 240 + 1440 - 40 for x in xs)  # the corner is the picture's corner
 
 
+def _run(*combos: tuple[str, ...], gap: float = 10.0) -> ComboRun:
+    from fpvedit.combo import combo_of
+
+    built = []
+    for k, names in enumerate(combos):
+        tricks = tuple(
+            Trick(k * gap + i, k * gap + i + 0.5, name, 1.0, True, trick_points(name))
+            for i, name in enumerate(names)
+        )
+        built.append(combo_of(tricks, False))
+    return ComboRun(COMBO_VERSION, tuple(built))
+
+
+BIG = ("back flip", "power loop", "rodeo flip", "tic-toc", "split-S", "makita flip")
+BIGGER = (*BIG, "trippy spin", "inverted yaw spin", "corkscrew", "Matty flip", "roll")
+
+
 def test_the_points_show_the_capped_multiplier() -> None:
-    flips = tuple(5.0 + 1.0 * i for i in range(MAX_MULTIPLIER + 2))
-    script = ass_script(scored(flight(seconds=40.0, flips=flips)))
+    script = ass_script(_run(BIGGER))
     assert f"  x{MAX_MULTIPLIER + 1}" not in script
     assert f"  x{MAX_MULTIPLIER}" in script
+
+
+def test_the_streak_word_changes_in_the_corner_as_tricks_land() -> None:
+    run = _run(BIGGER)
+    script = ass_script(run)
+    corner = [line for line in script.splitlines() if r"\an9" in line]
+    words = [
+        w
+        for w in ("GOOD", "GREAT", "AWESOME", "PERFECT", "INSANE", "UNREAL")
+        if any(line.endswith("}" + w) for line in corner)
+    ]
+    assert len(words) >= 4  # it climbs through the tiers trick by trick
+    assert run.combos[0].word == "UNREAL"
+
+
+def test_a_lone_trick_says_so_in_grey() -> None:
+    script = ass_script(_run(("trippy spin",)))
+    from fpvedit.combo import LONE_COLOUR
+    from fpvedit.overlay import _colour
+
+    assert "JUST ONE" in script
+    assert _colour(LONE_COLOUR) in script
+
+
+def test_fire_only_burns_for_big_streaks() -> None:
+    def flames(run: ComboRun) -> int:
+        return ass_script(run).count(r"\an2\move(")
+
+    assert flames(_run(("back flip", "roll"))) == 0
+    assert flames(_run(BIG)) > 0
+    assert flames(_run(BIGGER)) > flames(_run(BIG))
+
+
+def test_each_kind_of_trick_lands_with_its_own_effect() -> None:
+    from fpvedit.overlay import Event, _landing
+
+    def shape(name: str) -> tuple[object, ...]:
+        """What the burst does, not where its random embers fall: which kinds of motion
+        it uses, how far its embers turn, and how its start is staggered."""
+        events: list[Event] = _landing(5.0, name, 2, (960, 800), "FF9A1F", OverlayConfig())
+        tags = " ".join(e.text.split("}")[0] for e in events)
+        kinds = tuple(t for t in ("org", "move", "fry180", "an4", "an5") if "\\" + t in tags)
+        turns = tuple(sorted(set(re.findall(r"\\frz(-?[\d.]+)", tags))))
+        starts = len({round(e.start, 2) for e in events})
+        return kinds, turns, starts
+
+    names = ("back flip", "roll", "yaw spin", "power loop", "tic-toc", "trippy spin")
+    shapes = {shape(name) for name in names}
+    assert len(shapes) == len(names)
+
+
+def test_bigger_streaks_land_with_bigger_bursts() -> None:
+    from fpvedit.overlay import _landing
+
+    small = _landing(5.0, "roll", 0, (960, 800), "FFE29A", OverlayConfig())
+    big = _landing(5.0, "roll", 5, (960, 800), "E0123F", OverlayConfig())
+    assert len(big) > len(small)
+
+
+def test_the_overlay_uses_one_palette_and_no_diamonds() -> None:
+    from fpvedit.combo import BAIL_COLOUR, LONE_COLOUR, TIER_COLOURS
+    from fpvedit.overlay import FIRE, GOLD, INK, _colour
+
+    script = ass_script(_run(("roll",), ("back flip", "roll"), BIGGER))
+    allowed = {
+        _colour(c).upper()
+        for c in (*TIER_COLOURS, *FIRE, GOLD, INK, LONE_COLOUR, BAIL_COLOUR, "FFFFFF")
+    }
+    used = {f"&H00{m.upper()}" for m in re.findall(r"\\[13]c&H00([0-9A-Fa-f]{6})", script)}
+    used |= {m.upper() for m in re.findall(r"\\[13]c(&H[0-9A-Fa-f]{8})", script)}
+    assert used <= allowed
+    # The old diamond sparks were a four-point drawing: m 0 0 l s s/2 l 0 s l -s s/2.
+    assert not re.search(r"\\p1}m 0 0 l \d+ \d+ l 0 \d+ l -\d+ \d+", script)
+
+
+def test_old_combos_are_scored_by_the_new_rules() -> None:
+    old = run_to_json(_run(("back flip", "back flip", "roll"))).replace(
+        '"version":3', '"version":2'
+    )
+    run = run_from_json(old)
+    assert run is not None
+    (combo,) = run.combos
+    assert combo.points == (100 + 75 + 110) * 2
 
 
 def test_a_stalled_roll_that_is_finished_is_one_trick() -> None:

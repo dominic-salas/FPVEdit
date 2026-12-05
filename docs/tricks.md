@@ -147,11 +147,31 @@ tuned on, so expect less on other footage.
 
 ## Combos and replays
 
-FlowFlight links tricks landed close together into a combo. Each trick's points come from
-its name (a back flip is always worth the same), and the combo's points are their sum
-times the number of tricks, up to 10. Close passes are not tricks here. A turn that stalls
-and carries on the same way (within 0.35 s, or a part turn finished within 0.8 s) counts
-as one trick, so a roll the pilot finishes after a pause is one roll.
+FlowFlight links tricks landed close together into a combo and scores it the way
+skateboarding games do. Close passes are not tricks here. A turn that stalls and carries
+on the same way (within 0.35 s, or a part turn finished within 0.8 s) counts as one trick,
+so a roll the pilot finishes after a pause is one roll.
+
+- **Each trick has its own points**, from its place in the table above, which runs
+  roughly from easy to hard: the flips are 100 and each place after them adds 10. So a
+  roll is 110, a power loop 260, a tic-toc 500, a Matty flip 670, a rodeo flip 770 and a
+  trippy spin 930. A double is worth twice its trick. The order is a rough guide, not a
+  ranking: it holds well for the spinning tricks the app names, less so for wall and
+  proximity tricks (wall taps come early, barrel roll and Immelmann late).
+- **Repeats are worth less.** The same trick again in one combo adds 75% of its points,
+  then 50%, 25%, and 10% from then on.
+- **The multiplier counts different tricks**, up to 10. A combo's points are what its
+  tricks added times the multiplier, so one trick on its own is worth just its points, and
+  a hard trick, an easy one and a medium one beat the same hard trick three times.
+- **The streak word** in the top right climbs as each trick lands: GOOD, GREAT (600),
+  AWESOME (1,500), PERFECT (4,000), INSANE (10,000) and UNREAL (25,000). Until a combo has
+  two different tricks it says JUST ONE or SAME TRICK, in grey.
+- **Effects grow with the streak.** Each kind of trick lands with its own burst (an arc
+  for flips, a spinning ring for rolls, side streaks for yaw spins, a loop, a tick-tock, a
+  spiral for trippy spins and tornado dives, an S for split-Ss), bigger at higher tiers.
+  A new tier washes the picture with its colour, flames rise along the bottom from
+  PERFECT, and the sides glow from INSANE. Colours come from one warm ramp, pale gold
+  through orange to deep red.
 
 ## Teaching the names
 
