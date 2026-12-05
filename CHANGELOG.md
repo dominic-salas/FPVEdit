@@ -10,6 +10,11 @@
   and the command line says so; a goggle recording paired with that camera file takes the
   same names. The flight itself (arming, crashes, dull stretches) is still found from the
   picture. A tic-toc whose rocks mix in some pitch is now found too.
+- **Makita flips are named as what they are.** A makita flip is a yaw spin flown with the quad
+  on its side. It used to be named from a roll and a yaw mixed in one turn, which is not
+  the trick. Now, with the gravity model, the app reads which way is down just before a
+  turn and follows it through: a yaw spin of 270 degrees or more on the quad's side is a
+  makita flip. Without the gravity model no turn is called a makita flip.
 - **Analog, HDZero and action-camera recordings.** FPVEdit now tells which kind each recording
   is (analog goggles, HDZero digital goggles or an action camera such as a RunCam Thumb 2) from
   its size, frame rate, the maker named in the file, a `.gcsv` file beside it and its picture,

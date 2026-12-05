@@ -99,7 +99,7 @@ from fpvedit.render import (
 from fpvedit.source import AUTO, Source, SourceKind
 from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
-from fpvedit.tricks import PATTERNS, TRIPPY, name_measured
+from fpvedit.tricks import PATTERNS, TRIPPY, TrickConfig, name_measured
 
 DEFAULT_MIN_STARS = 3  # shots rated below this are left out of a montage (can be added)
 
@@ -551,6 +551,9 @@ def combine_clips(
     )
 
 
+PAIRED = "paired gyro"  # `Attitude.source` of goggle turns taken from the camera's gyro
+
+
 def with_camera_gyro(
     clips: Sequence[Clip], shots: Sequence[Shot], pairs: Sequence[Pair]
 ) -> tuple[list[Clip], list[Shot]]:
@@ -569,7 +572,7 @@ def with_camera_gyro(
         turns = tuple(
             dataclasses.replace(t, start=t.start - shift, end=t.end - shift) for t in found.turns
         )
-        given[goggle.index] = dataclasses.replace(found, turns=turns)
+        given[goggle.index] = dataclasses.replace(found, turns=turns, source=PAIRED)
     if not given:
         return list(clips), list(shots)
     result = []
@@ -802,17 +805,30 @@ def measure_turns(
 ) -> MontagePlan:
     """Measure each clip's fast turns with gravity (`attitude.py`, in its own process), then
     name the flips by what was measured and rate their shots again."""
-    # A clip whose turns the gyro measured needs no gravity: the gyro is exact.
     clips = [
         (c, c.cuts)
         for c in plan.clips
         if c.cuts is not None
-        and (c.cuts.signals.attitude is None or c.cuts.signals.attitude.source != "gyro")
-    ]
+        and (c.cuts.signals.attitude is None or c.cuts.signals.attitude.source != PAIRED)
+    ]  # paired goggle recordings take their cameras' turns again at the end
     everything = (*plan.shots, *plan.candidates, *plan.left_out)
     wanted = []
     spun: dict[int, set[float]] = {}
     for clip, cuts in clips:
+        logged = cuts.signals.attitude
+        if logged is not None and logged.source == "gyro":
+            # The gyro measured the turns exactly; gravity is read only before the ones
+            # about the quad's yaw axis, to see if it was on its side (a makita flip).
+            befores = {
+                round(t.start - pad, 2)
+                for t in logged.turns
+                if attitude.yawing(logged, t)
+                for pad in attitude.AttitudeConfig().pads_s
+                if t.start - pad >= 0
+            }
+            spun[clip.index] = set()
+            wanted.append((clip.info, sorted(befores)))
+            continue
         spans = attitude.fast_turns(cuts.signals.rotation, cuts.fps)
         # A slow spin about the lens is a trippy spin when the camera looks up and a
         # tornado dive when it looks down: read gravity through each one too.
@@ -835,7 +851,12 @@ def measure_turns(
     measured: dict[int, CutMap] = {}
     looks: dict[int, Mapping[float, attitude.Gravity | None]] = {}
     for (clip, cuts), gravity in zip(clips, readings, strict=True):
-        found = attitude.measure(cuts.signals.rotation, cuts.fps, gravity)
+        logged = cuts.signals.attitude
+        if logged is not None and logged.source == "gyro":
+            rates = np.nan_to_num(cuts.signals.rotation) / gyro.PICTURE_SCALE
+            found = attitude.with_side_yaw(logged, rates, cuts.fps, gravity)
+        else:
+            found = attitude.measure(cuts.signals.rotation, cuts.fps, gravity)
         signals = dataclasses.replace(cuts.signals, attitude=found)
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
         looks[clip.index] = gravity
@@ -866,15 +887,27 @@ def measure_turns(
             result.append(dataclasses.replace(shot, moments=moments, quality=quality))
         return tuple(result)
 
+    clips_now = [
+        dataclasses.replace(c, cuts=measured[c.index]) if c.index in measured else c
+        for c in plan.clips
+    ]
+    groups = (again(plan.shots), again(plan.candidates), again(plan.left_out))
+    if plan.pairs:
+        # Goggle recordings take their cameras' turns again, now with makita flips seen.
+        flat = [shot for group in groups for shot in group]
+        clips_now, flat = with_camera_gyro(clips_now, flat, plan.pairs)
+        sizes = [len(group) for group in groups]
+        groups = (
+            tuple(flat[: sizes[0]]),
+            tuple(flat[sizes[0] : sizes[0] + sizes[1]]),
+            tuple(flat[sizes[0] + sizes[1] :]),
+        )
     return dataclasses.replace(
         plan,
-        clips=tuple(
-            dataclasses.replace(c, cuts=measured[c.index]) if c.index in measured else c
-            for c in plan.clips
-        ),
-        shots=again(plan.shots),
-        candidates=again(plan.candidates),
-        left_out=again(plan.left_out),
+        clips=tuple(clips_now),
+        shots=groups[0],
+        candidates=groups[1],
+        left_out=groups[2],
     )
 
 
@@ -1067,7 +1100,9 @@ def named_by(moment: Moment, found: attitude.Attitude) -> Moment:
     if moment.kind is not MomentKind.FLIP or moment.trick in PATTERNS:
         return moment
     turn = found.turn_at(moment.time)
-    if turn is None or not turn.checked:
+    # A makita flip's net turn is about the vertical, which gravity cannot settle, but
+    # gravity carried through it still sees it was on its side.
+    if turn is None or not (turn.checked or turn.side_yaw >= TrickConfig().makita_side_deg):
         return moment
     return dataclasses.replace(moment, trick=name_measured(turn, found))
 

@@ -105,12 +105,12 @@ tuned on, so expect less on other footage.
 | 71 | Switch rodeo flip | The same the other way | rodeo flip |
 | 72 | Sick flip | A mixed flip and roll | rodeo flip, flip |
 | 73 | Rubix cube | Flip, roll and yaw in one turn | hurricane flip (measures the same) |
-| 74 | Regular hurricane flip | Front flip with a roll in the same turn | hurricane flip or makita flip |
+| 74 | Regular hurricane flip | Front flip with a roll in the same turn | hurricane flip |
 | 75 | Switch hurricane flip | The same the other way | hurricane flip |
-| 76 | Makita flip regular | Roll with a yaw spin in the same turn | makita flip only with gravity |
-| 77 | Inward makita flip | The same turned inward | makita flip only with gravity |
+| 76 | Makita flip regular | Rolls onto its side (perpendicular to the ground), yaw spins there, rolls back | makita flip only with gravity |
+| 77 | Inward makita flip | The same spun the other way | makita flip only with gravity |
 | 78 | Laser flip | A flip with a roll and a yaw | hurricane flip (measures the same) |
-| 79 | Switch laser flip | The same the other way | makita flip |
+| 79 | Switch laser flip | The same the other way | hurricane flip or flip |
 | 80 | Double flip Matty | Two front flips over an object | double front flip |
 | 81 | Roll Matty flip | Matty flip with a roll | hurricane flip |
 | 82 | Regular inverted yaw spin | Upside down, spins about the vertical | inverted yaw spin |
@@ -133,11 +133,15 @@ tuned on, so expect less on other footage.
   pole, so these stay unnamed. Orbits look like a long, slow yaw turn, which ordinary
   flying around a corner also does.
 - **Similar combos.** A rubix cube and a laser flip turn about the same axes as a
-  hurricane or makita flip, so they get one of those names.
+  hurricane flip, so they get that name.
 - **Roll against yaw.** Rolls and yaw spins differ mainly by how the up-tilted camera
-  mixes them. Without gravity a makita flip (roll plus yaw) reads as a plain roll, and a
-  camera tilted much more than about 15 degrees can turn a double roll into a makita flip.
-  A makita flip is only named when roll and yaw are within 1.5 times of each other.
+  mixes them.
+- **Makita flip.** A makita flip is a yaw spin flown with the quad on its side. The turn
+  alone looks like any yaw spin; only gravity read just before it, carried through the
+  turn, shows the quad was on its side. So a makita flip is named only with the gravity
+  model (the `ml` extra), and only when the quad yawed at least 270 degrees while its yaw
+  axis was more than 45 degrees from vertical. With an action camera's gyro log the
+  turn itself is exact and gravity is read only before yaw turns.
 - **Blur.** A fast yaw spin smears the picture, so the app often cannot follow it and
   leaves a plain "flip".
 - **Lens width.** Turn angles are measured through an assumed lens width. A much wider

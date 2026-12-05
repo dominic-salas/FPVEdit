@@ -111,14 +111,14 @@ def test_a_slow_steady_spin_about_the_lens_with_nothing_closing_in_is_a_trippy_s
     assert not trippy_frames(flip, sure, still, fps).any()  # about another axis
 
 
-def test_a_makita_flip_needs_roll_and_yaw_close_to_even() -> None:
+def test_roll_with_yaw_is_no_combo_of_its_own() -> None:
+    # A makita flip is a yaw spin on the quad's side, not roll and yaw mixed: only gravity
+    # can tell (`attitude.side_yaw`), so the flow never names one.
     from fpvedit.tricks import TrickConfig, _combo
 
-    kinds = ("roll", "yaw spin")
-    assert _combo(300, 250, kinds, TrickConfig()) == "makita flip"
-    # A fast roll leaks into yaw: a third as much is still a roll, not a makita flip.
-    assert _combo(400, 180, kinds, TrickConfig()) is None
+    assert _combo(300, 250, ("roll", "yaw spin"), TrickConfig()) is None
     assert _combo(400, 180, ("back flip", "roll"), TrickConfig()) == "rodeo flip"
+    assert name_turn(0, 300, 250) != "makita flip"
 
 
 def half_then_dive(pitch: float, fps: int = 30) -> np.ndarray:

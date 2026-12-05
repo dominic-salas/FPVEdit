@@ -12,6 +12,9 @@ is a part turn (a half roll, a three-quarter flip), measured rather than rounded
 Gravity cannot see a turn about the vertical (a flat yaw spin) and is unsure in dark or
 broken-up frames; those turns keep the flow reading and are marked unchecked.
 
+Gravity before a turn, carried through it by the rates, also says how much of the turn was
+a yaw spin with the quad on its side: a makita flip (`side_yaw`).
+
 The camera is tilted up on the quad, so the camera sees the quad's roll axis tilted (a
 roll shows some yaw). Rolls and yaw spins lie 90 degrees apart about the camera's x axis,
 and the tilt is the angle that fits both (`estimate_uptilt`), in the flow's own degrees.
@@ -22,6 +25,7 @@ first use and never shipped. It needs the ``ml`` extra. Reading runs in its own 
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import math
@@ -74,6 +78,13 @@ class AttitudeConfig:
     uptilt_min_turns: int = 8
     uptilt_min_strength: float = 0.5
     uptilt_max_pitch: float = 0.35  # turns with more pitch than this say nothing of tilt
+    # On its side: the quad's yaw axis within this cosine of level (more than 45 degrees
+    # from straight up or down).
+    side_cos: float = 0.71
+    # The flow reads about this share of a fast turn (measured against a gyro,
+    # `gyro.PICTURE_SCALE`): its rates are scaled up by it where gravity could not settle
+    # the angle, such as a makita flip, whose net turn is about the vertical.
+    flow_reads: float = 0.67
 
 
 @dataclass(frozen=True)
@@ -88,6 +99,9 @@ class Turn:
     checked: bool = False  # gravity on both sides fixed `degrees`
     whole: int = 0  # whole turns when it came back round (checked only), else 0
     residual: float = math.nan  # deg, gravity misfit of `degrees`
+    # deg the quad yawed (about its own yaw axis) while on its side, gravity carried
+    # through the turn from a reading before it (`side_yaw`); 0 when unknown
+    side_yaw: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -127,6 +141,7 @@ class Attitude:
                     "checked": t.checked,
                     "whole": t.whole,
                     "residual": None if math.isnan(t.residual) else round(t.residual, 1),
+                    "side_yaw": round(t.side_yaw, 1),
                 }
                 for t in self.turns
             ],
@@ -219,6 +234,7 @@ def measure(
     rotation = np.nan_to_num(rotation)
     spans = fast_turns(rotation, fps, config)
     turns = []
+    befores: list[tuple[Gravity, float] | None] = []
     for start, end in spans:
         first = _best(gravity, [start / fps - pad for pad in config.pads_s])
         last = _best(gravity, [end / fps + pad for pad in config.pads_s])
@@ -239,8 +255,75 @@ def measure(
             )
             turn = Turn(turn.start, turn.end, turn.axis, total, degrees, True, whole, misfit)
         turns.append(turn)
+        befores.append(first)
     uptilt = estimate_uptilt([t.axis for t in turns], config)
-    return Attitude(uptilt, tuple(turns))
+    sided = []
+    for turn, first in zip(turns, befores, strict=True):
+        if first is not None and first[0][1] <= config.max_uncertainty:
+            # The flow under-reads: scale its rates to the angle gravity settled on.
+            scale = (
+                turn.degrees / turn.flow_deg
+                if turn.checked and turn.flow_deg > 0
+                else 1 / config.flow_reads
+            )
+            low, high = max(0, round(first[1] * fps)), round(turn.end * fps)
+            side = side_yaw(rotation[low:high] * scale, fps, first[0][0], uptilt, config)
+            turn = dataclasses.replace(turn, side_yaw=side)
+        sided.append(turn)
+    return Attitude(uptilt, tuple(sided))
+
+
+def yawing(found: Attitude, turn: Turn, share: float = 0.5) -> bool:
+    """Whether ``turn`` is at least ``share`` about the quad's own yaw axis: one that could
+    be a makita flip, worth a gravity reading before it."""
+    return abs(found.body_axis(turn)[1]) >= share
+
+
+def with_side_yaw(
+    found: Attitude,
+    rates: FloatArray,
+    fps: float,
+    gravity: Mapping[float, Gravity | None],
+    config: AttitudeConfig | None = None,
+) -> Attitude:
+    """``found`` with `Turn.side_yaw` measured for each turn that has a gravity reading
+    at `pads_s` before it; ``rates`` are the clip's true rates (deg/s), as from a gyro."""
+    config = config or AttitudeConfig()
+    turns = []
+    for turn in found.turns:
+        first = _best(gravity, [turn.start - pad for pad in config.pads_s])
+        if first is not None and first[0][1] <= config.max_uncertainty:
+            low, high = max(0, round(first[1] * fps)), round(turn.end * fps)
+            side = side_yaw(rates[low:high], fps, first[0][0], found.uptilt, config)
+            turn = dataclasses.replace(turn, side_yaw=side)
+        turns.append(turn)
+    return dataclasses.replace(found, turns=tuple(turns))
+
+
+def yaw_axis(uptilt: float) -> FloatArray:
+    """The quad's own yaw axis in the camera's axes (x right, y down, z forward), for a
+    camera tilted up ``uptilt`` degrees (the same axes `Attitude.body_axis` uses)."""
+    tilt = math.radians(uptilt)
+    return np.array([0.0, math.cos(tilt), -math.sin(tilt)])
+
+
+def side_yaw(
+    rates: FloatArray, fps: float, up: Vector, uptilt: float, config: AttitudeConfig | None = None
+) -> float:
+    """Degrees the quad turned about its own yaw axis while on its side (the axis more than
+    45 degrees from vertical: a makita flip), net. ``rates`` (deg/s: pitch, yaw, roll, true
+    scale) start where gravity ``up`` (camera axes) was read and run through the turn;
+    gravity is carried along by them."""
+    config = config or AttitudeConfig()
+    axis = yaw_axis(uptilt)
+    vector = np.asarray(up, dtype=np.float64)
+    vector /= max(float(np.linalg.norm(vector)), 1e-9)
+    total = 0.0
+    for rate in np.nan_to_num(rates):
+        if abs(float(vector @ axis)) < config.side_cos:
+            total += float(rate @ axis) / fps
+        vector = _turned(rate / fps, 1.0) @ vector if rate.any() else vector
+    return abs(total)
 
 
 def looks_down(readings: Sequence[Gravity], below_deg: float = 5.0) -> bool:
