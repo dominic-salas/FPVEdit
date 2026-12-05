@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from fpvedit import __version__, attitude, osd
+from fpvedit import __version__, attitude, gyro, osd
 from fpvedit.analysis import Analysis, AnalysisConfig, analysis_document, analyze, cache_path
 from fpvedit.combo import Combo, ComboRun, score_combos
 from fpvedit.errors import (
@@ -39,7 +39,7 @@ from fpvedit.flight import FlightConfig
 from fpvedit.highlights import Interval, Selection, SelectionConfig
 from fpvedit.learned import LearnedNames
 from fpvedit.lines import Line, LinesConfig, find_lines, no_lines_message, pick_lines
-from fpvedit.measure import MeasureConfig
+from fpvedit.measure import MeasureConfig, Measurements
 from fpvedit.media import (
     AudioFile,
     MediaInfo,
@@ -530,6 +530,7 @@ def combine_clips(
         candidates.extend(result.candidates)
     clips.sort(key=lambda clip: clip.index)
     pairs = tuple(pair_recordings([r for clip in clips if (r := _recording(clip)) is not None]))
+    clips, candidates = with_camera_gyro(clips, candidates, pairs)
     # A paired camera file is the goggle recording's better picture, not more shots.
     shown = {pair.camera for pair in pairs}
     candidates = [shot for shot in candidates if shot.clip not in shown]
@@ -548,6 +549,52 @@ def combine_clips(
         warnings=tuple(note for index in sorted(notes) for note in notes[index]),
         pairs=pairs,
     )
+
+
+def with_camera_gyro(
+    clips: Sequence[Clip], shots: Sequence[Shot], pairs: Sequence[Pair]
+) -> tuple[list[Clip], list[Shot]]:
+    """A goggle recording paired with a camera that logged its gyro takes the gyro's
+    turns, moved to the goggles' time, and its flips are named from them (`gyro.py`)."""
+    by_index = {clip.index: clip for clip in clips}
+    given: dict[int, attitude.Attitude] = {}
+    for pair in pairs:
+        camera, goggle = by_index.get(pair.camera), by_index.get(pair.goggle)
+        if camera is None or goggle is None or camera.cuts is None or goggle.cuts is None:
+            continue
+        found = camera.cuts.signals.attitude
+        if found is None or found.source != "gyro":
+            continue
+        shift = pair.alignment.offset  # camera time = goggle time + shift
+        turns = tuple(
+            dataclasses.replace(t, start=t.start - shift, end=t.end - shift) for t in found.turns
+        )
+        given[goggle.index] = dataclasses.replace(found, turns=turns)
+    if not given:
+        return list(clips), list(shots)
+    result = []
+    for clip in clips:
+        found = given.get(clip.index)
+        if found is not None and clip.cuts is not None:
+            signals = dataclasses.replace(clip.cuts.signals, attitude=found)
+            clip = dataclasses.replace(clip, cuts=dataclasses.replace(clip.cuts, signals=signals))
+        result.append(clip)
+    renamed = []
+    for shot in shots:
+        found = given.get(shot.clip)
+        cuts = by_index[shot.clip].cuts if shot.clip in by_index else None
+        if found is None or cuts is None:
+            renamed.append(shot)
+            continue
+        moments = tuple(named_by(m, found) for m in shot.moments)
+        signals = dataclasses.replace(cuts.signals, attitude=found)
+        quality = (
+            rate_shot(shot.start, shot.end, [(m.time, m.name) for m in moments], signals)
+            if shot.quality is not None
+            else None
+        )
+        renamed.append(dataclasses.replace(shot, moments=moments, quality=quality))
+    return result, renamed
 
 
 def _recording(clip: Clip) -> Recording | None:
@@ -755,7 +802,13 @@ def measure_turns(
 ) -> MontagePlan:
     """Measure each clip's fast turns with gravity (`attitude.py`, in its own process), then
     name the flips by what was measured and rate their shots again."""
-    clips = [(c, c.cuts) for c in plan.clips if c.cuts is not None]
+    # A clip whose turns the gyro measured needs no gravity: the gyro is exact.
+    clips = [
+        (c, c.cuts)
+        for c in plan.clips
+        if c.cuts is not None
+        and (c.cuts.signals.attitude is None or c.cuts.signals.attitude.source != "gyro")
+    ]
     everything = (*plan.shots, *plan.candidates, *plan.left_out)
     wanted = []
     spun: dict[int, set[float]] = {}
@@ -796,12 +849,7 @@ def measure_turns(
             if ups and attitude.looks_down(ups):
                 return dataclasses.replace(moment, trick="tornado dive")
             return moment
-        if moment.kind is not MomentKind.FLIP or moment.trick in PATTERNS:
-            return moment
-        turn = found.turn_at(moment.time)
-        if turn is None or not turn.checked:
-            return moment
-        return dataclasses.replace(moment, trick=name_measured(turn, found))
+        return named_by(moment, found)
 
     def again(shots: tuple[Shot, ...]) -> tuple[Shot, ...]:
         result = []
@@ -953,13 +1001,21 @@ def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
         if analysis.source.kind.has_osd
         else None  # an action camera has no OSD to read it from
     )
-    cuts = cut_map(
-        analysis.measurements, analysis.selection, job.montage, job.config.selection, throttle
-    )
-    moments = find_moments(analysis.measurements, cuts.usable, job.montage)
+    # The flight (arming, crashes) is found from the picture; the turns, where the camera
+    # logged its gyro, from the gyro.
+    measured, logged, notes = gyro_measurements(info, analysis.measurements)
+    warnings.extend(f"{name}: {note}" for note in notes)
+    cuts = cut_map(measured, analysis.selection, job.montage, job.config.selection, throttle)
+    moments = find_moments(measured, cuts.usable, job.montage)
+    if logged:
+        found_turns = gyro.gyro_attitude(cuts.signals.rotation, cuts.fps)
+        cuts = dataclasses.replace(
+            cuts, signals=dataclasses.replace(cuts.signals, attitude=found_turns)
+        )
+        moments = [named_by(m, found_turns) for m in moments]
     found = candidate_shots(
         job.index,
-        analysis.measurements,
+        measured,
         analysis.selection,
         job.montage,
         job.config.selection,
@@ -971,6 +1027,49 @@ def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
     lines = find_lines(job.index, cuts, moments, job.config.lines, job.montage)
     clip = Clip(job.index, info, times, analysis.analysed_duration, cuts, lines, analysis.source)
     return ClipResult(job.index, clip, tuple(found), tuple(warnings))
+
+
+def gyro_measurements(
+    info: MediaInfo, measurements: Measurements
+) -> tuple[Measurements, bool, list[str]]:
+    """``measurements`` with the turning read from the camera's gyro log beside the
+    recording (`gyro.py`), whether that was done, and notes for the pilot."""
+    path = gyro.gyro_log_path(info.path)
+    if path is None:
+        return measurements, False, []
+    fallback = "tricks are read from the picture"
+    try:
+        log = gyro.read_gyro_log(path)
+    except gyro.GyroLogError as exc:
+        return measurements, False, [f"{exc}; {fallback}"]
+    axes = gyro.find_axes(log, measurements)
+    if axes is None:
+        return measurements, False, [f"{path.name}'s axes do not match the picture; {fallback}"]
+    fit = gyro.sync(log, axes, measurements)
+    how = (
+        f"lined up with the picture at {fit.offset * 1000:+.0f} ms"
+        if fit.windows
+        else f"the picture could not be followed, so the camera's usual "
+        f"{fit.offset * 1000:+.0f} ms was used"
+    )
+    notes = [f"tricks are read from the gyro log {path.name} ({how})"]
+    if log.clipped:
+        notes.append(
+            f"{path.name}: the gyro hit its limit {log.clipped} times, so the fastest "
+            "turns may read a little short"
+        )
+    return gyro.with_gyro(measurements, log, fit), True, notes
+
+
+def named_by(moment: Moment, found: attitude.Attitude) -> Moment:
+    """A flip ``moment`` named from the turn ``found`` measured at it (gravity or gyro);
+    patterns over several turns (tic-toc, power loop) keep their names."""
+    if moment.kind is not MomentKind.FLIP or moment.trick in PATTERNS:
+        return moment
+    turn = found.turn_at(moment.time)
+    if turn is None or not turn.checked:
+        return moment
+    return dataclasses.replace(moment, trick=name_measured(turn, found))
 
 
 def plan_in_worker(job: ClipJob, shares: Any, stop: Any) -> ClipResult:

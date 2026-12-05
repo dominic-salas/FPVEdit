@@ -94,6 +94,7 @@ class Turn:
 class Attitude:
     uptilt: float  # deg, in flow degrees
     turns: tuple[Turn, ...]
+    source: str = "gravity"  # what measured the turns: "gravity", or "gyro" (`gyro.py`)
 
     def turn_at(self, seconds: float, reach: float = 0.5) -> Turn | None:
         """The turn at ``seconds``, or the nearest one within ``reach`` of it."""
@@ -115,6 +116,7 @@ class Attitude:
     def to_json(self) -> dict[str, Any]:
         return {
             "uptilt": round(self.uptilt, 1),
+            "source": self.source,
             "turns": [
                 {
                     "start": round(t.start, 3),

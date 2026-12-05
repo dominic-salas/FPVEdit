@@ -86,6 +86,17 @@ def test_rocking_back_and_forth_is_a_tic_toc() -> None:
     assert tic_toc_frames(rocking([1, -1, 1], gap=60), 30) == []  # too far apart
 
 
+def test_a_rock_that_mixes_in_pitch_still_rocks_back() -> None:
+    # The gyro shows a rock back as mostly roll with some pitch, so its largest axis can
+    # change from one rock to the next while it still points against the last one.
+    rotation = rocking([1, -1, 1], gap=9)
+    middle = slice(30 + 18, 30 + 27)
+    rotation[middle] = [-420, 0, -380]  # pitch now the larger axis, still rolling back
+    assert len(tic_toc_frames(rotation, 30)) == 1
+    rotation[middle] = [-420, 0, 380]  # the same roll direction: not rocking back
+    assert tic_toc_frames(rotation, 30) == []
+
+
 def test_a_slow_steady_spin_about_the_lens_with_nothing_closing_in_is_a_trippy_spin() -> None:
     fps = 30
     spin = np.zeros((150, 3))
