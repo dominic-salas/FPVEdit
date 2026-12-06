@@ -172,8 +172,9 @@ so a roll the pilot finishes after a pause is one roll.
   A new tier washes the picture with its colour, and from PERFECT the picture's edges
   burn with a shimmering heat glow (made by FFmpeg from moving noise), hotter at INSANE
   and UNREAL. Colours come from one warm ramp, pale gold through orange to deep red.
-- **The words** use a heavy rounded monospace like the goggles' own OSD (JetBrains Mono
-  ExtraBold), each on a solid block of the streak's colour with an outline and a glow.
+- **The words** use the squared, extended lettering of popular HD goggle OSD fonts,
+  leaning forward (Saira at its widest, ExtraBold italic), each with a dark outline on a
+  hard block of the streak's colour.
 
 ## Teaching the names
 

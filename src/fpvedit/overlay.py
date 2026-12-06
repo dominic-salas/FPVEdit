@@ -13,10 +13,11 @@ follow each other always go together. Each trick lands with its own burst of emb
 (an arc for flips, a spinning ring for rolls, side streaks for yaw spins, a loop, a
 spiral...), bigger the higher the streak; a new tier washes the picture with its colour,
 and from PERFECT up the picture's edges burn with a shimmering heat glow (`heat_filter`).
-Words use an OSD-style monospace, made loud with a coloured block, outline and glow. The
-placement is seeded, so the same flight always draws the same overlay. The script is
-drawn on the recording's own picture before it is scaled (`render.build_filter_graph`),
-so the text stays inside a 4:3 picture and is as soft as the footage around it.
+Words use a squared, extended italic like HD goggle OSD fonts, made loud with a hard
+coloured block and outline. The placement is seeded, so the same flight always draws
+the same overlay. The script is drawn on the recording's own picture before it is
+scaled (`render.build_filter_graph`), so the text stays inside a 4:3 picture and is as
+soft as the footage around it.
 """
 
 from __future__ import annotations
@@ -41,9 +42,10 @@ from fpvedit.combo import (
     word_for,
 )
 
-# An on-screen-display look: a rounded monospace like the goggles' own OSD, in its
-# heaviest weight (app/fonts/JetBrainsMono-ExtraBold.ttf, SIL Open Font License).
-FONT = "JetBrains Mono ExtraBold"
+# The squared, extended lettering of the HD goggle OSD fonts pilots load (most are
+# Eurostile/Conthrax-style), leaning forward like sports graphics: Saira at its widest
+# and ExtraBold, italic (app/fonts/SairaWide-ExtraBoldItalic.ttf, SIL Open Font License).
+FONT = "Saira Wide Italic"
 FONTS = Path(__file__).parent / "app" / "fonts"
 
 
@@ -103,19 +105,19 @@ def _points(value: int) -> str:
 STYLES = (
     (
         "Trick",
-        "88,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,5,0,2,40,40,40,1",
+        "76,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,5,0,2,40,40,40,1",
     ),
     (
         "Combo",
-        "76,&H0035E1FF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,5,0,2,40,40,40,1",
+        "64,&H0035E1FF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,5,0,2,40,40,40,1",
     ),
     (
         "Chain",
-        "48,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,4,2,8,40,40,40,1",
+        "42,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,4,2,8,40,40,40,1",
     ),
     (
         "Total",
-        "56,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,4,2,9,50,50,40,1",
+        "50,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,4,2,9,50,50,40,1",
     ),
 )
 STYLE_FIELDS = ", ".join(
@@ -160,10 +162,9 @@ Format: {fields}
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
-SKEW = r"\fax-0.15"  # a forward lean on every word
 SOFT = r"\blur0.7"  # as soft as the footage, not crisper than it
-CHAIN_EM = 0.6  # how wide one letter of the chain is, in font sizes (a monospace)
-CHAIN_SIZES = (48, 36)  # the chain's largest and smallest font size
+CHAIN_EM = 0.72  # how wide one letter of the chain is on average, in font sizes
+CHAIN_SIZES = (42, 32)  # the chain's largest and smallest font size
 CHAIN_TRICKS = 3  # the chain shows the last this many tricks
 INK = "1A0E08"  # the outline round every word: a warm near-black
 GOLD = "FFE29A"  # the flight total
@@ -539,15 +540,16 @@ def _loud(
     tier: int,
 ) -> list[Event]:
     """A word made loud, so a plain OSD-style font still hits hard: a white face with a
-    dark outline, a solid block of the streak's colour behind it (deeper the higher the
-    tier), a glow round it, and from PERFECT up a split-colour shake as it lands.
+    dark outline and a hard block of the streak's colour behind it (deeper and further
+    out the higher the tier), no soft glow, and from PERFECT up a split-colour shake
+    as it lands.
     ``place`` is (alignment, x, y); ``tags`` the word's own animation."""
     start, until = span
     align, x, y = place
     level = max(0, tier)
     depth = 5 + 2 * level
-    at = rf"\an{align}\pos({x},{y}){SKEW}{SOFT}"
-    under = rf"\an{align}\pos({x + depth},{y + depth}){SKEW}"
+    at = rf"\an{align}\pos({x},{y}){SOFT}"
+    under = rf"\an{align}\pos({x + depth},{y + depth})"
     events = [
         Event(
             layer,
@@ -559,14 +561,10 @@ def _loud(
         ),
         Event(layer + 1, start, until, style, rf"{{{at}{tags}\3c{_colour(INK)}}}{text}"),
     ]
-    if tier >= 0:
-        glow = rf"{{{at}{tags}\bord{12 + 3 * level}\blur{10 + 3 * level}\3c{_colour(colour)}"
-        glow += r"\1a&HFF&\3a&H50&}"
-        events.insert(0, Event(max(0, layer - 1), start, until, style, glow + text))
     if tier >= HEAT_TIER:
         for shift, tint in ((-10, GOLD), (10, TIER_COLOURS[-1])):
             ghost = (
-                rf"{{\an{align}\pos({x + shift},{y}){SKEW}\bord0\1c{_colour(tint)}\1a&H40&"
+                rf"{{\an{align}\pos({x + shift},{y})\bord0\1c{_colour(tint)}\1a&H40&"
                 r"\t(0,80,\1a&HA0&)\t(80,160,\1a&H50&)\t(160,260,\1a&HFF&)}"
             )
             events.append(Event(layer + 2, start, min(start + 0.26, until), style, ghost + text))
@@ -583,12 +581,12 @@ def _streak_word(
     config: OverlayConfig,
 ) -> list[Event]:
     """The streak word in the top right as a trick lands, from the second trick on: it
-    punches in, harder when the streak just went up a tier, and glows from AWESOME up."""
+    punches in, harder when the streak just went up a tier."""
     word, colour = word_colour
     if tier < 0:
         return []  # a lone trick so far: no streak yet
     x, y = _corner_at(config, 1 if total else 0)
-    size = 64 + 6 * tier
+    size = 56 + 5 * tier
     punch = 150 if up else 118
     tags = (
         rf"\fs{size}\1c{_colour(colour)}"
@@ -614,7 +612,7 @@ def _combo_events(combo: Combo, total: bool, config: OverlayConfig) -> list[Even
         tier = tier_of(so_far, landed)
         word, colour = word_for(so_far, landed)
         up = tier > before and tier >= 0
-        # The name pops in as the trick lands, white with a glow in the streak's colour.
+        # The name pops in as the trick lands, white on a block in the streak's colour.
         name = _escape(title(trick.name).upper())
         until = min(start + config.name_hold_s, end)
         grow = 100 + 6 * max(0, tier)
@@ -642,7 +640,7 @@ def _combo_events(combo: Combo, total: bool, config: OverlayConfig) -> list[Even
         multiplier = multiplier_of(landed)
         running = f"{_points(sum(repeat_values(landed)))}  x{multiplier}"
         fill = _colour(colour if tier >= 0 else "FFFFFF")
-        place = rf"\pos({middle},{points_y}){SKEW}{SOFT}\1c{fill}\3c{_colour(INK)}"
+        place = rf"\pos({middle},{points_y}){SOFT}\1c{fill}\3c{_colour(INK)}"
         if last and combo.bailed:
             # It shows as it was, then shakes, goes grey and is struck out.
             bail = combo.end + 0.3
@@ -681,7 +679,7 @@ def _result_events(
     line = 1 if total else 0
     small = r"\fs64" if len(combo.tricks) < 2 or combo.bailed else r"\fs96"
     result = (
-        rf"{{{_corner(config, line)}{SKEW}{small}\fad(0,1600)\1c{colour}\3c{_colour(INK)}}}"
+        rf"{{{_corner(config, line)}{small}\fad(0,1600)\1c{colour}\3c{_colour(INK)}}}"
         rf"{combo.word}{{\fs52\1c&HFFFFFF&}}  +{_points(combo.points)}"
     )
     events.append(Event(5, start, end, "Total", result))
