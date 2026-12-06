@@ -169,9 +169,11 @@ so a roll the pilot finishes after a pause is one roll.
 - **Effects grow with the streak.** Each kind of trick lands with its own burst (an arc
   for flips, a spinning ring for rolls, side streaks for yaw spins, a loop, a tick-tock, a
   spiral for trippy spins and tornado dives, an S for split-Ss), bigger at higher tiers.
-  A new tier washes the picture with its colour, flames rise along the bottom from
-  PERFECT, and the sides glow from INSANE. Colours come from one warm ramp, pale gold
-  through orange to deep red.
+  A new tier washes the picture with its colour, and from PERFECT the picture's edges
+  burn with a shimmering heat glow (made by FFmpeg from moving noise), hotter at INSANE
+  and UNREAL. Colours come from one warm ramp, pale gold through orange to deep red.
+- **The words** use a heavy rounded monospace like the goggles' own OSD (JetBrains Mono
+  ExtraBold), each on a solid block of the streak's colour with an outline and a glow.
 
 ## Teaching the names
 

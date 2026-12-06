@@ -8,7 +8,9 @@
   multiplier counts different tricks, so variety beats repeating one trick. A streak word
   (GOOD, GREAT, AWESOME, PERFECT, INSANE, UNREAL) climbs in the top right as each trick
   lands; a lone trick says JUST ONE. Each kind of trick lands with its own burst, bursts grow
-  with the streak, flames rise from PERFECT, and all colours come from one warm palette.
+  with the streak, the picture's edges burn with a shimmering heat glow from PERFECT up, and
+  all colours come from one warm palette. The words use an OSD-style monospace (JetBrains
+  Mono ExtraBold) on a solid colour block.
   Flights already scored are scored again by the new rules when they load.
 - **Analog, HDZero and action-camera recordings.** FPVEdit now tells which kind each recording
   is (analog goggles, HDZero digital goggles or an action camera such as a RunCam Thumb 2) from

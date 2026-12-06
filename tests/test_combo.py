@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import re
 from pathlib import Path
 
@@ -40,6 +41,7 @@ from fpvedit.overlay import (
     fit_chain,
 )
 from fpvedit.rating import ClipSignals
+from media_fixtures import ffmpeg_available
 
 FPS = 30.0
 
@@ -368,7 +370,7 @@ def test_a_long_chain_shows_its_end() -> None:
 def test_a_long_tally_shrinks_then_wraps() -> None:
     largest, smallest = CHAIN_SIZES
     assert fit_chain("Back flip 250", 1000) == (largest, "Back flip 250")
-    size, text = fit_chain("Back flip 250 + Roll 250 + Yaw spin 250", 800)
+    size, text = fit_chain("Back flip 250 + Roll 250 + Yaw spin 250", 1100)
     assert smallest <= size < largest and r"\N" not in text
     long = " + ".join(f"Trick number {i} 250" for i in range(12))
     size, text = fit_chain(long, 1000)
@@ -432,13 +434,83 @@ def test_a_lone_trick_says_so_in_grey() -> None:
     assert _colour(LONE_COLOUR) in script
 
 
-def test_fire_only_burns_for_big_streaks() -> None:
-    def flames(run: ComboRun) -> int:
-        return ass_script(run).count(r"\an2\move(")
+def _heat(run: ComboRun) -> list[tuple[float, float, int]]:
+    lines = ass_script(run).splitlines()
+    return [
+        (float(a), float(b), int(tier))
+        for _, _, a, b, tier in (line.split() for line in lines if line.startswith("; heat "))
+    ]
 
-    assert flames(_run(("back flip", "roll"))) == 0
-    assert flames(_run(BIG)) > 0
-    assert flames(_run(BIGGER)) > flames(_run(BIG))
+
+def test_heat_only_burns_for_big_streaks_and_grows_with_them() -> None:
+    assert _heat(_run(("back flip", "roll"))) == []
+    assert _heat(_run(("back flip", "roll", "yaw spin", "power loop"))) == []
+    big, bigger = _heat(_run(BIG)), _heat(_run(BIGGER))
+    assert big and min(tier for *_, tier in big) >= 3
+    assert max(tier for *_, tier in bigger) > max(tier for *_, tier in big)
+    # One span after another, never two at once.
+    assert all(a[1] <= b[0] for a, b in itertools.pairwise(bigger))
+
+
+def test_the_heat_is_left_out_of_what_libass_draws() -> None:
+    script = ass_script(_run(BIGGER))
+    drawn = [line for line in script.splitlines() if line.startswith("Dialogue")]
+    assert all(",Heat," not in line for line in drawn)
+
+
+def test_the_filter_burns_the_heat_the_script_asks_for(tmp_path: Path) -> None:
+    script = tmp_path / "o.ass"
+    script.write_text(ass_script(_run(BIGGER)), encoding="utf-8")
+    text = ass_filter(script)
+    assert "geq=" in text and "overlay=" in text
+    assert text.index("overlay=") < text.index("ass=")  # under the words
+    first = _heat(_run(BIGGER))[0]
+    assert f"between(t,{first[0]:.3f}," in text
+    calm = tmp_path / "calm.ass"
+    calm.write_text(ass_script(_run(("back flip", "roll"))), encoding="utf-8")
+    assert ass_filter(calm).startswith("ass=")
+
+
+def _frame(video: Path, number: int, size: tuple[int, int]) -> np.ndarray:
+    import subprocess
+
+    raw = subprocess.run(
+        [
+            *("ffmpeg", "-nostdin", "-v", "error", "-i", str(video)),
+            *("-vf", f"select='eq(n,{number})'", "-frames:v", "1"),
+            *("-f", "rawvideo", "-pix_fmt", "rgb24", "-"),
+        ],
+        check=True,
+        capture_output=True,
+    ).stdout
+    width, height = size
+    return np.frombuffer(raw, dtype=np.uint8).reshape(height, width, 3).astype(int)
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="needs ffmpeg")
+def test_the_heat_glow_renders_warm_edges_only_while_it_lasts(tmp_path: Path) -> None:
+    """A grey picture with the heat burned in: during the streak its bottom edge turns
+    warm (red above blue) and its middle stays grey; before it, nothing changes."""
+    import subprocess
+
+    from fpvedit.overlay import heat_filter
+
+    graph = "[0:v]" + heat_filter([(1.0, 2.0, 5)], (0.0, 0.0, 1.0, 1.0)) + "null[v]"
+    video = tmp_path / "heat.mkv"
+    subprocess.run(
+        [
+            *("ffmpeg", "-nostdin", "-v", "error", "-y"),
+            *("-f", "lavfi", "-i", "color=c=gray:s=320x240:r=10:d=2"),
+            *("-filter_complex", graph, "-map", "[v]", "-c:v", "ffv1", str(video)),
+        ],
+        check=True,
+    )
+    before, during = _frame(video, 5, (320, 240)), _frame(video, 15, (320, 240))
+    grey = int(before[120, 160, 0])
+    assert np.abs(before - grey).max() <= 6  # still plain grey
+    bottom, middle = during[-6:, 40:-40], during[100:140, 120:200]
+    assert (bottom[..., 0] - bottom[..., 2]).mean() > 40  # warm
+    assert np.abs(middle - grey).max() <= 6  # the middle is left alone
 
 
 def test_each_kind_of_trick_lands_with_its_own_effect() -> None:
@@ -469,12 +541,17 @@ def test_bigger_streaks_land_with_bigger_bursts() -> None:
 
 def test_the_overlay_uses_one_palette_and_no_diamonds() -> None:
     from fpvedit.combo import BAIL_COLOUR, LONE_COLOUR, TIER_COLOURS
-    from fpvedit.overlay import FIRE, GOLD, INK, _colour
+    from fpvedit.overlay import GOLD, INK, _colour, _deep
 
     script = ass_script(_run(("roll",), ("back flip", "roll"), BIGGER))
     allowed = {
-        _colour(c).upper()
-        for c in (*TIER_COLOURS, *FIRE, GOLD, INK, LONE_COLOUR, BAIL_COLOUR, "FFFFFF")
+        _colour(c).upper() for c in (*TIER_COLOURS, GOLD, INK, LONE_COLOUR, BAIL_COLOUR, "FFFFFF")
+    }
+    # The block under each word is the same colour, darker.
+    allowed |= {
+        _colour(_deep(c, share)).upper()
+        for c in (*TIER_COLOURS, LONE_COLOUR)
+        for share in (0.45, 0.3)
     }
     used = {f"&H00{m.upper()}" for m in re.findall(r"\\[13]c&H00([0-9A-Fa-f]{6})", script)}
     used |= {m.upper() for m in re.findall(r"\\[13]c(&H[0-9A-Fa-f]{8})", script)}
