@@ -32,7 +32,7 @@ ENTRIES = (
     Entry("corkscrew", "Rolls again and again while flying forward."),
     Entry("rodeo flip", "A back flip and a roll in one turn: the horizon sweeps and tilts."),
     Entry("hurricane flip", "A front flip and a roll in one turn."),
-    Entry("makita flip", "A roll and a yaw spin in one turn."),
+    Entry("makita flip", "A yaw spin with the quad on its side: the horizon stands on end."),
     Entry("inverted yaw spin", "A back flip and a yaw spin in one turn."),
     Entry("power loop", "A slow full loop, two seconds or more, with no fast flip in it."),
     Entry("tic-toc", "Quarter turns rocking back and forth, about one a second."),

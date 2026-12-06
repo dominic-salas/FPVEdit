@@ -21,9 +21,12 @@ The names follow a trick dictionary of 93 freestyle tricks, each measured with t
 signals (`docs/tricks.md`). Besides single turns, the signals tell apart:
 
 - combos, one turn about two axes at once: a back flip with a roll (rodeo flip), a front
-  flip with a roll (hurricane flip), a back flip with a yaw spin (inverted yaw spin) and,
-  when gravity separates roll from yaw, a roll with a yaw spin (makita flip). Rubix cube
-  and laser flips measure the same as these, so they get the nearest of these names;
+  flip with a roll (hurricane flip) and a back flip with a yaw spin (inverted yaw spin).
+  Rubix cube and laser flips measure the same as these, so they get the nearest of
+  these names;
+- a makita flip: a yaw spin flown with the quad on its side (perpendicular to the
+  ground). Only gravity can see the quad is on its side (`attitude.side_yaw`), so without
+  it a makita flip reads as a yaw spin or a flip;
 - a corkscrew: three or more rolls in a row;
 - a tic-toc: three or more quarter turns rocking back and forth on one axis;
 - a trippy spin: a slow, steady spin about the lens axis with nothing coming closer (the
@@ -62,9 +65,8 @@ class TrickConfig:
     # flips and rolls 3.9 and more).
     combo_deg: float = 120.0
     combo_ratio: float = 3.5
-    # A makita flip (roll with yaw) is held to a closer match: a fast roll or spin alone
-    # leaks into the other sideways axis far more than into pitch.
-    makita_ratio: float = 1.5
+    # A makita flip: the quad yawed at least this far (true degrees) while on its side.
+    makita_side_deg: float = 270.0
     # A sideways turn with yaw and roll the same way is a roll only while yaw stays under
     # this share of roll: the pilot's yaw spins measured 0.74 and up, the rolls (and the
     # Tricktionary's) 0.66 and under, bar one at 0.79.
@@ -117,8 +119,8 @@ COMBOS = {
     ("back flip", "roll"): "rodeo flip",
     ("front flip", "roll"): "hurricane flip",
     ("back flip", "yaw spin"): "inverted yaw spin",
-    ("roll", "yaw spin"): "makita flip",
 }
+MAKITA = "makita flip"
 
 
 def _lateral_kind(yaw: float, roll: float, config: TrickConfig) -> str:
@@ -140,8 +142,7 @@ def _combo(first: float, second: float, kinds: tuple[str, str], config: TrickCon
     """The combo name for a turn of ``first`` and ``second`` degrees about two axes, if it
     is one (``kinds``: the larger axis's name, then the smaller's)."""
     name = COMBOS.get(kinds) or COMBOS.get((kinds[1], kinds[0]))
-    ratio = config.makita_ratio if name == "makita flip" else config.combo_ratio
-    if second < config.combo_deg or first >= ratio * second:
+    if name is None or second < config.combo_deg or first >= config.combo_ratio * second:
         return None
     return name
 
@@ -355,6 +356,8 @@ FRACTIONS = {1: "1/4", 2: "1/2", 3: "3/4"}
 def name_measured(turn: Turn, attitude: Attitude, config: TrickConfig | None = None) -> str:
     """Name a turn that gravity checked, from the quad's axes and its measured angle."""
     config = config or TrickConfig()
+    if turn.side_yaw >= config.makita_side_deg:
+        return MAKITA  # yawed on its side, whatever the roll in and out of it
     pitch, yaw, roll = attitude.body_axis(turn)
     flip = "back flip" if pitch > 0 else "front flip"
     sizes = sorted(((abs(pitch), flip), (abs(yaw), "yaw spin"), (abs(roll), "roll")), reverse=True)
