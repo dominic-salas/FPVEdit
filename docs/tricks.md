@@ -89,8 +89,8 @@ tuned on, so expect less on other footage.
 | 53 | Knife edge | Flies on its side | not named |
 | 54 | Butter knife | A knife edge with the nose looking up | not named |
 | 55 | Knife edge roll | A roll timed so the quad is on its side as it passes through a narrow gap | roll |
-| 56 | Knife edge front flip | Knife edge through a gap, then a full pitch-wise turn forward out of it on its side, same direction | front flip (often "flip") |
-| 57 | Knife edge back flip | The same, turning backwards | back flip |
+| 56 | Knife edge front flip | Knife edge through a gap, then a 360 pitch forward | front flip (often "flip") |
+| 57 | Knife edge back flip | Knife edge through a gap, then a 360 pitch backwards | back flip |
 | 58 | Regular orbit | Circles a pole or tree that stays in the middle | not named |
 | 59 | Switch orbit | The same the other way | not named |
 | 60 | Matty flip | A front power loop: over the object, pitching forward to reverse back through it | front flip |
@@ -99,11 +99,11 @@ tuned on, so expect less on other footage.
 | 63 | Throw back | Climbs nose a little up and throttles to head backwards while levelling out; not a flip | front flip |
 | 64 | Immelmann | Half loop up then half roll level | not named |
 | 65 | Moonwalk | Back flip that stops upside down travelling backwards a while, then finishes: a stretched power loop | back flip |
-| 66 | Split-S reverse | Rolls upside down at a hoop, then pitches upright with throttle to carry on through it backwards, same height | laser flip |
+| 66 | Split-S reverse | Rolls upside down at a hoop, then pitches forward upright with throttle to carry on through it backwards, same height | laser flip |
 | 67 | Reverse power loop | A power loop played backwards: backwards through the hoop, back over it, and backwards through again | not named |
 | 68 | Barrel roll | One turn of a corkscrew: a roll around a line | not named |
 | 69 | Corkscrew | Several barrel rolls with throttle, so the rolls are big | corkscrew |
-| 70 | Regular rodeo flip | Pitches halfway up, yaws 90 left, rolls 360, yaws 90 left again, then rights itself | rodeo flip with gravity, else laser flip |
+| 70 | Regular rodeo flip | On one forward arc: pitch up 180, yaw 90 left, 360 spin, yaw 90 left, pitch up 180 | rodeo flip with gravity, else laser flip |
 | 71 | Switch rodeo flip | The same, mirrored | rodeo flip with gravity, else laser flip |
 | 72 | Sick flip | Flips upside down, rolls upright and on round to upside down again, then finishes the flip | laser flip, flip |
 | 73 | Rubix cube | Flips upside down, a full roll there, then finishes the flip | laser flip (measures the same) |
