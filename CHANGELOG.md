@@ -8,6 +8,14 @@
   Review, Rate and Pilot to Clips, and in okFPV the Edit, Pilot and AnaHD tabs to Home. Forward
   redoes the last Back until you go somewhere else. Both do nothing while work is running. Over
   the AnaHD window itself the click goes to AnaHD.
+- **Tricks from an action camera's gyro.** When a `.gcsv` gyro log (Gyroflow's format, as a
+  RunCam Thumb 2 writes it) sits beside a camera file, every turn is measured from the gyro
+  instead of the picture: a full flip reads 360 degrees instead of the 200-280 the picture
+  shows, and turns in the dark or in blur are no longer missed. The log is lined up with the
+  picture by itself (on two Thumb 2 flights the two matched at 0.92-0.97, offset about 40 ms)
+  and the command line says so; a goggle recording paired with that camera file takes the
+  same names. The flight itself (arming, crashes, dull stretches) is still found from the
+  picture. A tic-toc whose rocks mix in some pitch is now found too.
 - **Analog, HDZero and action-camera recordings.** FPVEdit now tells which kind each recording
   is (analog goggles, HDZero digital goggles or an action camera such as a RunCam Thumb 2) from
   its size, frame rate, the maker named in the file, a `.gcsv` file beside it and its picture,

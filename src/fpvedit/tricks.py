@@ -76,6 +76,7 @@ class TrickConfig:
     tic_toc_deg: tuple[float, float] = (50.0, 160.0)
     tic_toc_gap_s: float = 1.5
     tic_toc_count: int = 3
+    tic_toc_against: float = 0.5  # cosine: a rock back points within 60 deg of the last's reverse
     # A trippy spin: over `trippy_window_s`, the lens axis turned `trippy_deg` or more,
     # `trippy_share` times more than each other axis, steadily (at least
     # `trippy_steady_rate` in `trippy_steady` of the frames, a median rate at most
@@ -260,15 +261,17 @@ def tic_toc_frames(
         net = rotation[start:end].sum(axis=0) / fps
         axis = int(np.argmax(np.abs(net)))
         if low <= abs(net[axis]) <= high:
-            turns.append((start, end, axis, bool(net[axis] > 0)))
+            direction = net / float(np.linalg.norm(net))
+            turns.append((start, end, axis, bool(net[axis] > 0), direction))
     found: list[tuple[int, int]] = []
-    run: list[tuple[int, int, int, bool]] = []
+    run: list[tuple[int, int, int, bool, FloatArray]] = []
     for turn in turns:
+        # Rocking back: the same axis the other way, or (a rock that mixes in some of a
+        # second axis, as the gyro shows) a turn pointing mostly against the last one.
+        back = (turn[2] == run[-1][2] and turn[3] != run[-1][3]) if run else False
+        against = bool(run) and float(turn[4] @ run[-1][4]) <= -config.tic_toc_against
         rocks = (
-            bool(run)
-            and turn[2] == run[-1][2]
-            and turn[3] != run[-1][3]
-            and (turn[0] - run[-1][1]) / fps <= config.tic_toc_gap_s
+            bool(run) and (back or against) and (turn[0] - run[-1][1]) / fps <= config.tic_toc_gap_s
         )
         if not rocks:
             if len(run) >= config.tic_toc_count:
