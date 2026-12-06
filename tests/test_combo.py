@@ -665,3 +665,107 @@ def test_a_slow_lens_spin_is_named_only_from_where_gravity_saw_the_camera_look(
         assert not {"trippy spin", "tornado dive"} & set(names)  # a roll over the ground
     else:
         assert names == [name]
+
+
+def _panel_rect(config: OverlayConfig) -> tuple[float, float, float, float]:
+    from fpvedit.overlay import BANNER_H, PANEL_ROWS, POINTS_H, ROW_H, _panel_at
+
+    panel = _panel_at(config)
+    bottom = panel.banner + BANNER_H + 10 + POINTS_H + ROW_H * PANEL_ROWS + 12
+    return panel.left, panel.banner, panel.left + panel.width, bottom
+
+
+def _hits(rect: tuple[float, ...], config: OverlayConfig) -> bool:
+    from fpvedit.overlay import _osd_rects
+
+    left, top, right, bottom = rect
+    return any(
+        min(right, r) > max(left, a) and min(bottom, b) > max(top, t)
+        for a, t, r, b in _osd_rects(config)
+    )
+
+
+# OSD layouts pilots fly with: items in the corners, a crowded left side, a crowded right
+# side, a column down the middle-left, and none.
+LAYOUTS = {
+    "corners": ((0.03, 0.03, 0.2, 0.05), (0.77, 0.03, 0.2, 0.05), (0.03, 0.9, 0.2, 0.06)),
+    "left side": tuple((0.02, t / 10, 0.25, 0.06) for t in range(1, 9)),
+    "right side": tuple((0.73, t / 10, 0.25, 0.06) for t in range(1, 9)),
+    "middle left": ((0.05, 0.42, 0.15, 0.06), (0.05, 0.55, 0.15, 0.06)),
+    "none": (),
+}
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_the_panel_and_score_keep_clear_of_any_osd_layout(layout: str) -> None:
+    from fpvedit.overlay import _panel_at
+
+    config = OverlayConfig(width=1920, height=1080, area=(240, 0, 1440, 1080), osd=LAYOUTS[layout])
+    panel = _panel_at(config)
+    assert not panel.shade and not _hits(_panel_rect(config), config)
+    align, x, y = panel.score
+    right, bottom = align in (3, 9), align in (1, 3)
+    from fpvedit.overlay import SCORE_H, SCORE_W
+
+    score = (x - SCORE_W if right else x, y - SCORE_H if bottom else y)
+    assert not _hits((*score, score[0] + SCORE_W, score[1] + SCORE_H), config)
+
+
+def test_the_panel_goes_to_the_right_when_the_left_is_taken() -> None:
+    from fpvedit.overlay import _panel_at
+
+    left = OverlayConfig(osd=LAYOUTS["left side"])
+    assert _panel_at(left).right
+    assert not _panel_at(OverlayConfig(osd=LAYOUTS["right side"])).right
+    # Drawn on the right, everything stays inside the picture and slides in from its edge.
+    script = ass_script(_run(BIGGER), config=left)
+    panel = [line for line in script.splitlines() if re.search(r",(Row|Banner|Points),", line)]
+    xs = [int(x) for line in panel for x in re.findall(r"\\(?:pos|move)\((\d+),", line)]
+    assert xs and all(1920 - 600 <= x <= 1920 + 600 for x in xs)
+    ends = [int(x) for line in panel for x in re.findall(r"\\move\(-?\d+,\d+,(\d+),", line)]
+    assert ends and all(1920 - 600 <= x <= 1920 for x in ends)
+
+
+def test_a_crowded_osd_gets_a_near_solid_panel_as_a_last_resort() -> None:
+    from fpvedit.overlay import PANEL_ALPHA, SHADE_ALPHA, _panel_at
+
+    crowded = tuple((s / 10, t / 10, 0.08, 0.08) for s in range(10) for t in range(10))
+    config = OverlayConfig(osd=crowded)
+    assert _panel_at(config).shade
+    script = ass_script(_run(BIGGER), config=config)
+    assert f"\\1a&H{SHADE_ALPHA:02X}&" in script
+    clear = ass_script(_run(BIGGER), config=OverlayConfig())
+    assert f"\\1a&H{PANEL_ALPHA:02X}&" in clear and f"\\1a&H{SHADE_ALPHA:02X}&" not in clear
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="needs ffmpeg")
+def test_washes_and_bursts_leave_the_osd_alone(tmp_path: Path) -> None:
+    """A grey picture with an OSD item in it: a tier's colour wash, burned in by libass,
+    tints the picture but not the item's box."""
+    import subprocess
+
+    from fpvedit.overlay import Event, _flash
+
+    config = OverlayConfig(width=320, height=240, osd=((0.1, 0.1, 0.25, 0.1),))
+    flash = _flash(0.0, "38D9FF", 5, config)
+    long = Event(flash.layer, 0.0, 2.0, flash.style, flash.text.replace(r"\t(0,220,\1a&HFF&)", ""))
+    header = ass_script(ComboRun(COMBO_VERSION), end=0.0, total=False, config=config)
+    script = tmp_path / "wash.ass"
+    script.write_text(
+        header + f"Dialogue: 0,0:00:00.00,0:00:02.00,{long.style},,0,0,0,,{long.text}\n"
+    )
+    video = tmp_path / "wash.mkv"
+    subprocess.run(
+        [
+            *("ffmpeg", "-nostdin", "-v", "error", "-y"),
+            *("-f", "lavfi", "-i", "color=c=gray:s=320x240:r=10:d=1"),
+            *("-vf", ass_filter(script), "-c:v", "ffv1", str(video)),
+        ],
+        check=True,
+    )
+    frame = _frame(video, 5, (320, 240))
+    grey = 128
+    item = frame[28:46, 38:110]  # inside the item's box (32..112 x 24..48), clear of its margin
+    outside = frame[150:200, 150:250]
+    assert np.abs(item - grey).max() <= 8  # the OSD item is untouched
+    assert np.abs(outside - grey).max() > 20  # the rest of the picture is washed

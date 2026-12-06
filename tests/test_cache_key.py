@@ -19,7 +19,9 @@ from fpvedit.media import MediaInfo, Tools, VideoStream
 # seeking: only those recordings can sample other frames; MPEG-TS and up to 1080p are as before.
 # And again when a frame rate read as a whole multiple of the average (HDZero 90 fps files
 # that say 180) took the average: those recordings were refused before, so none is cached.
-PINNED = {1: "c45e9b05db2589abb4113b0b0e2405ef2c8929a47fc52d59cb8ad07132024e93"}
+# And again when picture.py gained osd_items for the trick overlay's placement: it is not
+# called while measuring, so cached measurements are unchanged.
+PINNED = {1: "0113e0308f75f2710b7c163f604eef24891287c5d5c8d8e7da688c1b513839de"}
 
 
 def test_measuring_code_matches_its_measurement_version() -> None:

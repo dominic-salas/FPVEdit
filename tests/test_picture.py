@@ -13,6 +13,7 @@ from fpvedit.picture import (
     detect_active_area,
     detect_overlay,
     fit_frames,
+    osd_items,
     sample_frames,
     sample_size,
     scale_area,
@@ -91,6 +92,26 @@ def test_overlay_mask_covers_osd_boxes_and_little_else() -> None:
         osd[y : y + 14, x : x + 40] = True
     assert mask[osd].mean() > 0.95
     assert mask[~osd].mean() < 0.05
+
+
+def test_osd_items_are_boxes_round_each_item_as_shares_of_the_picture() -> None:
+    frames = [with_osd(scene(i), seed=i) for i in range(12)]
+    items = osd_items(frames, Area(0, 0, WIDTH, HEIGHT))
+    for x, y in ((60, 10), (200, 10), (60, 150), (190, 150)):
+        centre = ((x + 20) / WIDTH, (y + 7) / HEIGHT)
+        assert any(a <= centre[0] <= a + w and b <= centre[1] <= b + h for a, b, w, h in items), (
+            centre
+        )
+    # Each box is about one item's size, not a slab of the picture, and little else is
+    # taken for OSD.
+    assert all(w < 0.25 and h < 0.2 for _, _, w, h in items)
+    assert sum(w * h for _, _, w, h in items) < 4 * (44 / WIDTH) * (18 / HEIGHT) + 0.01
+
+
+def test_no_osd_items_without_an_osd_or_enough_frames() -> None:
+    plain = osd_items([scene(i) for i in range(12)], Area(0, 0, WIDTH, HEIGHT))
+    assert sum(w * h for _, _, w, h in plain) < 0.01  # at most a few specks of texture
+    assert osd_items([with_osd(scene(0), 0)], Area(0, 0, WIDTH, HEIGHT)) == ()
 
 
 def test_overlay_needs_enough_frames() -> None:

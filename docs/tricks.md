@@ -180,8 +180,13 @@ so a roll the pilot finishes after a pause is one roll.
 - **The multiplier counts different tricks**, up to 10. A combo's points are what its
   tricks added times the multiplier, so one trick on its own is worth just its points, and
   a hard trick, an easy one and a medium one beat the same hard trick three times.
-- **The panel** runs down the picture's left side. The flight score sits at the top left.
-  Lower down, a banner in the streak's colour carries the streak word, which climbs as
+- **The panel** runs down one side of the picture, where it covers none of the
+  recording's OSD: the app finds the OSD items on frames from across the recording and
+  tries the left and right edges at every height, preferring the middle of the left. The
+  flight score takes the clearest corner. Bursts and colour washes are cut round the OSD
+  items too. Only when the OSD leaves no clear spot does the panel cover some of it, on
+  near-solid glass so the OSD under it does not show through the text.
+  A banner in the streak's colour carries the streak word, which climbs as
   each trick lands: GOOD, GREAT (600), AWESOME (1,500), PERFECT (4,000), INSANE (10,000)
   and UNREAL (25,000). Under it, on glass tinted the same colour, are the combo's points
   and multiplier and its last four tricks with what each added, newest on top. Until a

@@ -48,7 +48,8 @@
   each trick has its own points from its place in the Tricktionary (a flip 100 up to a
   trippy spin 930), the same trick again in a combo is worth less each time, and the
   multiplier counts different tricks, so variety beats repeating one trick. Everything sits
-  in a panel down the left side: a banner with the streak word (GOOD, GREAT, AWESOME,
+  in a panel down one side, placed where it covers none of the recording's OSD (found on
+  each recording, so any OSD layout works): a banner with the streak word (GOOD, GREAT, AWESOME,
   PERFECT, INSANE, UNREAL) that changes as each trick lands, the combo's points and
   multiplier, and its last tricks with what each added; a lone trick says JUST ONE. Each
   kind of trick lands with its own burst, bursts grow with the streak, the picture's edges burn with a shimmering heat glow from PERFECT up, and

@@ -1,17 +1,18 @@
 """The combo score drawn over a flight: an ASS subtitle script that FFmpeg's ``ass`` filter
 (libass, in the bundled FFmpeg) burns into the picture, so no new dependency.
 
-Everything sits in one panel down the picture's left side, like a sports broadcast's
-graphics: the flight score at the top left, and lower down a banner in the streak's colour
-with the streak word (GOOD, GREAT, AWESOME, PERFECT, INSANE, UNREAL), which slides in and
-changes as each trick lands; under it on tinted glass the combo's running points and
-multiplier ("1,370  x5") and its last few tricks with what each added, newest on top. When
-a combo ends, the banner shows its final word over its points, then fades, and the score
-counts up. A lone trick gets no banner until it ends and says JUST ONE in grey.
+Everything sits in one panel down a side of the picture, like a sports broadcast's graphics,
+placed where it covers none of the recording's OSD items (`_panel_at`; the bursts and washes
+are cut round them too): the flight score in the clearest corner, and a banner in the
+streak's colour with the streak word (GOOD, GREAT, AWESOME, PERFECT, INSANE, UNREAL), which
+slides in and changes as each trick lands; under it on tinted glass the combo's running
+points and multiplier ("1,370  x5") and its last few tricks with what each added, newest on
+top. When a combo ends, the banner shows its final word over its points, then fades, and the
+score counts up. A lone trick gets no banner until it ends and says JUST ONE in grey.
 
 The tiers sweep round the colour wheel, cyan through blue, violet and magenta to orange
 and gold, so neighbouring colours always go together and the streak visibly heats up.
-Each trick lands with its own burst of embers below the middle of the picture (an arc
+Each trick lands with its own burst of embers from the panel (an arc
 for flips, a spinning ring for rolls, side streaks for yaw spins, a loop, a spiral...),
 bigger the higher the streak; a new tier washes the picture with its colour, and from
 PERFECT up the picture's edges burn with a shimmering heat glow (`heat_filter`). Words use
@@ -23,11 +24,14 @@ picture and is as soft as the footage around it.
 
 from __future__ import annotations
 
+import functools
 import math
 import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+import numpy as np
 
 from fpvedit.combo import (
     BAIL_COLOUR,
@@ -63,6 +67,9 @@ class OverlayConfig:
     # The picture inside the canvas (x, y, width, height), when black bars surround it;
     # nothing is drawn outside it.
     area: tuple[int, int, int, int] | None = None
+    # The recording's OSD items (left, top, width, height as shares of the picture), which
+    # the panel and the score keep clear of (`pipeline.osd_items`).
+    osd: tuple[tuple[float, float, float, float], ...] = ()
 
     @property
     def box(self) -> tuple[int, int, int, int]:
@@ -118,11 +125,15 @@ STYLES = (
     ),
     (
         "Row",
-        "44,&H00FFFFFF,&H00FFFFFF,&H00240E12,&H80240E12,0,0,0,0,100,100,0,0,1,3,1,7,0,0,0,1",
+        "48,&H00FFFFFF,&H00FFFFFF,&H00240E12,&H80240E12,0,0,0,0,100,100,0,0,1,3,1,7,0,0,0,1",
     ),
     (
         "Score",
         "46,&H00FFFFFF,&H00FFFFFF,&H00240E12,&H80240E12,0,0,0,0,100,100,0,0,1,3,1,7,0,0,0,1",
+    ),
+    (  # the score on a near-solid box, when no corner is clear of the OSD
+        "ScoreShade",
+        "46,&H00FFFFFF,&H00FFFFFF,&H102E1214,&H102E1214,0,0,0,0,100,100,0,0,3,8,0,7,0,0,0,1",
     ),
 )
 STYLE_FIELDS = ", ".join(
@@ -179,11 +190,16 @@ BANNER_H = 84
 BANNER_LEAN = 28  # the banner's right end leans forward like the lettering
 BANNER_SIZE = 62  # the banner word's font size, a little bigger each tier
 POINTS_H = 84  # the combo points' line
-ROW_H = 54  # one trick's line
+ROW_H = 58  # one trick's line
 PANEL_ROWS = 4  # the panel lists the last this many tricks
 STRIPE = 8  # the coloured stripe down the panel's left edge
 SLIDE_MS = 150  # how long things take to slide in
 SCORE_LAYER = 12
+OSD_MARGIN = 10  # the panel and score keep this far from any OSD item
+PLACE_STEP = 12  # the panel's heights tried, this far apart
+SHADE_ALPHA = 0x10  # the glass when the panel cannot avoid the OSD: near solid
+SCORE_W, SCORE_H = 380, 56  # the room the flight score takes
+SCORE_MARGIN = 26  # the score's distance from the picture's top or bottom edge
 HEAT_TIER = 3  # the picture burns at the edges from this tier (PERFECT) up
 HEAT_SCALE = 8  # the heat is worked out on a frame this many times smaller
 EMBER_K = 0.5523  # bezier handle for a circle
@@ -201,6 +217,36 @@ class Event:
 def _clip(config: OverlayConfig) -> str:
     x, y, width, height = config.box
     return rf"\clip({x},{y},{x + width},{y + height})"
+
+
+CLEAR_CELL = 8  # the OSD holes in `_clear` are cut on a grid this many pixels square
+
+
+@functools.lru_cache(maxsize=64)
+def _clear(config: OverlayConfig) -> str:
+    """A clip to the picture with a hole round each OSD item, for the bursts and washes
+    that cross the picture, so nothing is ever drawn over the OSD. The holes are cut
+    from a grid as rows of cells that never overlap, so they stay holes however libass
+    fills the shape."""
+    if not config.osd:
+        return _clip(config)
+    x, y, width, height = config.box
+    columns, rows = -(-width // CLEAR_CELL), -(-height // CLEAR_CELL)
+    taken = np.zeros((rows, columns), dtype=bool)
+    for left, top, right, bottom in _osd_rects(config):
+        a, b = max(0, int((left - x) // CLEAR_CELL)), max(0, int((top - y) // CLEAR_CELL))
+        c = min(columns, int(-(-(right - x) // CLEAR_CELL)))
+        d = min(rows, int(-(-(bottom - y) // CLEAR_CELL)))
+        taken[b:d, a:c] = True
+    # The picture clockwise, then each run of taken cells anticlockwise.
+    shape = [f"m {x} {y} l {x + width} {y} l {x + width} {y + height} l {x} {y + height}"]
+    for row in range(rows):
+        cells = np.flatnonzero(np.diff(np.concatenate(([0], taken[row].astype(np.int8), [0]))))
+        top, bottom = y + row * CLEAR_CELL, min(y + height, y + (row + 1) * CLEAR_CELL)
+        for start, end in zip(cells[::2], cells[1::2], strict=True):
+            left, right = x + int(start) * CLEAR_CELL, min(x + width, x + int(end) * CLEAR_CELL)
+            shape.append(f"m {left} {top} l {left} {bottom} l {right} {bottom} l {right} {top}")
+    return rf"\clip({' '.join(shape)})"
 
 
 def _inside(x: float, y: float, config: OverlayConfig) -> tuple[int, int]:
@@ -256,7 +302,7 @@ def _ember(
     x0, y0 = _inside(*start, config)
     x1, y1 = _inside(*end, config)
     tags = (
-        rf"\an7\move({x0},{y0},{x1},{y1},0,{life_ms}){_clip(config)}\bord0\shad0"
+        rf"\an7\move({x0},{y0},{x1},{y1},0,{life_ms}){_clear(config)}\bord0\shad0"
         rf"\blur{max(1.0, size / 3):.1f}\1c{_colour(colour)}\fad(0,{life_ms * 2 // 3})"
         rf"\t(0,{life_ms},\fscx40\fscy40)\p1"
     )
@@ -282,7 +328,7 @@ def _orbit(
         config,
     )
     tags = (
-        rf"\an7\org({cx},{cy})\pos({x},{y}){_clip(config)}\bord0\shad0"
+        rf"\an7\org({cx},{cy})\pos({x},{y}){_clear(config)}\bord0\shad0"
         rf"\blur{max(1.0, size / 3):.1f}\1c{_colour(colour)}\fad(60,{life_ms // 2})"
         rf"\t(0,{life_ms},\frz{turn:g})\p1"
     )
@@ -376,7 +422,7 @@ def _landing(
             streak = f"m 0 0 l {round(length)} 0 l {round(length)} 3 l 0 5"
             flip = r"\fry180" if side < 0 else ""
             tags = (
-                rf"\an4\move({x0i},{y0i},{x1},{y1},0,300){_clip(config)}{flip}\bord0\shad0"
+                rf"\an4\move({x0i},{y0i},{x1},{y1},0,300){_clear(config)}{flip}\bord0\shad0"
                 rf"\blur2\1c{_colour(rng.choice(hot))}\fad(0,220)\p1"
             )
             events.append(Event(6, at, at + 0.32, "Trick", f"{{{tags}}}{streak}"))
@@ -384,7 +430,7 @@ def _landing(
         radius = 170 * reach
         cx, cy = _inside(x, y - 40, config)
         tags = (
-            rf"\an5\pos({cx},{cy}){_clip(config)}\bord0\shad0\blur4\1c{_colour(colour)}"
+            rf"\an5\pos({cx},{cy}){_clear(config)}\bord0\shad0\blur4\1c{_colour(colour)}"
             r"\fscx20\fscy20\t(0,380,\fscx130\fscy130)\fad(0,320)\p1"
         )
         events.append(Event(5, at, at + 0.7, "Trick", f"{{{tags}}}{_ring(radius, 10)}"))
@@ -484,11 +530,12 @@ HEAT_LINE = "; heat"  # an ASS comment: libass skips it, `ass_filter` reads it
 
 
 def _flash(at: float, colour: str, strength: int, config: OverlayConfig) -> Event:
-    """A quick warm wash over the whole picture as the streak goes up a tier."""
+    """A quick wash of the streak's colour over the picture as it goes up a tier, round
+    the OSD."""
     x, y, width, height = config.box
     alpha = max(0x90, 0xE0 - 0x18 * strength)
     tags = (
-        rf"\an7\pos({x},{y}){_clip(config)}\bord0\shad0\1c{_colour(colour)}\1a&H{alpha:02X}&"
+        rf"\an7\pos({x},{y}){_clear(config)}\bord0\shad0\1c{_colour(colour)}\1a&H{alpha:02X}&"
         r"\t(0,220,\1a&HFF&)\p1"
     )
     box = f"m 0 0 l {width} 0 l {width} {height} l 0 {height}"
@@ -506,28 +553,102 @@ def _shake(multiplier: int) -> str:
 
 @dataclass(frozen=True)
 class Panel:
-    """Where the left-hand panel's parts go, in the script's own pixels."""
+    """Where the panel's parts go, in the script's own pixels. The panel hugs the
+    picture's left or right edge, at the height where it covers no OSD item."""
 
-    left: int  # the picture's left edge: the banner and the panel start here
+    left: int  # the panel's left edge
     text: int  # where the words start
     width: int  # the banner's and the panel's width
-    score: int  # the flight score's top
+    right: bool  # the panel hugs the picture's right edge
     banner: int  # the banner's top
     points: int  # the combo points' top
     rows: int  # the first trick row's top
+    score: tuple[int, int, int]  # the flight score's alignment (\an) and place
+    shade: bool  # no clear spot: the glass is near solid so the OSD under it stays quiet
+    score_shade: bool = False
+
+    @property
+    def edge(self) -> int:
+        """The picture edge the panel slides in from."""
+        return self.left + self.width if self.right else self.left
 
 
-def _panel_at(config: OverlayConfig) -> Panel:
+Rect = tuple[float, float, float, float]  # left, top, right, bottom
+
+
+def _osd_rects(config: OverlayConfig) -> list[Rect]:
+    """The OSD items in the script's pixels, grown by `OSD_MARGIN`."""
     x, y, width, height = config.box
-    top = y + round(height * 0.40)
+    return [
+        (
+            x + a * width - OSD_MARGIN,
+            y + b * height - OSD_MARGIN,
+            x + (a + w) * width + OSD_MARGIN,
+            y + (b + h) * height + OSD_MARGIN,
+        )
+        for a, b, w, h in config.osd
+    ]
+
+
+def _covered(rect: Rect, rects: Sequence[Rect]) -> float:
+    """How much of ``rects`` (in square pixels) ``rect`` covers."""
+    left, top, right, bottom = rect
+    return sum(
+        max(0.0, min(right, r) - max(left, a)) * max(0.0, min(bottom, b) - max(top, t))
+        for a, t, r, b in rects
+    )
+
+
+@functools.lru_cache(maxsize=64)
+def _panel_at(config: OverlayConfig) -> Panel:
+    """The panel's place: on the left or right edge, at the height where it covers the
+    least of the recording's OSD (`OverlayConfig.osd`), nearest the middle of the left
+    edge when several are clear. The flight score takes the clear corner nearest it."""
+    x, y, width, height = config.box
+    panel_w = min(BANNER_W, width - 2 * PAD)
+    panel_h = BANNER_H + 10 + POINTS_H + ROW_H * PANEL_ROWS + 12
+    osd = _osd_rects(config)
+    preferred = y + round(height * 0.40)
+    lowest = y + height - panel_h - round(height * 0.03)
+    tops = range(y + round(height * 0.10), max(y + round(height * 0.10), lowest) + 1, PLACE_STEP)
+    placements = (
+        (left, top, right)
+        for right in (False, True)
+        for left in (x + width - panel_w if right else x,)
+        for top in tops
+    )
+    cost, _, _, right, top = min(
+        (_covered((a, t, a + panel_w, t + panel_h), osd), int(r), abs(t - preferred), r, t)
+        for a, t, r in placements
+    )
+    left = x + width - panel_w if right else x
+    panel = (left, top, left + panel_w, top + panel_h)
+    # The flight score: the clear corner, on the panel's side first, top before bottom.
+    corners: list[tuple[float, int, int, int, int]] = []
+    for at_right in (right, not right):
+        for at_bottom in (False, True):
+            sx = x + width - PAD if at_right else x + PAD
+            sy = y + height - SCORE_MARGIN if at_bottom else y + SCORE_MARGIN
+            align = (3 if at_right else 1) if at_bottom else (9 if at_right else 7)
+            rect = (
+                sx - SCORE_W if at_right else sx,
+                sy - SCORE_H if at_bottom else sy,
+                sx if at_right else sx + SCORE_W,
+                sy if at_bottom else sy + SCORE_H,
+            )
+            corners.append((_covered(rect, [*osd, panel]), len(corners), align, sx, sy))
+    score_cost, _, align, sx, sy = min(corners)
     return Panel(
-        left=x,
-        text=x + PAD,
-        width=min(BANNER_W, width - 2 * PAD),
-        score=y + 26,
+        left=left,
+        text=left + PAD,
+        width=panel_w,
+        right=right,
         banner=top,
         points=top + BANNER_H + 10,
         rows=top + BANNER_H + 10 + POINTS_H,
+        score=(align, sx, sy),
+        shade=cost > 0,
+        score_shade=score_cost > 0,
     )
 
 
@@ -539,15 +660,19 @@ def _mix(rgb: str, other: str, share: float) -> str:
     )
 
 
-def _box(width: float, height: float, lean: float = 0.0) -> str:
-    """An ASS drawing of a box ``width`` x ``height``, its right side leaning by ``lean``."""
+def _box(width: float, height: float, lean: float = 0.0, flip: bool = False) -> str:
+    """An ASS drawing of a box ``width`` x ``height``, its right side leaning in by
+    ``lean`` (its left side, when ``flip``)."""
+    if flip:
+        return f"m {lean:g} 0 l {width:g} 0 l {width:g} {height:g} l 0 {height:g}"
     return f"m 0 0 l {width:g} 0 l {width - lean:g} {height:g} l 0 {height:g}"
 
 
-def _slide(panel: Panel, y: int, shift: int, config: OverlayConfig, at_x: int | None = None) -> str:
-    """Tags that slide something in from the picture's left edge to (``at_x``, ``y``)."""
-    x = panel.left if at_x is None else at_x
-    return rf"\move({x - shift},{y},{x},{y},0,{SLIDE_MS}){_clip(config)}"
+def _slide(panel: Panel, at: tuple[int, int], shift: int, config: OverlayConfig) -> str:
+    """Tags that slide something in from the panel's picture edge to ``at``."""
+    x, y = at
+    start = x + shift if panel.right else x - shift
+    return rf"\move({start},{y},{x},{y},0,{SLIDE_MS}){_clip(config)}"
 
 
 def _panel(
@@ -560,8 +685,8 @@ def _panel(
     config: OverlayConfig,
     bailed: bool = False,
 ) -> list[Event]:
-    """The panel down the picture's left side, for ``span``: the streak's banner (``head``
-    is its word, colour and tier; no banner below tier 0), the combo's points and
+    """The panel down the picture's side, for ``span``: the streak's banner (``head`` is
+    its word, colour and tier; no banner below tier 0), the combo's points and
     multiplier, and the last few tricks with what each added, newest on top. With
     ``news`` the newest trick slides in and the points bump, as it lands."""
     start, until = span
@@ -571,22 +696,28 @@ def _panel(
     shown = list(zip(landed, repeat_values(landed), strict=True))[-PANEL_ROWS:][::-1]
     bottom = panel.rows + ROW_H * len(shown) + 12
     accent = _colour(colour if tier >= 0 or word else LONE_COLOUR)
-    # The dark glass behind the points and the rows, with a stripe of the streak's colour.
+    # The dark glass behind the points and the rows, with a stripe of the streak's colour
+    # down the edge it hugs.
+    alpha = SHADE_ALPHA if panel.shade else PANEL_ALPHA
+    glass_w = panel.width - BANNER_LEAN
+    glass_x = panel.left + BANNER_LEAN if panel.right else panel.left
+    tall = bottom - panel.points + 6
     glass = (
-        rf"{{\an7\pos({panel.left},{panel.points - 6}){_clip(config)}\bord0\shad0"
-        rf"\1c{_colour(_mix(PANEL, colour, TINT))}\1a&H{PANEL_ALPHA:02X}&\p1}}"
-        + _box(panel.width - BANNER_LEAN, bottom - panel.points + 6)
+        rf"{{\an7\pos({glass_x},{panel.points - 6}){_clip(config)}\bord0\shad0"
+        rf"\1c{_colour(_mix(PANEL, colour, TINT))}\1a&H{alpha:02X}&\p1}}" + _box(glass_w, tall)
     )
+    stripe_x = panel.left + panel.width - STRIPE if panel.right else panel.left
     stripe = (
-        rf"{{\an7\pos({panel.left},{panel.points - 6}){_clip(config)}\bord0\shad0\1c{accent}\p1}}"
-        + _box(STRIPE, bottom - panel.points + 6)
+        rf"{{\an7\pos({stripe_x},{panel.points - 6}){_clip(config)}\bord0\shad0\1c{accent}\p1}}"
+        + _box(STRIPE, tall)
     )
     events += [Event(2, start, until, "Row", glass), Event(3, start, until, "Row", stripe)]
     if word:
         # The banner: a block of the streak's colour with the word in dark ink on it.
         fill = _colour(colour)
-        enter = _slide(panel, panel.banner, panel.width, config) if news else ""
-        pos = "" if enter else rf"\pos({panel.left},{panel.banner}){_clip(config)}"
+        at = (panel.left, panel.banner)
+        enter = _slide(panel, at, panel.width, config) if news else ""
+        pos = "" if enter else rf"\pos{at}{_clip(config)}".replace(" ", "")
         events.append(
             Event(
                 3,
@@ -594,13 +725,13 @@ def _panel(
                 until,
                 "Row",
                 rf"{{\an7{pos}{enter}\bord0\shad0\1c{fill}\p1}}"
-                + _box(panel.width, BANNER_H, BANNER_LEAN),
+                + _box(panel.width, BANNER_H, BANNER_LEAN, panel.right),
             )
         )
-        mid = panel.banner + BANNER_H // 2
+        mid = (panel.text + (BANNER_LEAN if panel.right else 0), panel.banner + BANNER_H // 2)
         size = BANNER_SIZE + 2 * max(0, tier)
-        text_enter = _slide(panel, mid, panel.width, config, panel.text) if news else ""
-        text_pos = "" if text_enter else rf"\pos({panel.text},{mid})"
+        text_enter = _slide(panel, mid, panel.width, config) if news else ""
+        text_pos = "" if text_enter else rf"\pos{mid}".replace(" ", "")
         events.append(
             Event(
                 4,
@@ -610,6 +741,7 @@ def _panel(
                 rf"{{\an4{text_pos}{text_enter}\fs{size}\1c{_colour(INK)}}}{word}",
             )
         )
+    text_x = panel.text + (BANNER_LEAN if panel.right else 0)
     # The combo's points and its multiplier.
     bump = r"\fscx84\fscy84\t(0,110,\fscx110\fscy110)\t(110,200,\fscx100\fscy100)" if news else ""
     if news:
@@ -621,7 +753,7 @@ def _panel(
             start,
             until,
             "Points",
-            rf"{{\an7\pos({panel.text},{panel.points}){SOFT}{bump}{grey}}}{points}"
+            rf"{{\an7\pos({text_x},{panel.points}){SOFT}{bump}{grey}}}{points}"
             rf"{{\1c{accent}}}  x{multiplier}",
         )
     )
@@ -630,8 +762,8 @@ def _panel(
         y = panel.rows + ROW_H * k
         fade = rf"\1a&H{min(0x90, 0x38 * k):02X}&"
         name = _escape(title(trick.name).upper())
-        enter = _slide(panel, y, 80, config, panel.text) if news and k == 0 else ""
-        pos = "" if enter else rf"\pos({panel.text},{y})"
+        enter = _slide(panel, (text_x, y), 80, config) if news and k == 0 else ""
+        pos = "" if enter else rf"\pos({text_x},{y})"
         tint = _colour(BAIL_COLOUR) if bailed else "&HFFFFFF&"
         strike = r"\s1" if bailed else ""
         events.append(
@@ -647,11 +779,16 @@ def _panel(
     return events
 
 
+def _burst_at(config: OverlayConfig) -> tuple[int, int]:
+    """Where a trick's burst goes off: on the panel, beside the newest trick."""
+    panel = _panel_at(config)
+    return panel.left + panel.width // 2, panel.rows
+
+
 def _combo_events(combo: Combo, config: OverlayConfig) -> list[Event]:
     events: list[Event] = []
     tricks = combo.tricks
-    x, y, width, height = config.box
-    burst_at = (x + width // 2, y + round(height * 0.62))
+    burst_at = _burst_at(config)
     over = combo.end + config.result_delay_s
     before = -2
     fire_from: tuple[float, int] | None = None
@@ -718,12 +855,20 @@ def _result_events(
             if k + 1 == steps
             else rf"\1c{_colour(GOLD)}"
         )
-        events.append(Event(SCORE_LAYER, a, b, "Score", _score(panel_at, pulse, value)))
+        events.append(
+            Event(SCORE_LAYER, a, b, _score_style(panel_at), _score(panel_at, pulse, value))
+        )
     return events
 
 
 def _score(panel: Panel, tags: str, value: int) -> str:
-    return rf"{{\an7\pos({panel.text},{panel.score}){SOFT}{tags}}}SCORE {_points(value)}"
+    align, x, y = panel.score
+    return rf"{{\an{align}\pos({x},{y}){SOFT}{tags}}}SCORE {_points(value)}"
+
+
+def _score_style(panel: Panel) -> str:
+    """The score's style: on a dark box when even the clearest corner has OSD in it."""
+    return "ScoreShade" if panel.score_shade else "Score"
 
 
 def flight_events(
@@ -747,10 +892,12 @@ def flight_events(
     others = [e for e in events if e.layer != SCORE_LAYER]
     first_bank = totals[0].start if totals else math.inf
     panel = _panel_at(config)
-    held = [Event(SCORE_LAYER, -math.inf, first_bank, "Score", _score(panel, "", 0))]
+    held = [Event(SCORE_LAYER, -math.inf, first_bank, _score_style(panel), _score(panel, "", 0))]
     for k, event in enumerate(totals):
         following = totals[k + 1].start if k + 1 < len(totals) else math.inf
-        held.append(Event(event.layer, event.start, min(event.end, following), "Score", event.text))
+        held.append(
+            Event(event.layer, event.start, min(event.end, following), event.style, event.text)
+        )
     return others + held
 
 

@@ -76,6 +76,7 @@ from fpvedit.picture import (
     PictureConfig,
     decoded_size,
     detect_active_area,
+    osd_items,
     sample_frames,
     sample_size,
     scale_area,
@@ -1416,11 +1417,16 @@ def _display_size(info: MediaInfo) -> tuple[int, int]:
 
 def overlay_canvas(tools: Tools, info: MediaInfo) -> OverlayConfig:
     """The score overlay's canvas for ``info``: the frame's shape, with the picture found
-    inside any black bars, so nothing is drawn on the bars."""
+    inside any black bars, so nothing is drawn on the bars, and the OSD items found on
+    the picture, so the score is drawn where it covers none of them."""
     full = decoded_size(info)
-    canvas = canvas_for(*_display_size(info))
     shown = sample_size(info)
-    area = scale_area(detect_active_area(sample_frames(tools, info), shown), shown, full)
+    samples = sample_frames(tools, info)
+    sample_area = detect_active_area(samples, shown)
+    canvas = dataclasses.replace(
+        canvas_for(*_display_size(info)), osd=osd_items(samples, sample_area)
+    )
+    area = scale_area(sample_area, shown, full)
     if (area.width, area.height) == full:
         return canvas
     sx, sy = canvas.width / full[0], canvas.height / full[1]

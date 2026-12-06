@@ -280,3 +280,26 @@ def fit_frames(frames: list[GrayFrame], area: Area, size: tuple[int, int]) -> li
         )
         for frame in frames
     ]
+
+
+OSD_HEIGHT = 270  # the OSD items are found on samples this high
+
+
+def osd_items(
+    frames: list[GrayFrame], area: Area, config: PictureConfig | None = None
+) -> tuple[tuple[float, float, float, float], ...]:
+    """The burned-in OSD items (`detect_overlay`) inside ``area`` of the sampled
+    ``frames``, each as (left, top, width, height) shares of that area; none when there
+    are too few frames to tell. The score overlay keeps clear of these."""
+    if not frames or area.width <= 0 or area.height <= 0:
+        return ()
+    size = (max(2, round(OSD_HEIGHT * area.width / area.height)), OSD_HEIGHT)
+    mask = detect_overlay(fit_frames(frames, area, size), config)
+    if mask is None or not mask.any():
+        return ()
+    count, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    width, height = size
+    return tuple(
+        (x / width, y / height, w / width, h / height)
+        for x, y, w, h, _ in (tuple(int(v) for v in stats[k]) for k in range(1, count))
+    )
