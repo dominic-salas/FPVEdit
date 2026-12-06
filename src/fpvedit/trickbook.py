@@ -145,7 +145,6 @@ TRICKTIONARY = (
     "trippy spin regular roll",
     "trippy spin switch roll",
     "trippy spin figure 8",
-    "trippy spin hurricane flip",
 )
 
 _SIZE = re.compile(r"^(?:double |triple |\d+x |quarter |half |3/4 |\d+ \d/\d )")
