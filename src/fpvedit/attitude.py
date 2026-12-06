@@ -109,6 +109,9 @@ class Attitude:
     uptilt: float  # deg, in flow degrees
     turns: tuple[Turn, ...]
     source: str = "gravity"  # what measured the turns: "gravity", or "gyro" (`gyro.py`)
+    # Gravity read through each slow spin about the lens: (seconds, how far the camera
+    # looked up, as the forward part of its "up", -1 to 1). See `spin_look`.
+    looks: tuple[tuple[float, float], ...] = ()
 
     def turn_at(self, seconds: float, reach: float = 0.5) -> Turn | None:
         """The turn at ``seconds``, or the nearest one within ``reach`` of it."""
@@ -131,6 +134,7 @@ class Attitude:
         return {
             "uptilt": round(self.uptilt, 1),
             "source": self.source,
+            "looks": [[round(t, 2), round(v, 3)] for t, v in self.looks],
             "turns": [
                 {
                     "start": round(t.start, 3),
@@ -326,13 +330,33 @@ def side_yaw(
     return abs(total)
 
 
-def looks_down(readings: Sequence[Gravity], below_deg: float = 5.0) -> bool:
-    """Whether the camera looked below the horizon (its "up" points behind it) by more than
-    ``below_deg``, going by the middle one of ``readings``. The model reads a steep view
-    down at rooftops as only 10-35 degrees down, and a trippy spin into the treetops as
-    30-40 degrees up, so the horizon is the line between them."""
-    forward = float(np.median([up[2] for up, _ in readings]))
-    return forward < -math.sin(math.radians(below_deg))
+SPIN_UP_DEG = 10.0  # a slow lens spin looking up more than this is a trippy spin
+SPIN_DOWN_DEG = 15.0  # ... and looking down more than this a tornado dive
+SPIN_REACH_S = 0.6  # readings this far outside the spin still count
+
+
+def spin_look(found: Attitude | None, start: float, end: float) -> str | None:
+    """Where the camera looked through a slow spin about the lens from ``start`` to ``end``
+    seconds: "up" (a trippy spin, a reverse orbit with the quad's top to a tree or a
+    pillar), "down" (a tornado dive), or None when gravity was not read there or the
+    camera looked about level (a roll or a corkscrew over the ground).
+
+    It goes by the middle of the readings, since a single frame can be read wrong in the
+    blur. On the trick dictionary's trippy spins the camera looked 16-38 degrees up; in
+    slow spins over a field on a pilot's own flight it looked 2-31 degrees down, so only a
+    clearly downward look is a tornado dive. Gravity is read from the picture's lines,
+    so this works indoors too."""
+    if found is None:
+        return None
+    values = [v for t, v in found.looks if start - SPIN_REACH_S <= t <= end + SPIN_REACH_S]
+    if not values:
+        return None
+    middle = float(np.median(values))
+    if middle >= math.sin(math.radians(SPIN_UP_DEG)):
+        return "up"
+    if middle <= -math.sin(math.radians(SPIN_DOWN_DEG)):
+        return "down"
+    return None
 
 
 def _best(

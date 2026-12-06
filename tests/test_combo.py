@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from fpvedit.attitude import Attitude
 from fpvedit.combo import (
     BAIL,
     COMBO_VERSION,
@@ -340,7 +341,7 @@ def test_combos_survive_a_round_trip_as_text() -> None:
 
 def test_combos_from_another_version_or_broken_text_are_ignored() -> None:
     run = scored(flight(flips=(5.0,)))
-    other = run_to_json(run).replace('"version":3', '"version":99')
+    other = run_to_json(run).replace(f'"version":{COMBO_VERSION}', '"version":99')
     assert run_from_json(other) is None
     assert run_from_json("not json") is None
     assert run_from_json('{"version": 1}') is None
@@ -579,12 +580,15 @@ def test_the_overlay_uses_one_palette_and_no_diamonds() -> None:
     assert not re.search(r"\\p1}m 0 0 l \d+ \d+ l 0 \d+ l -\d+ \d+", script)
 
 
-def test_old_combos_are_scored_by_the_new_rules() -> None:
+@pytest.mark.parametrize("version", [2, 3])
+def test_old_combos_are_scored_by_the_new_rules(version: int) -> None:
     old = run_to_json(_run(("back flip", "back flip", "roll"))).replace(
-        '"version":3', '"version":2'
+        f'"version":{COMBO_VERSION}', f'"version":{version}'
     )
+    assert f'"version":{version}' in old
     run = run_from_json(old)
     assert run is not None
+    assert run.version == COMBO_VERSION
     (combo,) = run.combos
     assert combo.points == (100 + 75 + 110) * 2
 
@@ -641,3 +645,23 @@ def test_every_combo_name_the_recognizer_gives_scores_from_the_tricktionary() ->
     # Each is found in the Tricktionary, not scored as a plain flip.
     assert all(base_points(name) > base_points("back flip") for name in names)
     assert base_points(LASER) > base_points("roll")
+
+
+@pytest.mark.parametrize(
+    ("look", "name"),
+    [(0.6, "trippy spin"), (-0.5, "tornado dive"), (0.0, None), (None, None)],
+)
+def test_a_slow_lens_spin_is_named_only_from_where_gravity_saw_the_camera_look(
+    look: float | None, name: str | None
+) -> None:
+    signals = flight(10.0)
+    rotation = signals.rotation.copy()
+    rotation[round(2.0 * FPS) : round(6.0 * FPS), 2] = 150.0  # 600 degrees about the lens
+    looks = () if look is None else tuple((t, look) for t in np.arange(2.0, 6.0, 0.5))
+    found = Attitude(20.0, (), looks=looks)
+    run = scored(dataclasses.replace(signals, rotation=rotation, attitude=found))
+    names = [trick.name for combo in run.combos for trick in combo.tricks]
+    if name is None:
+        assert not {"trippy spin", "tornado dive"} & set(names)  # a roll over the ground
+    else:
+        assert names == [name]

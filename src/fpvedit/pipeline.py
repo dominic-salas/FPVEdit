@@ -35,7 +35,7 @@ from fpvedit.errors import (
     NoFlightContentError,
     OutputExistsError,
 )
-from fpvedit.flight import FlightConfig
+from fpvedit.flight import FlightConfig, runs
 from fpvedit.highlights import Interval, Selection, SelectionConfig
 from fpvedit.learned import LearnedNames
 from fpvedit.lines import Line, LinesConfig, find_lines, no_lines_message, pick_lines
@@ -99,7 +99,14 @@ from fpvedit.render import (
 from fpvedit.source import AUTO, Source, SourceKind
 from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
-from fpvedit.tricks import PATTERNS, TRIPPY, TrickConfig, name_measured
+from fpvedit.tricks import (
+    PATTERNS,
+    SPIN_PARTS,
+    TrickConfig,
+    name_measured,
+    spin_name,
+    trippy_frames,
+)
 
 DEFAULT_MIN_STARS = 3  # shots rated below this are left out of a montage (can be added)
 
@@ -792,7 +799,26 @@ def keep_rated(
     )
 
 
-SPIN_LOOKS_S = (-0.5, 0.0, 0.5)  # where to read gravity around a slow lens spin
+SPIN_READING_S = 0.5  # gravity is read about this often through a slow lens spin ...
+SPIN_MOST = 12  # ... at most this many times a spin
+
+
+def spin_readings(start: float, end: float) -> int:
+    """How many times to read gravity through a lens spin from ``start`` to ``end`` s."""
+    return int(min(SPIN_MOST, max(3, round((end - start) / SPIN_READING_S) + 1)))
+
+
+def lens_spins(cuts: CutMap) -> list[tuple[float, float]]:
+    """The slow, steady spins about the lens in a clip, in seconds. Unusable footage is
+    included: its spins are few and cheap to read, and a part cut later may show them."""
+    signals = cuts.signals
+    lens = trippy_frames(
+        np.nan_to_num(signals.rotation),
+        np.nan_to_num(signals.confidence),
+        np.nan_to_num(signals.approach),
+        signals.fps,
+    )
+    return [(start / cuts.fps, end / cuts.fps) for start, end in runs(lens)]
 
 
 def measure_turns(
@@ -811,10 +837,17 @@ def measure_turns(
         if c.cuts is not None
         and (c.cuts.signals.attitude is None or c.cuts.signals.attitude.source != PAIRED)
     ]  # paired goggle recordings take their cameras' turns again at the end
-    everything = (*plan.shots, *plan.candidates, *plan.left_out)
     wanted = []
-    spun: dict[int, set[float]] = {}
+    spinning: dict[int, list[tuple[float, float]]] = {}
     for clip, cuts in clips:
+        # A slow spin about the lens is a trippy spin when the camera looks up and a
+        # tornado dive when it looks down (`attitude.spin_look`): read gravity through it.
+        spinning[clip.index] = lens_spins(cuts)
+        through = {
+            round(t, 2)
+            for start, end in spinning[clip.index]
+            for t in np.linspace(start, end, spin_readings(start, end))
+        }
         logged = cuts.signals.attitude
         if logged is not None and logged.source == "gyro":
             # The gyro measured the turns exactly; gravity is read only before the ones
@@ -826,30 +859,16 @@ def measure_turns(
                 for pad in attitude.AttitudeConfig().pads_s
                 if t.start - pad >= 0
             }
-            spun[clip.index] = set()
-            wanted.append((clip.info, sorted(befores)))
+            wanted.append((clip.info, sorted(befores | through)))
             continue
         spans = attitude.fast_turns(cuts.signals.rotation, cuts.fps)
-        # A slow spin about the lens is a trippy spin when the camera looks up and a
-        # tornado dive when it looks down: read gravity through each one too.
-        spins = {
-            round(m.time + offset, 2)
-            for shot in everything
-            if shot.clip == clip.index
-            for m in shot.moments
-            if m.trick == TRIPPY
-            for offset in SPIN_LOOKS_S
-            if m.time + offset >= 0
-        }
-        spun[clip.index] = spins
-        wanted.append((clip.info, sorted({*attitude.anchor_times(spans, cuts.fps), *spins})))
+        wanted.append((clip.info, sorted({*attitude.anchor_times(spans, cuts.fps), *through})))
     if not any(times for _, times in wanted):
         return plan
     readings = attitude.read_gravity_in_process(
         tools, wanted, cache_dir=cache_dir, device=device, progress=progress
     )
     measured: dict[int, CutMap] = {}
-    looks: dict[int, Mapping[float, attitude.Gravity | None]] = {}
     for (clip, cuts), gravity in zip(clips, readings, strict=True):
         logged = cuts.signals.attitude
         if logged is not None and logged.source == "gyro":
@@ -857,19 +876,31 @@ def measure_turns(
             found = attitude.with_side_yaw(logged, rates, cuts.fps, gravity)
         else:
             found = attitude.measure(cuts.signals.rotation, cuts.fps, gravity)
+        looks = tuple(
+            (t, float(up[2]))
+            for t, reading in sorted(gravity.items())
+            if reading is not None
+            for up, _ in [reading]
+            if any(start - 0.01 <= t <= end + 0.01 for start, end in spinning[clip.index])
+        )
+        found = dataclasses.replace(found, looks=looks)
         signals = dataclasses.replace(cuts.signals, attitude=found)
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
-        looks[clip.index] = gravity
 
     def named(moment: Moment, found: attitude.Attitude, clip: int) -> Moment:
-        if moment.trick == TRIPPY:
-            # Every reading through the spin, so the moments of one spin share a name.
-            seen, near = looks.get(clip, {}), max(SPIN_LOOKS_S) * 2
-            times = (t for t in spun.get(clip, ()) if abs(t - moment.time) <= near)
-            ups = [u for t in times if (u := seen.get(t))]
-            if ups and attitude.looks_down(ups):
-                return dataclasses.replace(moment, trick="tornado dive")
-            return moment
+        inside = next(
+            (
+                (start, end)
+                for start, end in spinning.get(clip, ())
+                if start - 0.05 <= moment.time <= end + 0.05
+            ),
+            None,
+        )
+        if inside is not None and moment.trick in SPIN_PARTS:
+            # Every turn in the spin is the spin, so they share its name.
+            spun = spin_name(attitude.spin_look(found, *inside))
+            if spun is not None:
+                return dataclasses.replace(moment, trick=spun)
         return named_by(moment, found)
 
     def again(shots: tuple[Shot, ...]) -> tuple[Shot, ...]:
@@ -1036,12 +1067,12 @@ def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
     )
     # The flight (arming, crashes) is found from the picture; the turns, where the camera
     # logged its gyro, from the gyro.
-    measured, logged, notes = gyro_measurements(info, analysis.measurements)
+    measured, covered, notes = gyro_measurements(info, analysis.measurements)
     warnings.extend(f"{name}: {note}" for note in notes)
     cuts = cut_map(measured, analysis.selection, job.montage, job.config.selection, throttle)
     moments = find_moments(measured, cuts.usable, job.montage)
-    if logged:
-        found_turns = gyro.gyro_attitude(cuts.signals.rotation, cuts.fps)
+    if covered is not None:
+        found_turns = gyro.gyro_attitude(cuts.signals.rotation, cuts.fps, covered=covered)
         cuts = dataclasses.replace(
             cuts, signals=dataclasses.replace(cuts.signals, attitude=found_turns)
         )
@@ -1064,20 +1095,21 @@ def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
 
 def gyro_measurements(
     info: MediaInfo, measurements: Measurements
-) -> tuple[Measurements, bool, list[str]]:
+) -> tuple[Measurements, NDArray[np.bool_] | None, list[str]]:
     """``measurements`` with the turning read from the camera's gyro log beside the
-    recording (`gyro.py`), whether that was done, and notes for the pilot."""
+    recording (`gyro.py`), the frames the log covers (None when it was not read), and
+    notes for the pilot."""
     path = gyro.gyro_log_path(info.path)
     if path is None:
-        return measurements, False, []
+        return measurements, None, []
     fallback = "tricks are read from the picture"
     try:
         log = gyro.read_gyro_log(path)
     except gyro.GyroLogError as exc:
-        return measurements, False, [f"{exc}; {fallback}"]
+        return measurements, None, [f"{exc}; {fallback}"]
     axes = gyro.find_axes(log, measurements)
     if axes is None:
-        return measurements, False, [f"{path.name}'s axes do not match the picture; {fallback}"]
+        return measurements, None, [f"{path.name}'s axes do not match the picture; {fallback}"]
     fit = gyro.sync(log, axes, measurements)
     how = (
         f"lined up with the picture at {fit.offset * 1000:+.0f} ms"
@@ -1091,7 +1123,15 @@ def gyro_measurements(
             f"{path.name}: the gyro hit its limit {log.clipped} times, so the fastest "
             "turns may read a little short"
         )
-    return gyro.with_gyro(measurements, log, fit), True, notes
+    if log.skipped:
+        notes.append(f"{path.name}: {log.skipped} damaged lines were skipped")
+    covered = gyro.coverage(measurements, log, fit)
+    if not covered.all():
+        notes.append(
+            f"{path.name} covers {covered.mean():.0%} of the recording; the rest is read "
+            "from the picture"
+        )
+    return gyro.with_gyro(measurements, log, fit), covered, notes
 
 
 def named_by(moment: Moment, found: attitude.Attitude) -> Moment:

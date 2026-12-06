@@ -41,9 +41,9 @@ ENTRIES = (
     Entry("tic-toc", "Quarter turns rocking back and forth, about one a second."),
     Entry(
         "trippy spin",
-        "A reverse orbit round a tree, top facing it: the sky and treetops spin steadily.",
+        "A reverse orbit round a tree or pillar, top facing it, looking up: a steady spin.",
     ),
-    Entry("tornado dive", "The same slow spin about the lens, looking down at the ground."),
+    Entry("tornado dive", "The same slow spin about the lens, looking clearly down."),
     Entry("split-S", "Half roll, then half back flip, coming back the way it went.", False),
     Entry("Matty flip", "Over an object, then pitching forward to reverse back through it.", False),
     Entry("juicy flick", "A flick over an object, then a half roll and a half yaw.", False),

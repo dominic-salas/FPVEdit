@@ -12,9 +12,15 @@ into its own clip and measured with the same signals the app uses. The table bel
 every trick, what makes it different on camera, and the name the app gives it. "Not
 named" means the app shows the shot but does not put a trick name on it.
 
-Before the combo names were corrected (December 2026), on those 93 clips the app named
-39 of the 53 tricks it is meant to name, and put a name on 8 of the 40 that have none. Those numbers come from the same clips the rules were
-tuned on, so expect less on other footage.
+How well it does, measured in December 2026 on the dictionary's clips and on each clip
+mirrored left to right (so every trick is flown both ways), with the gravity model: of
+the 64 tricks it is checked on (the ones a turn can show, plus position tricks that
+should get no name), 91 of 128 clips were named right, up from 74 before a lens spin
+needed gravity to be named. Leaving out ten elaborate or position-defined tricks (split-S,
+look back, roll ceiling tap, knife edge front flip, Matty flip, moonwalk, switch laser
+flip, both inverted yaw spins, trippy spin back flip), 89 of 108 were right, and 9 of the
+108 got a wrong or plain name; the rest of the misses got no name. The rules were tuned
+on these same clips, so expect less on other footage.
 
 ## How each family looks on camera
 
@@ -26,8 +32,8 @@ tuned on, so expect less on other footage.
 | Combo | Two axes at once in one turn: the horizon both sweeps and rotates. |
 | Power loop | A slow full pitch turn over or around something, taking two seconds or more, with no fast flip in it. |
 | Tic-toc | Quarter turns rocking back and forth on one axis, about one a second. |
-| Trippy spin | A reverse orbit: the quad circles a tree with its top facing it. With the camera looking up, the sky and treetops spin steadily about the lens, nothing coming closer. |
-| Tornado dive | The same steady lens spin, but the camera looks down at the ground. Only gravity tells it from a trippy spin. |
+| Trippy spin | A reverse orbit: the quad circles a tree or a pillar with its top facing it. The camera looks up and the picture spins steadily about the lens, nothing coming closer. Named only when the gravity model reads the camera looking up (indoors too: it reads the room's lines, not the sky). |
+| Tornado dive | The same steady lens spin, but the camera looks clearly down. A spin with the camera about level is a roll or a corkscrew. Without the gravity model neither name is given. |
 | Position tricks | Defined by where the quad is (a wall, a ceiling, a perch, a gap), not by a turn. |
 
 ## Every trick
@@ -51,7 +57,7 @@ tuned on, so expect less on other footage.
 | 15 | Disarm roll switch | The same the other way | roll |
 | 16 | Disarm back flip | Back flip with the motors cut | back flip |
 | 17 | Disarm front flip | Front flip with the motors cut | front flip |
-| 18 | Tornado dive | Rolls steadily while dropping | corkscrew, or tornado dive when slow |
+| 18 | Tornado dive | Rolls steadily while dropping | corkscrew, or tornado dive when slow and gravity sees the camera looking down |
 | 19 | Power loop | Slow full loop over an object | power loop |
 | 20 | Sideways power loop | A power loop around an object on the roll stick, the top of the quad facing it all the way round | not named |
 | 21 | Split-S | Half roll then half back flip, reversing direction | roll |
@@ -119,13 +125,13 @@ tuned on, so expect less on other footage.
 | 83 | Switch inverted yaw spin | The same the other way | inverted yaw spin |
 | 84 | Inverted yaw tic-toc | Upside down, rocks back and forth in yaw | back flip, rodeo flip |
 | 85 | Double flip inverted yaw spin | Two flips then an inverted yaw spin | inverted yaw spin |
-| 86 | Trippy spin | A reverse orbit: circles a tree with the top of the quad facing it | trippy spin |
-| 87 | Trippy spin direction change | A reverse orbit that turns round and goes the other way | trippy spin |
-| 88 | Trippy spin front flip | A front flip thrown into a reverse orbit | front flip (the spin is missed) |
-| 89 | Trippy spin back flip | A back flip thrown into a reverse orbit | trippy spin, back flip |
-| 90 | Trippy spin regular roll | A full roll thrown into a reverse orbit | trippy spin |
-| 91 | Trippy spin switch roll | The same rolling the other way | trippy spin |
-| 92 | Trippy spin figure 8 | A reverse orbit flown as a figure 8 round two trees | trippy spin |
+| 86 | Trippy spin | A reverse orbit: circles a tree with the top of the quad facing it | trippy spin (with gravity) |
+| 87 | Trippy spin direction change | A reverse orbit that turns round and goes the other way | trippy spin (with gravity) |
+| 88 | Trippy spin front flip | A front flip thrown into a reverse orbit | trippy spin (with gravity) |
+| 89 | Trippy spin back flip | A back flip thrown into a reverse orbit | trippy spin (with gravity), back flip |
+| 90 | Trippy spin regular roll | A full roll thrown into a reverse orbit | trippy spin (with gravity) |
+| 91 | Trippy spin switch roll | The same rolling the other way | trippy spin (with gravity) |
+| 92 | Trippy spin figure 8 | A reverse orbit flown as a figure 8 round two trees | trippy spin (with gravity) |
 | 93 | Trippy spin hurricane flip | Dropped: not a real dictionary trick, by a pilot's call | not named |
 
 ## What the camera cannot tell apart

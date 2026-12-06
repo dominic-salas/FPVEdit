@@ -21,6 +21,23 @@
   the trick. Now, with the gravity model, the app reads which way is down just before a
   turn and follows it through: a yaw spin of 270 degrees or more on the quad's side is a
   makita flip. Without the gravity model no turn is called a makita flip.
+- **A trippy spin needs the camera looking up.** A trippy spin is a reverse orbit, the
+  quad's top to a tree or a pillar, so the camera looks up. Any slow, steady spin about
+  the lens used to be called one, so rolls over a field were named trippy spins. Now the
+  gravity model reads where the camera looked through the spin (from the picture's
+  lines, so indoors works too): up is a trippy spin, clearly down a tornado dive, and
+  about level keeps its roll or corkscrew name. Without the gravity model neither name
+  is given. Clips with a gyro log get the same reading. Saved combos are scored again.
+- **Gyro logs are trusted only where they reach.** Where a camera's gyro log starts late
+  or ends early, the turns there are read from the picture as on any clip, instead of
+  being scaled up as if the gyro had measured them. A log whose last line was cut off
+  (the camera lost power) keeps all its other readings.
+- **Unsure turns are not named as position tricks.** A turn the rules could only call a
+  plain flip takes the name of the closest dictionary turn, and that is now always a
+  turn's name (a back flip, a roll, a laser flip...), never a trick defined by where the
+  quad went, such as a huck or a Matty flip. A plain roll stays a roll. A "yes" given to
+  a rodeo, hurricane or makita flip before those names changed meaning no longer teaches
+  that name; names you picked yourself still do.
 - **Combo names match what pilots call them.** A flip and a roll in one turn is now a
   laser flip (it was called a rodeo or hurricane flip). With the gravity model, a turn on
   pitch, roll and yaw at once is a rodeo flip. A hurricane flip (a roll, then a roll with a

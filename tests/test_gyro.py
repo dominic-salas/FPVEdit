@@ -138,7 +138,7 @@ def test_a_gcsv_log_is_read_in_degrees_per_second(tmp_path: Path) -> None:
         ("t,gx,gy,gz\n0,1,2,3\n", "not a Gyroflow IMU log"),
         ("GYROFLOW IMU LOG\ngscale,0.001\nt,ax,ay,az\n0,1,2,3\n", "no t,gx,gy,gz"),
         ("GYROFLOW IMU LOG\ntscale,0.001\nt,gx,gy,gz\n0,1,2,3\n2,1,2,3\n", "gscale"),
-        ("GYROFLOW IMU LOG\ngscale,0.001\nt,gx,gy,gz\n0,1,x,3\n", "not numbers"),
+        ("GYROFLOW IMU LOG\ngscale,0.001\nt,gx,gy,gz\n0,1,x,3\n", "no readings"),
         ("GYROFLOW IMU LOG\ngscale,0.001\nt,gx,gy,gz\n0,1,2,3\n", "no readings"),
     ],
 )
@@ -255,6 +255,23 @@ def test_a_flip_finished_by_levelling_out_slowly_is_still_whole() -> None:
     assert [t.whole for t in found.turns] == [1]
 
 
+def test_a_log_cut_off_mid_line_keeps_its_readings(tmp_path: Path) -> None:
+    path = write_log(tmp_path / "Thumb2_0001.gcsv", np.full((1000, 3), 10.0))
+    path.write_text(path.read_text(encoding="utf-8") + "1999,12", encoding="utf-8")
+    log = read_gyro_log(path)
+    assert len(log.times) == 1000 and log.skipped == 1
+
+
+def test_turns_the_log_does_not_cover_are_left_to_the_picture() -> None:
+    rotation = np.zeros((900, 3))
+    turn(rotation, 2.0, 0, 360, 0.9)  # inside the log
+    turn(rotation, 9.0, 0, 240, 0.9)  # after the log ended: a flip the picture read short
+    covered = np.zeros(900, dtype=bool)
+    covered[:450] = True
+    found = gyro_attitude(PICTURE_SCALE * rotation, FPS, covered=covered)
+    assert [round(t.start) for t in found.turns] == [2]  # never scaled up as if exact
+
+
 def plan_of(rotations: list[np.ndarray], attitudes: list[Attitude | None]) -> MontagePlan:
     """Clips with these turning rates and measured turns, each with one shot whose flip
     at 2.2 s the flow could only call "flip"."""
@@ -328,12 +345,17 @@ def test_a_recording_with_a_gyro_log_beside_it_reads_its_turns_from_it(tmp_path:
     write_log(tmp_path / "Thumb2_0001.gcsv", rates)
     picture = picture_of(rates, round(29 * FPS), 0.04)
     info = SimpleNamespace(path=tmp_path / "Thumb2_0001.mp4")
-    measured, logged, notes = gyro_measurements(info, picture)  # type: ignore[arg-type]
-    assert logged and "lined up with the picture at +40 ms" in notes[0]
+    measured, covered, notes = gyro_measurements(info, picture)  # type: ignore[arg-type]
+    assert (
+        covered is not None
+        and covered[60:1700].all()
+        and "lined up with the picture at +40 ms" in notes[0]
+    )
     assert measured.motion[60:1700, :3] == pytest.approx(picture.motion[60:1700, :3], abs=3.0)
     bare = SimpleNamespace(path=tmp_path / "other.mp4")
-    assert gyro_measurements(bare, picture) == (picture, False, [])  # type: ignore[arg-type]
+    kept, covered, notes = gyro_measurements(bare, picture)  # type: ignore[arg-type]
+    assert kept is picture and covered is None and notes == []
     (tmp_path / "broken.gcsv").write_text("not a log", encoding="utf-8")
     broken = SimpleNamespace(path=tmp_path / "broken.mp4")
-    kept, logged, notes = gyro_measurements(broken, picture)  # type: ignore[arg-type]
-    assert kept is picture and not logged and "read from the picture" in notes[0]
+    kept, covered, notes = gyro_measurements(broken, picture)  # type: ignore[arg-type]
+    assert kept is picture and covered is None and "read from the picture" in notes[0]

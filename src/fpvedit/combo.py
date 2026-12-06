@@ -34,19 +34,19 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from fpvedit.attitude import fast_turns
+from fpvedit.attitude import fast_turns, spin_look
 from fpvedit.flight import runs
 from fpvedit.learned import NOT_A_TRICK, LearnedNames, Turn
 from fpvedit.rating import ClipSignals
 from fpvedit.tricks import (
     REVERSE_S,
-    TRIPPY,
     TrickConfig,
     half_yaw,
     name_fast_turn,
     name_measured,
     name_turn,
     power_loop_frames,
+    spin_name,
     split_s_frames,
     tic_toc_frames,
     trippy_frames,
@@ -55,32 +55,104 @@ from fpvedit.tricks import (
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 
-COMBO_VERSION = 3
-READABLE_VERSIONS = (2, 3)  # version 2 kept the same tricks, scored the old way
+COMBO_VERSION = 4  # 3: a slow lens spin is named only from gravity; 4: skate-game points
+# Older versions kept the same tricks, scored the old way: they are scored again on load.
+READABLE_VERSIONS = (2, 3, 4)
 # The Tricktionary (docs/tricks.md) in its own order, which runs roughly from the easiest
 # tricks to the hardest. A trick's base points come from its place here.
 TRICK_ORDER = (
-    "hover", "skating", "flips", "rolls", "flat yaw spin", "regular shove-it",
-    "switch shove-it", "dive", "reverse dive", "regular huck", "switch huck", "stall",
-    "wacky roll", "disarm roll regular", "disarm roll switch", "disarm back flip",
-    "disarm front flip", "tornado dive", "power loop", "sideways power loop", "split-S",
-    "look back", "flare stop", "perch", "disarm perch", "gap", "rail slide",
-    "nose up wall tap", "nose down wall tap", "regular wall tap", "switch wall tap",
-    "inverted ceiling tap", "flip ceiling tap", "roll ceiling tap", "bonk",
-    "wall ride regular", "wall ride switch", "regular fakie wall ride",
-    "switch fakie wall ride", "wall ride rewind", "skimming", "flippy-floppy", "tic-toc",
-    "rewind", "regular sideways rewind", "switch sideways rewind", "Cali slide", "skidding",
-    "prop skid", "fakie skid", "fakie prop skid", "dark slide", "knife edge", "butter knife",
-    "knife edge roll", "knife edge front flip", "knife edge back flip", "regular orbit",
-    "switch orbit", "Matty flip", "Vanny roll", "juicy flick", "throw back", "Immelmann",
-    "moonwalk", "split-S reverse", "reverse power loop", "barrel roll", "corkscrew",
-    "regular rodeo flip", "switch rodeo flip", "sick flip", "Rubix cube",
-    "regular hurricane flip", "switch hurricane flip", "makita flip regular",
-    "inward makita flip", "laser flip", "switch laser flip", "double flip Matty",
-    "roll Matty flip", "regular inverted yaw spin", "switch inverted yaw spin",
-    "inverted yaw tic-toc", "double flip inverted yaw spin", "trippy spin",
-    "trippy spin direction change", "trippy spin front flip", "trippy spin back flip",
-    "trippy spin regular roll", "trippy spin switch roll", "trippy spin figure 8",
+    "hover",
+    "skating",
+    "flips",
+    "rolls",
+    "flat yaw spin",
+    "regular shove-it",
+    "switch shove-it",
+    "dive",
+    "reverse dive",
+    "regular huck",
+    "switch huck",
+    "stall",
+    "wacky roll",
+    "disarm roll regular",
+    "disarm roll switch",
+    "disarm back flip",
+    "disarm front flip",
+    "tornado dive",
+    "power loop",
+    "sideways power loop",
+    "split-S",
+    "look back",
+    "flare stop",
+    "perch",
+    "disarm perch",
+    "gap",
+    "rail slide",
+    "nose up wall tap",
+    "nose down wall tap",
+    "regular wall tap",
+    "switch wall tap",
+    "inverted ceiling tap",
+    "flip ceiling tap",
+    "roll ceiling tap",
+    "bonk",
+    "wall ride regular",
+    "wall ride switch",
+    "regular fakie wall ride",
+    "switch fakie wall ride",
+    "wall ride rewind",
+    "skimming",
+    "flippy-floppy",
+    "tic-toc",
+    "rewind",
+    "regular sideways rewind",
+    "switch sideways rewind",
+    "Cali slide",
+    "skidding",
+    "prop skid",
+    "fakie skid",
+    "fakie prop skid",
+    "dark slide",
+    "knife edge",
+    "butter knife",
+    "knife edge roll",
+    "knife edge front flip",
+    "knife edge back flip",
+    "regular orbit",
+    "switch orbit",
+    "Matty flip",
+    "Vanny roll",
+    "juicy flick",
+    "throw back",
+    "Immelmann",
+    "moonwalk",
+    "split-S reverse",
+    "reverse power loop",
+    "barrel roll",
+    "corkscrew",
+    "regular rodeo flip",
+    "switch rodeo flip",
+    "sick flip",
+    "Rubix cube",
+    "regular hurricane flip",
+    "switch hurricane flip",
+    "makita flip regular",
+    "inward makita flip",
+    "laser flip",
+    "switch laser flip",
+    "double flip Matty",
+    "roll Matty flip",
+    "regular inverted yaw spin",
+    "switch inverted yaw spin",
+    "inverted yaw tic-toc",
+    "double flip inverted yaw spin",
+    "trippy spin",
+    "trippy spin direction change",
+    "trippy spin front flip",
+    "trippy spin back flip",
+    "trippy spin regular roll",
+    "trippy spin switch roll",
+    "trippy spin figure 8",
 )  # fmt: skip  (the dictionary's "trippy spin hurricane flip" was dropped by a pilot)
 # The names the app gives, as the Tricktionary entry they stand for.
 APP_NAMES = {
@@ -320,10 +392,14 @@ def find_tricks(
     def inside(start: int, end: int) -> bool:
         return bool(usable[start:end].mean() >= 0.8) if end > start else False
 
-    trippy = trippy_frames(rotation, confidence, np.nan_to_num(signals.approach), fps) & usable
-    for start, end in runs(trippy):
-        found.append((start / fps, end / fps, TRIPPY, 0.0, True, None))
-        taken[start:end] = True
+    # A slow lens spin is named only when gravity saw where the camera looked; a spin
+    # looking about level is a roll or a corkscrew, named from its turns below.
+    lens = trippy_frames(rotation, confidence, np.nan_to_num(signals.approach), fps) & usable
+    for start, end in runs(lens):
+        spun = spin_name(spin_look(signals.attitude, start / fps, end / fps))
+        if spun is not None:
+            found.append((start / fps, end / fps, spun, 0.0, True, None))
+            taken[start:end] = True
     for start, end in tic_toc_frames(rotation, fps, trick_config):
         if inside(start, end) and not taken[start:end].any():
             found.append((start / fps, end / fps, "tic-toc", 0.0, True, None))
