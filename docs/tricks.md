@@ -12,8 +12,8 @@ into its own clip and measured with the same signals the app uses. The table bel
 every trick, what makes it different on camera, and the name the app gives it. "Not
 named" means the app shows the shot but does not put a trick name on it.
 
-On those 93 clips the app named 39 of the 53 tricks it is meant to name, and put a name
-on 8 of the 40 that have none. Those numbers come from the same clips the rules were
+Before the combo names were corrected (December 2026), on those 93 clips the app named
+39 of the 53 tricks it is meant to name, and put a name on 8 of the 40 that have none. Those numbers come from the same clips the rules were
 tuned on, so expect less on other footage.
 
 ## How each family looks on camera
@@ -95,26 +95,26 @@ tuned on, so expect less on other footage.
 | 59 | Switch orbit | The same the other way | not named |
 | 60 | Matty flip | A front power loop: over the object, pitching forward to reverse back through it | front flip |
 | 61 | Vanny roll | A half yaw to face backwards, then a reverse corkscrew | double roll |
-| 62 | Juicy flick | Flicks over an object on pitch until upside down looking back, then a half roll and a half yaw to face forwards | roll, hurricane flip |
+| 62 | Juicy flick | Flicks over an object on pitch until upside down looking back, then a half roll and a half yaw to face forwards | roll, laser flip |
 | 63 | Throw back | Climbs nose a little up and throttles to head backwards while levelling out; not a flip | front flip |
 | 64 | Immelmann | Half loop up then half roll level | not named |
 | 65 | Moonwalk | Back flip that stops upside down travelling backwards a while, then finishes: a stretched power loop | back flip |
-| 66 | Split-S reverse | Rolls upside down and pitches through a half loop, threading a hoop as it levels out | hurricane flip |
+| 66 | Split-S reverse | Rolls upside down and pitches through a half loop, threading a hoop as it levels out | laser flip |
 | 67 | Reverse power loop | Through a hoop, back over it, and on round (like a Matty flip) through it again | not named |
 | 68 | Barrel roll | One turn of a corkscrew: a roll around a line | not named |
 | 69 | Corkscrew | Several barrel rolls with throttle, so the rolls are big | corkscrew |
-| 70 | Regular rodeo flip | A full turn on yaw, pitch and roll at once (unsure) | rodeo flip |
-| 71 | Switch rodeo flip | The same the other way | rodeo flip |
-| 72 | Sick flip | Flips upside down, rolls upright and on round to upside down again, then finishes the flip | rodeo flip, flip |
-| 73 | Rubix cube | Flips upside down, a full roll there, then finishes the flip | hurricane flip (measures the same) |
-| 74 | Regular hurricane flip | Two rolls over an object, the second with a full yaw spin at the same time | hurricane flip |
-| 75 | Switch hurricane flip | The same the other way | hurricane flip |
+| 70 | Regular rodeo flip | A full turn on yaw, pitch and roll at once (unsure) | rodeo flip with gravity, else laser flip |
+| 71 | Switch rodeo flip | The same the other way | rodeo flip with gravity, else laser flip |
+| 72 | Sick flip | Flips upside down, rolls upright and on round to upside down again, then finishes the flip | laser flip, flip |
+| 73 | Rubix cube | Flips upside down, a full roll there, then finishes the flip | laser flip (measures the same) |
+| 74 | Regular hurricane flip | Two rolls over an object, the second with a full yaw spin at the same time | laser flip (its turns run together) |
+| 75 | Switch hurricane flip | The same the other way | laser flip (its turns run together) |
 | 76 | Makita flip regular | Rolls onto its side (perpendicular to the ground), yaw spins there, rolls back | makita flip only with gravity |
 | 77 | Inward makita flip | The same spun the other way | makita flip only with gravity |
-| 78 | Laser flip | A rubix cube done fast, so the flip and roll run together | hurricane flip (measures the same) |
-| 79 | Switch laser flip | The same the other way | hurricane flip or flip |
+| 78 | Laser flip | A rubix cube done fast, so the flip and roll run together | laser flip |
+| 79 | Switch laser flip | The same the other way | laser flip or flip |
 | 80 | Double flip Matty | A front flip over the object, then a stretched second flip reversing back through it | double front flip |
-| 81 | Roll Matty flip | A roll over the object, then a stretched flip reversing back through it | hurricane flip |
+| 81 | Roll Matty flip | A roll over the object, then a stretched flip reversing back through it | laser flip |
 | 82 | Regular inverted yaw spin | Upside down, spins about the vertical | inverted yaw spin |
 | 83 | Switch inverted yaw spin | The same the other way | inverted yaw spin |
 | 84 | Inverted yaw tic-toc | Upside down, rocks back and forth in yaw | back flip, rodeo flip |
@@ -134,8 +134,11 @@ tuned on, so expect less on other footage.
   about where the quad is, not how it turns. The turn signals cannot see the wall or the
   pole, so these stay unnamed. Orbits look like a long, slow yaw turn, which ordinary
   flying around a corner also does.
-- **Similar combos.** A rubix cube and a laser flip turn about the same axes as a
-  hurricane flip, so they get that name.
+- **Combos over several turns.** A flip and a roll in one turn is a laser flip. A slow
+  rubix cube (half flip, a roll, half flip) and a hurricane flip (a roll, then a roll with
+  a yaw spin) are made of several turns, so the app names their parts or calls the whole
+  a laser flip when the turns run together. A rodeo flip (pitch, roll and yaw at once)
+  needs gravity to separate the three axes.
 - **Roll against yaw.** Rolls and yaw spins differ mainly by how the up-tilted camera
   mixes them.
 - **Makita flip.** A makita flip is a yaw spin flown with the quad on its side. The turn

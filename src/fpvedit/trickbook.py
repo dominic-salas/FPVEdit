@@ -33,7 +33,8 @@ ENTRIES = (
     Entry(
         "rodeo flip", "A flip turning on pitch, roll and yaw at once: the horizon sweeps and tilts."
     ),
-    Entry("hurricane flip", "Two rolls, the second with a yaw spin at the same time."),
+    Entry("laser flip", "A flip and a roll at once: a fast rubix cube."),
+    Entry("hurricane flip", "Two rolls, the second with a yaw spin at the same time.", False),
     Entry("makita flip", "A yaw spin with the quad on its side: the horizon stands on end."),
     Entry("inverted yaw spin", "A back flip and a yaw spin in one turn."),
     Entry("power loop", "A slow full loop, two seconds or more, with no fast flip in it."),

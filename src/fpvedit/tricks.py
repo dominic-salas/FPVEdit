@@ -20,10 +20,10 @@ how far they went ("half roll", "3/4 front flip").
 The names follow a trick dictionary of 93 freestyle tricks, each measured with these
 signals (`docs/tricks.md`). Besides single turns, the signals tell apart:
 
-- combos, one turn about two axes at once: a back flip with a roll (rodeo flip), a front
-  flip with a roll (hurricane flip) and a back flip with a yaw spin (inverted yaw spin).
-  Rubix cube and laser flips measure the same as these, so they get the nearest of
-  these names;
+- combos, one turn about two axes at once: a flip with a roll (laser flip) and a back
+  flip with a yaw spin (inverted yaw spin). With gravity, a turn on all three axes at
+  once is a rodeo flip. A hurricane flip (a roll, then a roll with a yaw spin) and a
+  slow rubix cube (half flip, roll, half flip) span more than one turn and are not named;
 - a makita flip: a yaw spin flown with the quad on its side (perpendicular to the
   ground). Only gravity can see the quad is on its side (`attitude.side_yaw`), so without
   it a makita flip reads as a yaw spin or a flip;
@@ -67,6 +67,9 @@ class TrickConfig:
     combo_ratio: float = 3.5
     # A makita flip: the quad yawed at least this far (true degrees) while on its side.
     makita_side_deg: float = 270.0
+    # A rodeo flip: one turn on pitch, roll and yaw at once, each at least this share of the
+    # largest (with gravity, on the quad's own axes).
+    rodeo_share: float = 0.45
     # A sideways turn with yaw and roll the same way is a roll only while yaw stays under
     # this share of roll: the pilot's yaw spins measured 0.74 and up, the rolls (and the
     # Tricktionary's) 0.66 and under, bar one at 0.79.
@@ -115,9 +118,14 @@ TRIPPY = "trippy spin"
 REVERSE_S = "split-S reverse"
 PATTERNS = frozenset({"power loop", "tic-toc", TRIPPY})
 
+# A flip and a roll in one turn is a laser flip (a rubix cube flown so fast the flip and
+# roll run together); a hurricane flip is a roll, then a roll with a yaw spin, and is not a
+# single turn's name.
+LASER = "laser flip"
+RODEO = "rodeo flip"
 COMBOS = {
-    ("back flip", "roll"): "rodeo flip",
-    ("front flip", "roll"): "hurricane flip",
+    ("back flip", "roll"): LASER,
+    ("front flip", "roll"): LASER,
     ("back flip", "yaw spin"): "inverted yaw spin",
 }
 MAKITA = "makita flip"
@@ -361,7 +369,9 @@ def name_measured(turn: Turn, attitude: Attitude, config: TrickConfig | None = N
     pitch, yaw, roll = attitude.body_axis(turn)
     flip = "back flip" if pitch > 0 else "front flip"
     sizes = sorted(((abs(pitch), flip), (abs(yaw), "yaw spin"), (abs(roll), "roll")), reverse=True)
-    (top, kind), (second, partner) = sizes[0], sizes[1]
+    (top, kind), (second, partner), (third, _) = sizes
+    if third >= config.rodeo_share * top and third * turn.flow_deg >= config.combo_deg:
+        return RODEO  # pitch, roll and yaw all at once
     combo = _combo(top * turn.flow_deg, second * turn.flow_deg, (kind, partner), config)
     if combo is not None:
         return combo
