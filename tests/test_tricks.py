@@ -29,8 +29,8 @@ def test_turns_are_named_by_their_axis() -> None:
 
 
 def test_two_axes_turned_together_are_a_combo() -> None:
-    assert name_turn(150, -10, 140) == "rodeo flip"  # a back flip and a roll at once
-    assert name_turn(-150, 10, 140) == "hurricane flip"  # a front flip and a roll
+    assert name_turn(150, -10, 140) == "laser flip"  # a back flip and a roll at once
+    assert name_turn(-150, 10, 140) == "laser flip"  # a front flip and a roll
     assert name_turn(180, -200, 60) == "inverted yaw spin"  # a back flip and a yaw spin
     assert name_turn(500, 10, 120) == "double back flip"  # a little roll is not a combo
 
@@ -117,7 +117,7 @@ def test_roll_with_yaw_is_no_combo_of_its_own() -> None:
     from fpvedit.tricks import TrickConfig, _combo
 
     assert _combo(300, 250, ("roll", "yaw spin"), TrickConfig()) is None
-    assert _combo(400, 180, ("back flip", "roll"), TrickConfig()) == "rodeo flip"
+    assert _combo(400, 180, ("back flip", "roll"), TrickConfig()) == "laser flip"
     assert name_turn(0, 300, 250) != "makita flip"
 
 

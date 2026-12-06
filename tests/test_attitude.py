@@ -345,3 +345,12 @@ def test_a_makita_flip_moment_is_renamed_though_gravity_could_not_settle_its_ang
     assert named_by(moment, found).trick == "makita flip"
     flat = Attitude(TILT, (dataclasses.replace(turn, side_yaw=0.0),))
     assert named_by(moment, flat).trick == "yaw spin"  # unchecked and not on its side
+
+
+def test_a_turn_on_all_three_axes_at_once_is_a_rodeo_flip() -> None:
+    tilted = Attitude(0.0, ())
+    third = 1 / math.sqrt(3)
+    assert name_measured(checked((third, third, third), 360, 1), tilted) == "rodeo flip"
+    # Two axes only: a flip and a roll at once is a laser flip.
+    half = 1 / math.sqrt(2)
+    assert name_measured(checked((-half, 0.0, half), 360, 1), tilted) == "laser flip"

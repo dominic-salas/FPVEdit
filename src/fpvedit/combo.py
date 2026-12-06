@@ -61,6 +61,7 @@ FIXED_POINTS = {
 STYLE_BONUS = {
     "rodeo flip": 1.6,
     "hurricane flip": 1.6,
+    "laser flip": 1.6,
     "makita flip": 1.6,
     "inverted yaw spin": 1.6,
     "corkscrew": 1.3,

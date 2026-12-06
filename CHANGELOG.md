@@ -15,6 +15,12 @@
   the trick. Now, with the gravity model, the app reads which way is down just before a
   turn and follows it through: a yaw spin of 270 degrees or more on the quad's side is a
   makita flip. Without the gravity model no turn is called a makita flip.
+- **Combo names match what pilots call them.** A flip and a roll in one turn is now a
+  laser flip (it was called a rodeo or hurricane flip). With the gravity model, a turn on
+  pitch, roll and yaw at once is a rodeo flip. A hurricane flip (a roll, then a roll with a
+  yaw spin) is no longer given to a single turn. The trick descriptions were corrected by
+  a pilot against the trick dictionary's clips: taps are with the bottom of the quad, and
+  a trippy spin is a reverse orbit.
 - **Analog, HDZero and action-camera recordings.** FPVEdit now tells which kind each recording
   is (analog goggles, HDZero digital goggles or an action camera such as a RunCam Thumb 2) from
   its size, frame rate, the maker named in the file, a `.gcsv` file beside it and its picture,
