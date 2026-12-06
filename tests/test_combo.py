@@ -31,14 +31,11 @@ from fpvedit.combo import (
     word_for,
 )
 from fpvedit.overlay import (
-    CHAIN_EM,
-    CHAIN_SIZES,
     OverlayConfig,
     _time,
     ass_filter,
     ass_for_segments,
     ass_script,
-    fit_chain,
 )
 from fpvedit.rating import ClipSignals
 from media_fixtures import ffmpeg_available
@@ -167,20 +164,22 @@ def test_streak_word_follows_the_points(points: int, word: str) -> None:
     assert word_for(points, _tricks("back flip", "roll"))[0] == word
 
 
-def test_tier_colours_are_one_warm_ramp() -> None:
+def test_tier_colours_sweep_from_cool_to_hot() -> None:
     from fpvedit.combo import TIER_COLOURS
 
-    def hue_and_value(rgb: str) -> tuple[float, float]:
+    def hue(rgb: str) -> float:
         import colorsys
 
         r, g, b = (int(rgb[i : i + 2], 16) / 255 for i in (0, 2, 4))
-        h, _, v = colorsys.rgb_to_hsv(r, g, b)
-        return (h * 360 + 180) % 360 - 180, v  # reds near 0, either side
+        return colorsys.rgb_to_hsv(r, g, b)[0] * 360
 
-    hues = [hue_and_value(c)[0] for c in TIER_COLOURS]
-    # Every tier is a warm colour between deep red and gold, and they run gold to red.
-    assert all(-25 <= h <= 50 for h in hues)
-    assert hues == sorted(hues, reverse=True)
+    # Read round the wheel from cyan: blue, violet, magenta, then orange and gold.
+    hues = [(hue(c) - 180) % 360 for c in TIER_COLOURS]
+    assert hues == sorted(hues)
+    # Neighbouring tiers stay close, so the colours that follow each other go together,
+    # and the whole sweep spans most of the wheel, so the streak visibly changes colour.
+    assert all(b - a <= 80 for a, b in itertools.pairwise(hues))
+    assert hues[-1] - hues[0] >= 180
 
 
 def test_one_smooth_rotation_is_clean_and_a_stalled_one_is_not() -> None:
@@ -367,17 +366,24 @@ def test_a_long_chain_shows_its_end() -> None:
     assert short.endswith("Close pass")
 
 
-def test_a_long_tally_shrinks_then_wraps() -> None:
-    largest, smallest = CHAIN_SIZES
-    assert fit_chain("Back flip 250", 1000) == (largest, "Back flip 250")
-    size, text = fit_chain("Back flip 250 + Roll 250 + Yaw spin 250", 1100)
-    assert smallest <= size < largest and r"\N" not in text
-    long = " + ".join(f"Trick number {i} 250" for i in range(12))
-    size, text = fit_chain(long, 1000)
-    assert size == smallest
-    lines = text.split(r"\N")
-    assert len(lines) > 1
-    assert all(len(line) * CHAIN_EM * smallest <= 1000 for line in lines)
+def test_the_panel_lists_the_last_tricks_newest_first() -> None:
+    from fpvedit.overlay import PANEL_ROWS
+
+    run = _run(BIGGER)
+    script = ass_script(run)
+    last = run.combos[0].tricks[-1].end
+    rows = [
+        line
+        for line in script.splitlines()
+        if line.startswith("Dialogue:")
+        and ",Row," in line
+        and "\\p1" not in line  # the glass and banner behind them
+        and line.split(",")[1] == _time(last)
+    ]
+    names = [re.sub(r"{[^}]*}", "", line.split(",,0,0,0,,")[1]).split("  +")[0] for line in rows]
+    names = [n for n in names if n]
+    expected = [t.name.upper() for t in run.combos[0].tricks[-PANEL_ROWS:]][::-1]
+    assert names == expected
 
 
 def test_everything_is_drawn_inside_a_4_3_picture() -> None:
@@ -385,8 +391,13 @@ def test_everything_is_drawn_inside_a_4_3_picture() -> None:
     config = OverlayConfig(width=1920, height=1080, area=(240, 0, 1440, 1080))
     script = ass_script(run, config=config)
     xs = [int(x) for x in re.findall(r"\\pos\((\d+),", script)]
+    xs += [int(x) for x in re.findall(r"\\move\(-?\d+,\d+,(\d+),", script)]
     assert xs and all(240 <= x <= 240 + 1440 for x in xs)
-    assert any(x == 240 + 1440 - 40 for x in xs)  # the corner is the picture's corner
+    assert any(x == 240 + 40 for x in xs)  # the panel hugs the picture's left edge
+    # Whatever slides in from outside the picture is clipped to it.
+    assert all(
+        r"\clip(240,0,1680,1080)" in line for line in script.splitlines() if "\\move(" in line
+    )
 
 
 def _run(*combos: tuple[str, ...], gap: float = 10.0) -> ComboRun:
@@ -412,17 +423,26 @@ def test_the_points_show_the_capped_multiplier() -> None:
     assert f"  x{MAX_MULTIPLIER}" in script
 
 
-def test_the_streak_word_changes_in_the_corner_as_tricks_land() -> None:
+def test_the_streak_word_changes_on_the_banner_as_tricks_land() -> None:
     run = _run(BIGGER)
     script = ass_script(run)
-    corner = [line for line in script.splitlines() if r"\an9" in line]
+    banner = [line for line in script.splitlines() if ",Banner," in line]
     words = [
         w
         for w in ("GOOD", "GREAT", "AWESOME", "PERFECT", "INSANE", "UNREAL")
-        if any(line.endswith("}" + w) for line in corner)
+        if any(line.endswith("}" + w) for line in banner)
     ]
     assert len(words) >= 4  # it climbs through the tiers trick by trick
     assert run.combos[0].word == "UNREAL"
+
+
+def test_a_lone_trick_gets_no_banner_until_it_says_so() -> None:
+    run = _run(("trippy spin",))
+    script = ass_script(run)
+    banner = [line for line in script.splitlines() if ",Banner," in line]
+    assert banner and all(line.endswith("}JUST ONE") for line in banner)
+    landed = _time(run.combos[0].tricks[0].end)
+    assert not any(line.split(",")[1] == landed for line in banner)
 
 
 def test_a_lone_trick_says_so_in_grey() -> None:
@@ -541,17 +561,15 @@ def test_bigger_streaks_land_with_bigger_bursts() -> None:
 
 def test_the_overlay_uses_one_palette_and_no_diamonds() -> None:
     from fpvedit.combo import BAIL_COLOUR, LONE_COLOUR, TIER_COLOURS
-    from fpvedit.overlay import GOLD, INK, _colour, _deep
+    from fpvedit.overlay import GOLD, INK, PANEL, TINT, _colour, _mix
 
     script = ass_script(_run(("roll",), ("back flip", "roll"), BIGGER))
     allowed = {
         _colour(c).upper() for c in (*TIER_COLOURS, GOLD, INK, LONE_COLOUR, BAIL_COLOUR, "FFFFFF")
     }
-    # The block under each word is the same colour, darker.
+    # The panel's glass is tinted with the streak's colour.
     allowed |= {
-        _colour(_deep(c, share)).upper()
-        for c in (*TIER_COLOURS, LONE_COLOUR)
-        for share in (0.45, 0.3)
+        _colour(_mix(PANEL, c, TINT)).upper() for c in (*TIER_COLOURS, LONE_COLOUR, BAIL_COLOUR)
     }
     used = {f"&H00{m.upper()}" for m in re.findall(r"\\[13]c&H00([0-9A-Fa-f]{6})", script)}
     used |= {m.upper() for m in re.findall(r"\\[13]c(&H[0-9A-Fa-f]{8})", script)}

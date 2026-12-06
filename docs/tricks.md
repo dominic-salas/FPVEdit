@@ -163,18 +163,22 @@ so a roll the pilot finishes after a pause is one roll.
 - **The multiplier counts different tricks**, up to 10. A combo's points are what its
   tricks added times the multiplier, so one trick on its own is worth just its points, and
   a hard trick, an easy one and a medium one beat the same hard trick three times.
-- **The streak word** in the top right climbs as each trick lands: GOOD, GREAT (600),
-  AWESOME (1,500), PERFECT (4,000), INSANE (10,000) and UNREAL (25,000). Until a combo has
-  two different tricks it says JUST ONE or SAME TRICK, in grey.
+- **The panel** runs down the picture's left side. The flight score sits at the top left.
+  Lower down, a banner in the streak's colour carries the streak word, which climbs as
+  each trick lands: GOOD, GREAT (600), AWESOME (1,500), PERFECT (4,000), INSANE (10,000)
+  and UNREAL (25,000). Under it, on glass tinted the same colour, are the combo's points
+  and multiplier and its last four tricks with what each added, newest on top. Until a
+  combo has two different tricks there is no banner, and when it ends it says JUST ONE or
+  SAME TRICK, in grey.
 - **Effects grow with the streak.** Each kind of trick lands with its own burst (an arc
   for flips, a spinning ring for rolls, side streaks for yaw spins, a loop, a tick-tock, a
   spiral for trippy spins and tornado dives, an S for split-Ss), bigger at higher tiers.
   A new tier washes the picture with its colour, and from PERFECT the picture's edges
   burn with a shimmering heat glow (made by FFmpeg from moving noise), hotter at INSANE
-  and UNREAL. Colours come from one warm ramp, pale gold through orange to deep red.
+  and UNREAL. The tier colours sweep from cyan through blue, violet and magenta to
+  orange and gold, so the streak visibly heats up.
 - **The words** use the squared, extended lettering of popular HD goggle OSD fonts,
-  leaning forward (Saira at its widest, ExtraBold italic), each with a dark outline on a
-  hard block of the streak's colour.
+  leaning forward (Saira at its widest, ExtraBold italic), with a dark outline.
 
 ## Teaching the names
 

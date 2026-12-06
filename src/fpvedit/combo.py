@@ -118,11 +118,12 @@ TIERS = (
 LONE = "JUST ONE"
 SAME = "SAME TRICK"
 BAIL = "BAIL!"
-# One warm ramp, pale gold to deep red, so colours that follow each other always belong
-# together (RRGGBB): the lone trick's grey, then one colour per tier, then a bail.
-LONE_COLOUR = "BDB6AE"
-TIER_COLOURS = ("FFE29A", "FFC23D", "FF9A1F", "FF6A13", "F23A1D", "E0123F")
-BAIL_COLOUR = "8E8A86"
+# One sweep round the colour wheel, cool cyan through blue, violet and magenta to hot
+# orange and gold, so neighbouring tiers always go together and the streak visibly heats
+# up (RRGGBB): the lone trick's grey, then one colour per tier, then a bail.
+LONE_COLOUR = "B9B7CC"
+TIER_COLOURS = ("38D9FF", "4F8BFF", "9B5CFF", "FF3FA4", "FF6B2C", "FFD23F")
+BAIL_COLOUR = "8A8799"
 
 
 @dataclass(frozen=True)

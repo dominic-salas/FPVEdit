@@ -1,23 +1,24 @@
 """The combo score drawn over a flight: an ASS subtitle script that FFmpeg's ``ass`` filter
 (libass, in the bundled FFmpeg) burns into the picture, so no new dependency.
 
-The layout follows skateboarding games. Along the bottom, a trick's name pops in as it
-lands, above the combo's running points and multiplier ("1,370  x5") and the chain of
-tricks with what each added ("Back flip 100 + Roll 110 + Back flip 75"). In the top
-right, the flight score and under it the streak word (GOOD, GREAT, AWESOME, PERFECT,
-INSANE, UNREAL), which changes as each trick lands. When a combo ends its final word and
-points show there and fade, and the score counts up. A lone trick says JUST ONE in grey.
+Everything sits in one panel down the picture's left side, like a sports broadcast's
+graphics: the flight score at the top left, and lower down a banner in the streak's colour
+with the streak word (GOOD, GREAT, AWESOME, PERFECT, INSANE, UNREAL), which slides in and
+changes as each trick lands; under it on tinted glass the combo's running points and
+multiplier ("1,370  x5") and its last few tricks with what each added, newest on top. When
+a combo ends, the banner shows its final word over its points, then fades, and the score
+counts up. A lone trick gets no banner until it ends and says JUST ONE in grey.
 
-Everything uses one warm ramp, pale gold through orange to deep red, so the colours that
-follow each other always go together. Each trick lands with its own burst of embers
-(an arc for flips, a spinning ring for rolls, side streaks for yaw spins, a loop, a
-spiral...), bigger the higher the streak; a new tier washes the picture with its colour,
-and from PERFECT up the picture's edges burn with a shimmering heat glow (`heat_filter`).
-Words use a squared, extended italic like HD goggle OSD fonts, made loud with a hard
-coloured block and outline. The placement is seeded, so the same flight always draws
-the same overlay. The script is drawn on the recording's own picture before it is
-scaled (`render.build_filter_graph`), so the text stays inside a 4:3 picture and is as
-soft as the footage around it.
+The tiers sweep round the colour wheel, cyan through blue, violet and magenta to orange
+and gold, so neighbouring colours always go together and the streak visibly heats up.
+Each trick lands with its own burst of embers below the middle of the picture (an arc
+for flips, a spinning ring for rolls, side streaks for yaw spins, a loop, a spiral...),
+bigger the higher the streak; a new tier washes the picture with its colour, and from
+PERFECT up the picture's edges burn with a shimmering heat glow (`heat_filter`). Words use
+a squared, extended italic like HD goggle OSD fonts. The placement is seeded, so the same
+flight always draws the same overlay. The script is drawn on the recording's own picture
+before it is scaled (`render.build_filter_graph`), so the panel stays inside a 4:3
+picture and is as soft as the footage around it.
 """
 
 from __future__ import annotations
@@ -31,9 +32,9 @@ from pathlib import Path
 from fpvedit.combo import (
     BAIL_COLOUR,
     LONE_COLOUR,
-    TIER_COLOURS,
     Combo,
     ComboRun,
+    Trick,
     combo_points,
     multiplier_of,
     repeat_values,
@@ -105,19 +106,23 @@ def _points(value: int) -> str:
 STYLES = (
     (
         "Trick",
-        "76,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,5,0,2,40,40,40,1",
+        "76,&H00FFFFFF,&H00FFFFFF,&H00240E12,&H80240E12,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1",
     ),
     (
-        "Combo",
-        "64,&H0035E1FF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,5,0,2,40,40,40,1",
+        "Banner",
+        "62,&H00FFFFFF,&H00FFFFFF,&H00240E12,&H80240E12,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1",
     ),
     (
-        "Chain",
-        "42,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,4,2,8,40,40,40,1",
+        "Points",
+        "72,&H00FFFFFF,&H00FFFFFF,&H00240E12,&H80240E12,0,0,0,0,100,100,0,0,1,4,2,7,0,0,0,1",
     ),
     (
-        "Total",
-        "50,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,0,0,0,0,100,100,0,0,1,4,2,9,50,50,40,1",
+        "Row",
+        "44,&H00FFFFFF,&H00FFFFFF,&H00240E12,&H80240E12,0,0,0,0,100,100,0,0,1,3,1,7,0,0,0,1",
+    ),
+    (
+        "Score",
+        "46,&H00FFFFFF,&H00FFFFFF,&H00240E12,&H80240E12,0,0,0,0,100,100,0,0,1,3,1,7,0,0,0,1",
     ),
 )
 STYLE_FIELDS = ", ".join(
@@ -163,11 +168,22 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
 SOFT = r"\blur0.7"  # as soft as the footage, not crisper than it
-CHAIN_EM = 0.72  # how wide one letter of the chain is on average, in font sizes
-CHAIN_SIZES = (42, 32)  # the chain's largest and smallest font size
-CHAIN_TRICKS = 3  # the chain shows the last this many tricks
-INK = "1A0E08"  # the outline round every word: a warm near-black
-GOLD = "FFE29A"  # the flight total
+INK = "120E24"  # the outline round every word and the banner's word: a deep indigo
+PANEL = "14122E"  # the dark glass behind the panel
+PANEL_ALPHA = 0x28  # how see-through it is (0 solid, 255 clear)
+TINT = 0.25  # how much of the streak's colour tints the glass
+GOLD = "FFD23F"  # the flight total
+PAD = 40  # the panel's words start this far in from the picture's left edge
+BANNER_W = 600  # the banner's and panel's width
+BANNER_H = 84
+BANNER_LEAN = 28  # the banner's right end leans forward like the lettering
+BANNER_SIZE = 62  # the banner word's font size, a little bigger each tier
+POINTS_H = 84  # the combo points' line
+ROW_H = 54  # one trick's line
+PANEL_ROWS = 4  # the panel lists the last this many tricks
+STRIPE = 8  # the coloured stripe down the panel's left edge
+SLIDE_MS = 150  # how long things take to slide in
+SCORE_LAYER = 12
 HEAT_TIER = 3  # the picture burns at the edges from this tier (PERFECT) up
 HEAT_SCALE = 8  # the heat is worked out on a frame this many times smaller
 EMBER_K = 0.5523  # bezier handle for a circle
@@ -180,30 +196,6 @@ class Event:
     end: float
     style: str
     text: str
-
-
-def fit_chain(chain: str, width: float) -> tuple[int, str]:
-    """The font size and text (lines split by ``\\N``) for a chain ``width`` wide: one
-    line, shrinking down to the smallest size, then more lines at that size."""
-    largest, smallest = CHAIN_SIZES
-    size = min(largest, int(width / (CHAIN_EM * max(1, len(chain)))))
-    if size >= smallest:
-        return size, _escape(chain)
-    letters = max(1, int(width / (CHAIN_EM * smallest)))
-    lines: list[str] = []
-    for part in chain.split(" + "):
-        if lines and len(lines[-1]) + 3 + len(part) <= letters:
-            lines[-1] += " + " + part
-        else:
-            lines.append(part if not lines else "+ " + part)
-    return smallest, r"\N".join(_escape(line) for line in lines)
-
-
-def _layout(config: OverlayConfig) -> tuple[int, int, int, int]:
-    """Where things go: the middle, the chain's top, the points' and the name's bottoms."""
-    x, y, width, height = config.box
-    chain = y + round(height * 0.875)
-    return x + width // 2, chain, chain - 8, chain - 84
 
 
 def _clip(config: OverlayConfig) -> str:
@@ -504,103 +496,163 @@ def _flash(at: float, colour: str, strength: int, config: OverlayConfig) -> Even
 
 
 def _shake(multiplier: int) -> str:
-    """The points line shakes harder the higher the multiplier."""
+    """The points shake harder the higher the multiplier."""
     if multiplier < 3:
         return ""
-    angle = min(8, multiplier - 1)
+    angle = min(6, multiplier - 1)
     steps = ((0, angle), (50, -angle), (100, angle / 2), (150, 0))
     return "".join(rf"\t({t},{t + 50},\frz{a:g})" for t, a in steps)
 
 
-def _corner_at(config: OverlayConfig, line: int = 0) -> tuple[int, int]:
-    """Where text in the picture's top right corner goes, ``line`` lines down."""
-    x, y, width, _ = config.box
-    return x + width - 40, y + 30 + 80 * line
+@dataclass(frozen=True)
+class Panel:
+    """Where the left-hand panel's parts go, in the script's own pixels."""
+
+    left: int  # the picture's left edge: the banner and the panel start here
+    text: int  # where the words start
+    width: int  # the banner's and the panel's width
+    score: int  # the flight score's top
+    banner: int  # the banner's top
+    points: int  # the combo points' top
+    rows: int  # the first trick row's top
 
 
-def _corner(config: OverlayConfig, line: int = 0) -> str:
-    """Tags that put text in the picture's top right corner, ``line`` lines down."""
-    x, y = _corner_at(config, line)
-    return rf"\an9\pos({x},{y}){SOFT}"
+def _panel_at(config: OverlayConfig) -> Panel:
+    x, y, width, height = config.box
+    top = y + round(height * 0.40)
+    return Panel(
+        left=x,
+        text=x + PAD,
+        width=min(BANNER_W, width - 2 * PAD),
+        score=y + 26,
+        banner=top,
+        points=top + BANNER_H + 10,
+        rows=top + BANNER_H + 10 + POINTS_H,
+    )
 
 
-def _deep(rgb: str, share: float = 0.45) -> str:
-    """``rgb`` darkened to ``share`` of its brightness, for the block under a word."""
-    return "".join(f"{round(int(rgb[i : i + 2], 16) * share):02X}" for i in (0, 2, 4))
+def _mix(rgb: str, other: str, share: float) -> str:
+    """``rgb`` with ``share`` of ``other`` mixed in."""
+    return "".join(
+        f"{round(int(rgb[i : i + 2], 16) * (1 - share) + int(other[i : i + 2], 16) * share):02X}"
+        for i in (0, 2, 4)
+    )
 
 
-def _loud(
-    layer: int,
+def _box(width: float, height: float, lean: float = 0.0) -> str:
+    """An ASS drawing of a box ``width`` x ``height``, its right side leaning by ``lean``."""
+    return f"m 0 0 l {width:g} 0 l {width - lean:g} {height:g} l 0 {height:g}"
+
+
+def _slide(panel: Panel, y: int, shift: int, config: OverlayConfig, at_x: int | None = None) -> str:
+    """Tags that slide something in from the picture's left edge to (``at_x``, ``y``)."""
+    x = panel.left if at_x is None else at_x
+    return rf"\move({x - shift},{y},{x},{y},0,{SLIDE_MS}){_clip(config)}"
+
+
+def _panel(
     span: tuple[float, float],
-    style: str,
-    place: tuple[int, int, int],
-    tags: str,
-    text: str,
-    colour: str,
-    tier: int,
+    landed: Sequence[Trick],
+    head: tuple[str, str, int],
+    points: str,
+    multiplier: int,
+    news: bool,
+    config: OverlayConfig,
+    bailed: bool = False,
 ) -> list[Event]:
-    """A word made loud, so a plain OSD-style font still hits hard: a white face with a
-    dark outline and a hard block of the streak's colour behind it (deeper and further
-    out the higher the tier), no soft glow, and from PERFECT up a split-colour shake
-    as it lands.
-    ``place`` is (alignment, x, y); ``tags`` the word's own animation."""
+    """The panel down the picture's left side, for ``span``: the streak's banner (``head``
+    is its word, colour and tier; no banner below tier 0), the combo's points and
+    multiplier, and the last few tricks with what each added, newest on top. With
+    ``news`` the newest trick slides in and the points bump, as it lands."""
     start, until = span
-    align, x, y = place
-    level = max(0, tier)
-    depth = 5 + 2 * level
-    at = rf"\an{align}\pos({x},{y}){SOFT}"
-    under = rf"\an{align}\pos({x + depth},{y + depth})"
-    events = [
+    word, colour, tier = head
+    panel = _panel_at(config)
+    events: list[Event] = []
+    shown = list(zip(landed, repeat_values(landed), strict=True))[-PANEL_ROWS:][::-1]
+    bottom = panel.rows + ROW_H * len(shown) + 12
+    accent = _colour(colour if tier >= 0 or word else LONE_COLOUR)
+    # The dark glass behind the points and the rows, with a stripe of the streak's colour.
+    glass = (
+        rf"{{\an7\pos({panel.left},{panel.points - 6}){_clip(config)}\bord0\shad0"
+        rf"\1c{_colour(_mix(PANEL, colour, TINT))}\1a&H{PANEL_ALPHA:02X}&\p1}}"
+        + _box(panel.width - BANNER_LEAN, bottom - panel.points + 6)
+    )
+    stripe = (
+        rf"{{\an7\pos({panel.left},{panel.points - 6}){_clip(config)}\bord0\shad0\1c{accent}\p1}}"
+        + _box(STRIPE, bottom - panel.points + 6)
+    )
+    events += [Event(2, start, until, "Row", glass), Event(3, start, until, "Row", stripe)]
+    if word:
+        # The banner: a block of the streak's colour with the word in dark ink on it.
+        fill = _colour(colour)
+        enter = _slide(panel, panel.banner, panel.width, config) if news else ""
+        pos = "" if enter else rf"\pos({panel.left},{panel.banner}){_clip(config)}"
+        events.append(
+            Event(
+                3,
+                start,
+                until,
+                "Row",
+                rf"{{\an7{pos}{enter}\bord0\shad0\1c{fill}\p1}}"
+                + _box(panel.width, BANNER_H, BANNER_LEAN),
+            )
+        )
+        mid = panel.banner + BANNER_H // 2
+        size = BANNER_SIZE + 2 * max(0, tier)
+        text_enter = _slide(panel, mid, panel.width, config, panel.text) if news else ""
+        text_pos = "" if text_enter else rf"\pos({panel.text},{mid})"
+        events.append(
+            Event(
+                4,
+                start,
+                until,
+                "Banner",
+                rf"{{\an4{text_pos}{text_enter}\fs{size}\1c{_colour(INK)}}}{word}",
+            )
+        )
+    # The combo's points and its multiplier.
+    bump = r"\fscx84\fscy84\t(0,110,\fscx110\fscy110)\t(110,200,\fscx100\fscy100)" if news else ""
+    if news:
+        bump += _shake(multiplier)
+    grey = rf"\1c{_colour(BAIL_COLOUR)}\s1" if bailed else ""
+    events.append(
         Event(
-            layer,
+            4,
             start,
             until,
-            style,
-            rf"{{{under}{tags}\1c{_colour(_deep(colour))}\3c{_colour(_deep(colour, 0.3))}"
-            rf"\bord5}}{text}",
-        ),
-        Event(layer + 1, start, until, style, rf"{{{at}{tags}\3c{_colour(INK)}}}{text}"),
-    ]
-    if tier >= HEAT_TIER:
-        for shift, tint in ((-10, GOLD), (10, TIER_COLOURS[-1])):
-            ghost = (
-                rf"{{\an{align}\pos({x + shift},{y})\bord0\1c{_colour(tint)}\1a&H40&"
-                r"\t(0,80,\1a&HA0&)\t(80,160,\1a&H50&)\t(160,260,\1a&HFF&)}"
+            "Points",
+            rf"{{\an7\pos({panel.text},{panel.points}){SOFT}{bump}{grey}}}{points}"
+            rf"{{\1c{accent}}}  x{multiplier}",
+        )
+    )
+    # The tricks, newest on top; older ones dimmer.
+    for k, (trick, value) in enumerate(shown):
+        y = panel.rows + ROW_H * k
+        fade = rf"\1a&H{min(0x90, 0x38 * k):02X}&"
+        name = _escape(title(trick.name).upper())
+        enter = _slide(panel, y, 80, config, panel.text) if news and k == 0 else ""
+        pos = "" if enter else rf"\pos({panel.text},{y})"
+        tint = _colour(BAIL_COLOUR) if bailed else "&HFFFFFF&"
+        strike = r"\s1" if bailed else ""
+        events.append(
+            Event(
+                4,
+                start,
+                until,
+                "Row",
+                rf"{{\an7{pos}{enter}{SOFT}{fade}\1c{tint}{strike}}}{name}"
+                rf"{{\1c{accent}}}  +{_points(value)}",
             )
-            events.append(Event(layer + 2, start, min(start + 0.26, until), style, ghost + text))
+        )
     return events
 
 
-def _streak_word(
-    at: float,
-    until: float,
-    tier: int,
-    up: bool,
-    word_colour: tuple[str, str],
-    total: bool,
-    config: OverlayConfig,
-) -> list[Event]:
-    """The streak word in the top right as a trick lands, from the second trick on: it
-    punches in, harder when the streak just went up a tier."""
-    word, colour = word_colour
-    if tier < 0:
-        return []  # a lone trick so far: no streak yet
-    x, y = _corner_at(config, 1 if total else 0)
-    size = 56 + 5 * tier
-    punch = 150 if up else 118
-    tags = (
-        rf"\fs{size}\1c{_colour(colour)}"
-        rf"\fscx60\fscy60\t(0,90,\fscx{punch}\fscy{punch})\t(90,200,\fscx100\fscy100)"
-    )
-    return _loud(4, (at, until), "Total", (9, x, y), tags, word, colour, tier)
-
-
-def _combo_events(combo: Combo, total: bool, config: OverlayConfig) -> list[Event]:
+def _combo_events(combo: Combo, config: OverlayConfig) -> list[Event]:
     events: list[Event] = []
     tricks = combo.tricks
-    middle, chain_y, points_y, name_y = _layout(config)
-    width = config.box[2] - 120
-    over = combo.end + config.tally_hold_s
+    x, y, width, height = config.box
+    burst_at = (x + width // 2, y + round(height * 0.62))
+    over = combo.end + config.result_delay_s
     before = -2
     fire_from: tuple[float, int] | None = None
     for k, trick in enumerate(tricks):
@@ -612,120 +664,93 @@ def _combo_events(combo: Combo, total: bool, config: OverlayConfig) -> list[Even
         tier = tier_of(so_far, landed)
         word, colour = word_for(so_far, landed)
         up = tier > before and tier >= 0
-        # The name pops in as the trick lands, white on a block in the streak's colour.
-        name = _escape(title(trick.name).upper())
-        until = min(start + config.name_hold_s, end)
-        grow = 100 + 6 * max(0, tier)
-        pop = (
-            r"\fscx30\fscy30"
-            rf"\t(0,100,\fscx{grow + 20}\fscy{grow + 20})\t(100,200,\fscx{grow}\fscy{grow})"
-            r"\fad(0,200)"
-        )
-        loud = colour if tier >= 0 else LONE_COLOUR
-        events.extend(_loud(1, (start, until), "Trick", (2, middle, name_y), pop, name, loud, tier))
-        events.extend(_landing(start, trick.name, tier, (middle, name_y), colour, config))
+        head = (word if tier >= 0 else "", colour, tier)
+        running = _points(sum(repeat_values(landed)))
+        events += _panel((start, end), landed, head, running, multiplier_of(landed), True, config)
+        events += _landing(start, trick.name, tier, burst_at, colour, config)
         if up and tier >= 1:
             events.append(_flash(start, colour, tier, config))
-        # The streak word in the corner, changing as each trick lands.
-        # The last word gives way to the combo's result.
-        word_end = combo.end + config.result_delay_s if last else end
-        events.extend(_streak_word(start, word_end, tier, up, (word, colour), total, config))
         if tier >= HEAT_TIER and fire_from is None:
             fire_from = (start, tier)
         elif fire_from is not None and tier > fire_from[1]:
             events.append(Event(0, fire_from[0], start, "Heat", str(fire_from[1])))
             fire_from = (start, tier)
         before = tier
-        # The running points and the chain, growing as each trick lands.
-        multiplier = multiplier_of(landed)
-        running = f"{_points(sum(repeat_values(landed)))}  x{multiplier}"
-        fill = _colour(colour if tier >= 0 else "FFFFFF")
-        place = rf"\pos({middle},{points_y}){SOFT}\1c{fill}\3c{_colour(INK)}"
-        if last and combo.bailed:
-            # It shows as it was, then shakes, goes grey and is struck out.
-            bail = combo.end + 0.3
-            events.append(Event(4, start, bail, "Combo", rf"{{{place}}}" + running))
-            shake = "".join(
-                rf"\t({t},{t + 40},\frz{a})" for t, a in ((0, 5), (40, -5), (80, 3), (120, 0))
-            )
-            grey = rf"{{{place}\s1\1c{_colour(BAIL_COLOUR)}{shake}\fad(0,400)}}"
-            events.append(Event(4, bail, end, "Combo", grey + running))
-        else:
-            fade = r"\fad(0,400)" if last else ""
-            bump = r"\fscx80\fscy80\t(0,110,\fscx112\fscy112)\t(110,200,\fscx100\fscy100)"
-            bump += _shake(multiplier)
-            events.append(Event(4, start, end, "Combo", rf"{{{place}{bump}{fade}}}" + running))
-        shown = Combo(landed[-CHAIN_TRICKS:], 0, "", "").chain
-        if len(landed) > CHAIN_TRICKS:
-            shown = "... + " + shown
-        size, chain = fit_chain(shown.upper(), width)
-        fade = r"\fad(0,400)" if last else ""
-        tag = rf"{{\an8\pos({middle},{chain_y}){SOFT}\fs{size}\3c{_colour(INK)}{fade}}}"
-        events.append(Event(4, start, end, "Chain", tag + chain))
     if fire_from is not None and not combo.bailed:
-        events.append(Event(0, fire_from[0], over, "Heat", str(fire_from[1])))
+        events.append(Event(0, fire_from[0], over + config.tally_hold_s, "Heat", str(fire_from[1])))
     return events
 
 
 def _result_events(
     combo: Combo, total_before: int, total: bool, until: float, config: OverlayConfig
 ) -> list[Event]:
-    """The streak's final word and points in the corner, fading, and the flight total
-    counting up."""
-    events: list[Event] = []
+    """The combo's final word on the banner and its points, held then faded out, and the
+    flight score counting up."""
     start = combo.end + config.result_delay_s
     end = min(start + config.result_hold_s, until)
-    colour = _colour(combo.colour)
-    line = 1 if total else 0
-    small = r"\fs64" if len(combo.tricks) < 2 or combo.bailed else r"\fs96"
-    result = (
-        rf"{{{_corner(config, line)}{small}\fad(0,1600)\1c{colour}\3c{_colour(INK)}}}"
-        rf"{combo.word}{{\fs52\1c&HFFFFFF&}}  +{_points(combo.points)}"
-    )
-    events.append(Event(5, start, end, "Total", result))
+    events: list[Event] = []
+    if end > start:
+        tier = tier_of(combo.points, combo.tricks)
+        head = (combo.word, combo.colour, tier)
+        panel = _panel(
+            (start, end),
+            combo.tricks,
+            head,
+            "+" + _points(combo.points),
+            multiplier_of(combo.tricks),
+            False,
+            config,
+            combo.bailed,
+        )
+        for event in panel:
+            text = event.text.replace(r"\an", r"\fad(0,500)\an", 1)
+            events.append(Event(event.layer + 5, event.start, event.end, event.style, text))
     if not total:
         return events
     steps = max(1, config.count_steps)
-    gold = _colour(GOLD)
+    panel_at = _panel_at(config)
     for k in range(steps):
         a = start + k * 0.5 / steps
         b = start + (k + 1) * 0.5 / steps if k + 1 < steps else math.inf
         value = total_before + round(combo.points * (k + 1) / steps)
-        pulse = rf"\1c{gold}\t(0,300,\1c&HFFFFFF&)" if k + 1 == steps else rf"\1c{gold}"
-        events.append(
-            Event(8, a, b, "Total", rf"{{{_corner(config)}{pulse}}}SCORE {_points(value)}")
+        pulse = (
+            rf"\1c{_colour(GOLD)}\t(0,300,\1c&HFFFFFF&)"
+            if k + 1 == steps
+            else rf"\1c{_colour(GOLD)}"
         )
+        events.append(Event(SCORE_LAYER, a, b, "Score", _score(panel_at, pulse, value)))
     return events
+
+
+def _score(panel: Panel, tags: str, value: int) -> str:
+    return rf"{{\an7\pos({panel.text},{panel.score}){SOFT}{tags}}}SCORE {_points(value)}"
 
 
 def flight_events(
     run: ComboRun, *, total: bool = True, config: OverlayConfig | None = None
 ) -> list[Event]:
     """Every overlay event of a flight, on its own timeline. With ``total``, the flight's
-    running score in the corner."""
+    running score in the top left."""
     config = config or OverlayConfig()
     events: list[Event] = []
     before = 0
     for k, combo in enumerate(run.combos):
-        # The result gives way to the next combo's streak word once that one starts.
-        following = (
-            run.combos[k + 1].tricks[1].end
-            if k + 1 < len(run.combos) and len(run.combos[k + 1].tricks) > 1
-            else math.inf
-        )
-        events.extend(_combo_events(combo, total, config))
+        # The result gives way to the next combo as soon as its first trick lands.
+        following = run.combos[k + 1].tricks[0].end if k + 1 < len(run.combos) else math.inf
+        events.extend(_combo_events(combo, config))
         events.extend(_result_events(combo, before, total, following, config))
         before += combo.points
     if not total:
         return events
     # Each new total holds until the next combo starts banking, the first from the start.
-    totals = [e for e in events if e.layer == 8]
-    others = [e for e in events if e.layer != 8]
+    totals = [e for e in events if e.layer == SCORE_LAYER]
+    others = [e for e in events if e.layer != SCORE_LAYER]
     first_bank = totals[0].start if totals else math.inf
-    held = [Event(8, -math.inf, first_bank, "Total", rf"{{{_corner(config)}}}SCORE 0")]
+    panel = _panel_at(config)
+    held = [Event(SCORE_LAYER, -math.inf, first_bank, "Score", _score(panel, "", 0))]
     for k, event in enumerate(totals):
         following = totals[k + 1].start if k + 1 < len(totals) else math.inf
-        held.append(Event(event.layer, event.start, min(event.end, following), "Total", event.text))
+        held.append(Event(event.layer, event.start, min(event.end, following), "Score", event.text))
     return others + held
 
 
