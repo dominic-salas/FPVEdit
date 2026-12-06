@@ -8,6 +8,42 @@
   Review, Rate and Pilot to Clips, and in okFPV the Edit, Pilot and AnaHD tabs to Home. Forward
   redoes the last Back until you go somewhere else. Both do nothing while work is running. Over
   the AnaHD window itself the click goes to AnaHD.
+- **Tricks from an action camera's gyro.** When a `.gcsv` gyro log (Gyroflow's format, as a
+  RunCam Thumb 2 writes it) sits beside a camera file, every turn is measured from the gyro
+  instead of the picture: a full flip reads 360 degrees instead of the 200-280 the picture
+  shows, and turns in the dark or in blur are no longer missed. The log is lined up with the
+  picture by itself (on two Thumb 2 flights the two matched at 0.92-0.97, offset about 40 ms)
+  and the command line says so; a goggle recording paired with that camera file takes the
+  same names. The flight itself (arming, crashes, dull stretches) is still found from the
+  picture. A tic-toc whose rocks mix in some pitch is now found too.
+- **Makita flips are named as what they are.** A makita flip is a yaw spin flown with the quad
+  on its side. It used to be named from a roll and a yaw mixed in one turn, which is not
+  the trick. Now, with the gravity model, the app reads which way is down just before a
+  turn and follows it through: a yaw spin of 270 degrees or more on the quad's side is a
+  makita flip. Without the gravity model no turn is called a makita flip.
+- **A trippy spin needs the camera looking up.** A trippy spin is a reverse orbit, the
+  quad's top to a tree or a pillar, so the camera looks up. Any slow, steady spin about
+  the lens used to be called one, so rolls over a field were named trippy spins. Now the
+  gravity model reads where the camera looked through the spin (from the picture's
+  lines, so indoors works too): up is a trippy spin, clearly down a tornado dive, and
+  about level keeps its roll or corkscrew name. Without the gravity model neither name
+  is given. Clips with a gyro log get the same reading. Saved combos are scored again.
+- **Gyro logs are trusted only where they reach.** Where a camera's gyro log starts late
+  or ends early, the turns there are read from the picture as on any clip, instead of
+  being scaled up as if the gyro had measured them. A log whose last line was cut off
+  (the camera lost power) keeps all its other readings.
+- **Unsure turns are not named as position tricks.** A turn the rules could only call a
+  plain flip takes the name of the closest dictionary turn, and that is now always a
+  turn's name (a back flip, a roll, a laser flip...), never a trick defined by where the
+  quad went, such as a huck or a Matty flip. A plain roll stays a roll. A "yes" given to
+  a rodeo, hurricane or makita flip before those names changed meaning no longer teaches
+  that name; names you picked yourself still do.
+- **Combo names match what pilots call them.** A flip and a roll in one turn is now a
+  laser flip (it was called a rodeo or hurricane flip). With the gravity model, a turn on
+  pitch, roll and yaw at once is a rodeo flip. A hurricane flip (a roll, then a roll with a
+  yaw spin) is no longer given to a single turn. The trick descriptions were corrected by
+  a pilot against the trick dictionary's clips: taps are with the bottom of the quad, and
+  a trippy spin is a reverse orbit.
 - **Analog, HDZero and action-camera recordings.** FPVEdit now tells which kind each recording
   is (analog goggles, HDZero digital goggles or an action camera such as a RunCam Thumb 2) from
   its size, frame rate, the maker named in the file, a `.gcsv` file beside it and its picture,

@@ -184,16 +184,28 @@ def test_measure_turns_renames_and_rates_the_flips_again(monkeypatch: pytest.Mon
     assert turns[0]["checked"] and turns[0]["whole"] == 1
 
 
+def looking(degrees: float) -> np.ndarray:
+    """ "Up" as seen by a camera looking ``degrees`` above the horizon (below if negative)."""
+    angle = math.radians(degrees)
+    return np.array([0.0, -math.cos(angle), math.sin(angle)])
+
+
 @pytest.mark.parametrize(
     ("up", "name"),
-    [(np.array([0.1, -0.97, -0.2]), "tornado dive"), (UP, "trippy spin")],
+    [
+        (looking(35.0), "trippy spin"),  # a reverse orbit: the camera looks up
+        (looking(-30.0), "tornado dive"),
+        (looking(0.0), "roll"),  # level: a roll over the ground keeps its name
+    ],
 )
-def test_a_slow_lens_spin_looking_down_is_a_tornado_dive(
+def test_a_slow_lens_spin_is_named_by_where_the_camera_looked(
     monkeypatch: pytest.MonkeyPatch, up: np.ndarray, name: str
 ) -> None:
-    plan = a_plan(np.zeros((int(6 * FPS), 3)))
-    spin = Moment(2.2, MomentKind.SPIN, 1.0, "trippy spin")
-    turn = Moment(2.42, MomentKind.FLIP, 3.0, "trippy spin")  # a turn inside the same spin
+    rotation = np.zeros((int(6 * FPS), 3))
+    rotation[int(1.0 * FPS) : int(4.0 * FPS)] = ROLL * 150.0  # 450 degrees over 3 s
+    plan = a_plan(rotation)
+    spin = Moment(2.2, MomentKind.SPIN, 1.0, "spin")
+    turn = Moment(2.42, MomentKind.FLIP, 3.0, "roll")  # a turn inside the same spin
     shot = dataclasses.replace(plan.shots[0], moments=(spin, turn))
     plan = dataclasses.replace(plan, shots=(shot,), candidates=(shot,))
     asked: list[float] = []
@@ -206,8 +218,20 @@ def test_a_slow_lens_spin_looking_down_is_a_tornado_dive(
 
     monkeypatch.setattr(attitude, "read_gravity_in_process", fake)
     measured = measure_turns(TOOLS, plan)
-    assert {1.7, 2.2, 2.7} <= set(asked)  # gravity is read through the spin
-    assert [m.name for m in measured.shots[0].moments] == [name, name]
+    assert len([t for t in asked if 1.0 <= t <= 4.0]) >= 5  # gravity is read through it
+    moments = measured.shots[0].moments
+    assert moments[1].name == name
+    assert moments[0].name == (name if name != "roll" else "spin")
+
+
+def test_a_slow_lens_spin_without_gravity_is_neither_a_trippy_spin_nor_a_tornado_dive() -> None:
+    rotation = np.zeros((int(6 * FPS), 3))
+    rotation[int(1.0 * FPS) : int(4.0 * FPS)] = ROLL * 150.0
+    found = Attitude(20.0, ())  # gravity read nowhere near the spin
+    assert attitude.spin_look(found, 1.0, 4.0) is None
+    assert attitude.spin_look(None, 1.0, 4.0) is None
+    level = dataclasses.replace(found, looks=((2.0, math.sin(math.radians(4.0))),))
+    assert attitude.spin_look(level, 1.0, 4.0) is None  # about level: a plain roll
 
 
 def test_without_the_gravity_model_names_stay_and_a_note_says_why() -> None:
@@ -260,3 +284,97 @@ def test_the_real_gravity_model_reads_a_level_and_a_rolled_picture() -> None:
     )  # fmt: skip
     rolled = np.array(model(np.asarray(turned, np.uint8))[0], dtype=np.float64)
     assert np.degrees(np.arccos(np.clip(after(ROLL, 30.0, level) @ rolled, -1, 1))) < 12
+
+
+TILT = math.degrees(0.3)  # the camera's up-tilt that `UP` shows in level flight
+
+
+def body_rates(*moves: tuple[str, float, float]) -> np.ndarray:
+    """Camera rates (deg/s) at `FPS` for turns about the quad's own axes, one after the
+    other: (axis "roll" or "yaw", degrees, seconds)."""
+    axes = {
+        "roll": np.array([0.0, math.sin(0.3), math.cos(0.3)]),
+        "yaw": attitude.yaw_axis(TILT),
+    }
+    parts = [np.zeros((30, 3))]
+    for axis, degrees, seconds in moves:
+        frames = round(seconds * FPS)
+        parts.append(np.tile(axes[axis] * degrees / seconds, (frames, 1)))
+    parts.append(np.zeros((30, 3)))
+    return np.vstack(parts)
+
+
+MAKITA = (("roll", 90, 0.25), ("yaw", 360, 0.8), ("roll", -90, 0.25))
+
+
+def test_a_yaw_spin_on_the_quads_side_is_seen_as_side_yaw() -> None:
+    assert attitude.side_yaw(body_rates(*MAKITA), FPS, tuple(UP), TILT) == pytest.approx(
+        360, abs=15
+    )
+    # Flat, upside down, or a roll: no yaw on its side.
+    assert attitude.side_yaw(body_rates(("yaw", 360, 0.8)), FPS, tuple(UP), TILT) < 1
+    upside_down = (("roll", 180, 0.4), ("yaw", 360, 0.8), ("roll", -180, 0.4))
+    assert attitude.side_yaw(body_rates(*upside_down), FPS, tuple(UP), TILT) < 1
+    assert attitude.side_yaw(body_rates(("roll", 360, 0.6)), FPS, tuple(UP), TILT) < 1
+
+
+def test_a_makita_flip_is_named_from_gravity_carried_through_the_turn() -> None:
+    true = body_rates(*MAKITA)
+    flow = true * 0.7  # blur under-reads
+    spans = fast_turns(flow, FPS)
+    assert len(spans) == 1
+    gravity: dict[float, Gravity | None] = dict.fromkeys(
+        anchor_times(spans, FPS), ((float(UP[0]), float(UP[1]), float(UP[2])), 2.0)
+    )
+    found = measure(flow, FPS, gravity)
+    (turn,) = found.turns
+    assert turn.side_yaw == pytest.approx(360, abs=30)
+    tilted = dataclasses.replace(found, uptilt=TILT)
+    assert name_measured(turn, tilted) == "makita flip"
+    # The same spin flat stays a yaw spin.
+    flat = body_rates(("yaw", 360, 0.8)) * 0.7
+    gravity = dict.fromkeys(
+        anchor_times(fast_turns(flat, FPS), FPS), ((float(UP[0]), float(UP[1]), float(UP[2])), 2.0)
+    )
+    (spin,) = measure(flat, FPS, gravity).turns
+    assert spin.side_yaw < 1
+    assert name_measured(dataclasses.replace(spin, checked=True, whole=1), tilted) == "yaw spin"
+
+
+def test_gyro_turns_get_their_side_yaw_from_a_reading_before_them() -> None:
+    true = body_rates(*MAKITA)
+    start, end = 30 / FPS, (len(true) - 30) / FPS
+    turn = Turn(start, end, tuple(attitude.yaw_axis(TILT)), 360.0, 360.0, True, 1)
+    found = Attitude(TILT, (turn,), source="gyro")
+    assert attitude.yawing(found, turn)
+    reading = ((float(UP[0]), float(UP[1]), float(UP[2])), 2.0)
+    gravity: dict[float, Gravity | None] = {round(start - 0.2, 2): reading}
+    (sided,) = attitude.with_side_yaw(found, true, FPS, gravity).turns
+    assert sided.side_yaw == pytest.approx(360, abs=30)
+    assert name_measured(sided, found) == "makita flip"
+    # No reading before it, or an unsure one: unknown, so it stays a yaw spin.
+    (unknown,) = attitude.with_side_yaw(found, true, FPS, {}).turns
+    assert unknown.side_yaw == 0 and name_measured(unknown, found) == "yaw spin"
+    unsure = {round(start - 0.2, 2): (reading[0], 30.0)}
+    (unknown,) = attitude.with_side_yaw(found, true, FPS, unsure).turns
+    assert unknown.side_yaw == 0
+
+
+def test_a_makita_flip_moment_is_renamed_though_gravity_could_not_settle_its_angle() -> None:
+    from fpvedit.pipeline import named_by
+
+    turn = Turn(1.0, 2.3, tuple(attitude.yaw_axis(TILT)), 250.0, 250.0, side_yaw=370.0)
+    found = Attitude(TILT, (turn,))
+    moment = Moment(1.6, MomentKind.FLIP, 1.0, trick="yaw spin")
+    assert named_by(moment, found).trick == "makita flip"
+    flat = Attitude(TILT, (dataclasses.replace(turn, side_yaw=0.0),))
+    assert named_by(moment, flat).trick == "yaw spin"  # unchecked and not on its side
+
+
+def test_a_turn_on_all_three_axes_at_once_is_a_rodeo_flip() -> None:
+    tilted = Attitude(0.0, ())
+    third = 1 / math.sqrt(3)
+    assert name_measured(checked((third, third, third), 360, 1), tilted) == "rodeo flip"
+    # Two axes only: a flip and a roll at once is a laser flip.
+    half = 1 / math.sqrt(2)
+    assert name_measured(checked((-half, 0.0, half), 360, 1), tilted) == "laser flip"

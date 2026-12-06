@@ -81,8 +81,12 @@ with or without sound) and works out for itself what made each one:
 - **HDZero**: digital goggle recordings: a clean picture, filling the frame or, in 4:3, inside bars.
 - **Action cam** (for example a RunCam Thumb 2): recognised by a frame size or rate the goggles
   never record, by the maker named in the file, or by a `.gcsv` gyro file with the same name
-  beside it (the file is not read). An action cam has no OSD, so it is edited by its motion
-  alone: stretches on the ground or in the hand are cut, flying is kept.
+  beside it. An action cam has no OSD, so it is edited by its motion alone: stretches on the
+  ground or in the hand are cut, flying is kept. When the camera logged its gyro (the `.gcsv`
+  file beside the video, as a RunCam Thumb 2 writes it), the tricks are read from the gyro
+  instead of the picture: it measures the real angle of every turn, through blur and at
+  night. Goggle recordings paired with that camera file get the same trick names. Copy the
+  `.gcsv` files off the card with the videos, and turn the camera's stabilisation off.
 
 The kind is shown for each recording when the command line finishes. If it guesses wrong, name
 it yourself with `--source analog|hdzero|action`.
