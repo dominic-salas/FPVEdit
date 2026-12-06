@@ -381,8 +381,8 @@ def test_pilot_page_shows_the_best_combo_and_offers_its_replay(tmp_path: Path) -
     history.set_combos(flight, ComboRun(COMBO_VERSION, (combo_of((roll, flip, roll)),)))
     page.refresh()
     assert page._columns["combo"].isVisible()
-    assert page._stats["combo"].text() == f"{(110 + 100 + 82) * 2:,}"
-    assert "Roll 110 + Back flip 100 + Roll 82" in page._combo_chain.text()
+    assert page._stats["combo"].text() == f"{(100 + 100 + 50) * 2:,}"
+    assert "Roll 100 + Back flip 100 + Roll 50" in page._combo_chain.text()
     assert "YOUR BEST" in page._combo_chain.text()
     assert page._replay.isVisible()
     asked: list[object] = []

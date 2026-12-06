@@ -15,12 +15,14 @@ from fpvedit.combo import (
     BAIL,
     COMBO_VERSION,
     MAX_MULTIPLIER,
+    TRICK_FACTORS,
     Combo,
     ComboConfig,
     ComboRun,
     Trick,
     base_points,
     combo_points,
+    flight_of,
     is_clean,
     name_turns,
     run_from_json,
@@ -84,25 +86,33 @@ def scored(signals: ClipSignals, config: ComboConfig | None = None) -> ComboRun:
     return score_combos(signals, everywhere(signals), config)
 
 
-def test_harder_tricktionary_tricks_are_worth_more() -> None:
-    order = (
-        "back flip",
-        "roll",
-        "yaw spin",
-        "power loop",
-        "split-S",
-        "tic-toc",
-        "Matty flip",
-        "rodeo flip",
-        "makita flip",
-        "inverted yaw spin",
-        "trippy spin",
-    )
-    points = [base_points(name) for name in order]
-    assert points == sorted(points)
-    assert len(set(points)) == len(points)
-    assert base_points("back flip") == base_points("front flip") == 100
-    assert base_points("trippy spin") == 930
+def test_every_trick_is_rated_on_the_three_scales() -> None:
+    assert all(len(f) == 3 and all(0 <= x <= 5 for x in f) for f in TRICK_FACTORS.values())
+    assert base_points("hover") < base_points("back flip") == base_points("front flip") == 100
+
+
+@pytest.mark.parametrize(
+    ("harder", "easier"),
+    [
+        # Crash risk: trippy spins (camera at the sky, close to the object) and skids.
+        ("trippy spin", "laser flip"),
+        ("trippy spin", "makita flip"),
+        ("prop skid", "Rubix cube"),
+        ("skidding", "barrel roll"),
+        ("fakie prop skid", "prop skid"),
+        # Movement the gyro has to show: more axes at once is more.
+        ("rodeo flip", "laser flip"),
+        ("laser flip", "Rubix cube"),
+        ("Rubix cube", "corkscrew"),
+        ("corkscrew", "barrel roll"),
+        # Precision: a loop timed over an object beats a half loop and half roll in the open.
+        ("power loop", "Immelmann"),
+        ("Matty flip", "power loop"),
+        ("trippy spin back flip", "trippy spin"),
+    ],
+)
+def test_points_follow_movement_precision_and_risk(harder: str, easier: str) -> None:
+    assert base_points(harder) > base_points(easier)
 
 
 def test_names_the_tricktionary_lacks_count_as_a_flip() -> None:
@@ -118,8 +128,24 @@ def _tricks(*names: str) -> tuple[Trick, ...]:
 
 def test_a_repeated_trick_is_worth_less_each_time() -> None:
     combo = Combo(_tricks(*["roll"] * 6), 0, "", "")
-    assert combo.values == (110, 82, 55, 28, 11, 11)
+    assert combo.values == (100, 50, 25, 12, 6, 3)
     assert combo.multiplier == 1
+
+
+def test_no_number_of_back_flips_adds_up_to_a_laser_flip() -> None:
+    spam = combo_points(_tricks(*["back flip"] * 85))
+    assert spam < 2 * trick_points("back flip") < trick_points("Immelmann")
+    assert spam < trick_points("laser flip")
+
+
+def test_a_trick_repeated_in_later_combos_keeps_halving() -> None:
+    lone = [(_tricks("back flip"), False) for _ in range(85)]
+    combos = flight_of(lone)
+    assert [c.points for c in combos[:4]] == [100, 50, 25, 12]
+    assert sum(c.points for c in combos) < 2 * trick_points("back flip")
+    # A bailed combo's tricks did not land, so they do not count as done before.
+    bailed = flight_of([(_tricks("back flip"), True), (_tricks("back flip"), False)])
+    assert bailed[1].points == 100
 
 
 def test_only_different_tricks_raise_the_multiplier() -> None:
@@ -209,7 +235,7 @@ def test_linked_flips_multiply_and_far_ones_do_not() -> None:
     assert len(linked.combos) == 1
     assert len(apart.combos) == 2
     (combo,) = linked.combos
-    assert combo.values == (combo.tricks[0].points, round(combo.tricks[1].points * 0.75))
+    assert combo.values == (combo.tricks[0].points, round(combo.tricks[1].points * 0.5))
     assert combo.points == sum(combo.values) * combo.multiplier
 
 
@@ -238,16 +264,21 @@ def test_every_trick_of_one_name_is_worth_the_same() -> None:
     [
         ("back flip", 1.0, 100),
         ("double back flip", 2.0, 200),
-        ("half roll", 0.5, 60),
-        ("1 1/2 rolls", 1.5, 160),
-        ("3x roll", 3.0, 330),
-        ("rodeo flip", 1.0, 770),
-        ("power loop", 1.0, 260),
+        ("half roll", 0.5, 50),
+        ("1 1/2 rolls", 1.5, 150),
+        ("3x roll", 3.0, 300),
+        ("rodeo flip", 1.0, 540),
+        ("power loop", 1.0, 400),
     ],
 )
 def test_points_come_from_the_name(name: str, turns: float, points: int) -> None:
     assert name_turns(name) == turns
     assert trick_points(name) == points
+
+
+def test_a_tricktionary_name_starting_with_double_is_that_trick_once() -> None:
+    assert trick_points("double flip Matty") == base_points("double flip Matty") == 520
+    assert trick_points("double flip inverted yaw spin") == 540
 
 
 def test_the_multiplier_is_capped() -> None:
@@ -282,7 +313,7 @@ def test_tricks_outside_usable_footage_do_not_count() -> None:
 
 def test_the_chain_shows_what_each_trick_added() -> None:
     combo = Combo(_tricks("back flip", "back flip", "roll"), 0, "", "")
-    assert combo.chain == "Back flip 100 + Back flip 75 + Roll 110"
+    assert combo.chain == "Back flip 100 + Back flip 50 + Roll 100"
 
 
 def test_ass_times_are_centiseconds() -> None:
@@ -580,7 +611,7 @@ def test_the_overlay_uses_one_palette_and_no_diamonds() -> None:
     assert not re.search(r"\\p1}m 0 0 l \d+ \d+ l 0 \d+ l -\d+ \d+", script)
 
 
-@pytest.mark.parametrize("version", [2, 3])
+@pytest.mark.parametrize("version", [2, 3, 4])
 def test_old_combos_are_scored_by_the_new_rules(version: int) -> None:
     old = run_to_json(_run(("back flip", "back flip", "roll"))).replace(
         f'"version":{COMBO_VERSION}', f'"version":{version}'
@@ -590,7 +621,7 @@ def test_old_combos_are_scored_by_the_new_rules(version: int) -> None:
     assert run is not None
     assert run.version == COMBO_VERSION
     (combo,) = run.combos
-    assert combo.points == (100 + 75 + 110) * 2
+    assert combo.points == (100 + 50 + 100) * 2
 
 
 def test_a_stalled_roll_that_is_finished_is_one_trick() -> None:

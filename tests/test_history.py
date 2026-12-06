@@ -143,7 +143,7 @@ def test_combos_are_kept_with_the_flight_and_the_best_found(tmp_path: Path) -> N
     found = best_combo(flights)
     assert found is not None
     assert found[0].name == "b.mp4"
-    assert found[1].points == (110 + 100) * 2
+    assert found[1].points == (100 + 100) * 2
 
 
 def test_a_database_from_before_combos_gains_the_columns(tmp_path: Path) -> None:

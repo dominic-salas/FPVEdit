@@ -169,14 +169,21 @@ skateboarding games do. Close passes are not tricks here. A turn that stalls and
 on the same way (within 0.35 s, or a part turn finished within 0.8 s) counts as one trick,
 so a roll the pilot finishes after a pause is one roll.
 
-- **Each trick has its own points**, from its place in the table above, which runs
-  roughly from easy to hard: the flips are 100 and each place after them adds 10. So a
-  roll is 110, a power loop 260, a tic-toc 500, a Matty flip 670, a rodeo flip 770 and a
-  trippy spin 930. A double is worth twice its trick. The order is a rough guide, not a
-  ranking: it holds well for the spinning tricks the app names, less so for wall and
-  proximity tricks (wall taps come early, barrel roll and Immelmann late).
-- **Repeats are worth less.** The same trick again in one combo adds 75% of its points,
-  then 50%, 25%, and 10% from then on.
+- **Each trick has its own points**, from three ratings of 0 to 5: the movement the gyro
+  has to show (one turn on one axis, a loop, two axes one after the other, two or three
+  at once), the precision it takes (open air, lined up on an object, through a gap, held
+  on an object, millimetres from the ground) and the risk of crashing (high in the open,
+  near an object, touching it, blind to it with the camera at the sky, on the ground with
+  the props spinning). Points are 40, plus 60 a movement step, 40 a precision step and 60
+  a risk step. So a flip, roll or yaw spin is 100, a barrel roll 200, an Immelmann 320, a
+  power loop 400, a laser flip 420, a Matty flip 460, a rodeo flip 540, a prop skid 600,
+  a trippy spin 620 and a trippy spin with a flip in it 740. A double is worth twice its
+  trick. The ratings for every trick are in `TRICK_FACTORS` in `combo.py`.
+- **Repeats are worth half as much each time**, across the whole flight: the same trick
+  again adds 50% of its points, then 25%, 12% and so on, in the same combo or a later
+  one. So no number of one trick adds up to twice it: 85 back flips are worth under 200,
+  less than one Immelmann (320) or laser flip (420). A bailed combo's tricks did not land
+  and do not count as done.
 - **The multiplier counts different tricks**, up to 10. A combo's points are what its
   tricks added times the multiplier, so one trick on its own is worth just its points, and
   a hard trick, an easy one and a medium one beat the same hard trick three times.

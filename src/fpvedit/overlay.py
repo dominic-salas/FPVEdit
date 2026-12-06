@@ -39,9 +39,7 @@ from fpvedit.combo import (
     Combo,
     ComboRun,
     Trick,
-    combo_points,
     multiplier_of,
-    repeat_values,
     tier_of,
     title,
     word_for,
@@ -678,6 +676,7 @@ def _slide(panel: Panel, at: tuple[int, int], shift: int, config: OverlayConfig)
 def _panel(
     span: tuple[float, float],
     landed: Sequence[Trick],
+    values: Sequence[int],
     head: tuple[str, str, int],
     points: str,
     multiplier: int,
@@ -693,7 +692,7 @@ def _panel(
     word, colour, tier = head
     panel = _panel_at(config)
     events: list[Event] = []
-    shown = list(zip(landed, repeat_values(landed), strict=True))[-PANEL_ROWS:][::-1]
+    shown = list(zip(landed, values, strict=True))[-PANEL_ROWS:][::-1]
     bottom = panel.rows + ROW_H * len(shown) + 12
     accent = _colour(colour if tier >= 0 or word else LONE_COLOUR)
     # The dark glass behind the points and the rows, with a stripe of the streak's colour
@@ -797,13 +796,16 @@ def _combo_events(combo: Combo, config: OverlayConfig) -> list[Event]:
         last = k + 1 == len(tricks)
         end = over if last else tricks[k + 1].end
         landed = tricks[: k + 1]
-        so_far = combo_points(landed)
+        added = combo.values[: k + 1]
+        so_far = sum(added) * multiplier_of(landed)
         tier = tier_of(so_far, landed)
         word, colour = word_for(so_far, landed)
         up = tier > before and tier >= 0
         head = (word if tier >= 0 else "", colour, tier)
-        running = _points(sum(repeat_values(landed)))
-        events += _panel((start, end), landed, head, running, multiplier_of(landed), True, config)
+        running = _points(sum(added))
+        events += _panel(
+            (start, end), landed, added, head, running, multiplier_of(landed), True, config
+        )
         events += _landing(start, trick.name, tier, burst_at, colour, config)
         if up and tier >= 1:
             events.append(_flash(start, colour, tier, config))
@@ -832,6 +834,7 @@ def _result_events(
         panel = _panel(
             (start, end),
             combo.tricks,
+            combo.values,
             head,
             "+" + _points(combo.points),
             multiplier_of(combo.tricks),

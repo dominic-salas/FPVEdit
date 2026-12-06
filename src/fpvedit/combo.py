@@ -10,9 +10,11 @@ combo. A crash before the next trick bails it and it scores nothing.
 
 The rules, as in the games:
 
-* A trick's points come from its place in the Tricktionary, which runs roughly from easy
-  to hard: a flip is 100, a power loop 260, a rodeo flip 770, a trippy spin 930.
-* The same trick again in one combo is worth less each time (75%, 50%, 25%, then 10%).
+* A trick's points come from how it rates for the movement the gyro has to show, the
+  precision it takes and the risk of crashing (`TRICK_FACTORS`): a flip is 100, a power
+  loop 400, a rodeo flip 540, a prop skid 600, a trippy spin 620.
+* The same trick again in the flight is worth half as much each time (100%, 50%, 25%...),
+  so no number of one trick adds up to twice it.
 * The multiplier is how many different tricks the combo has, so one trick on its own is
   worth only its points, and three different tricks beat the same hard one three times.
 * The streak word climbs with the combo's points: GOOD, GREAT, AWESOME, PERFECT, INSANE,
@@ -55,105 +57,116 @@ from fpvedit.tricks import (
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 
-COMBO_VERSION = 4  # 3: a slow lens spin is named only from gravity; 4: skate-game points
+COMBO_VERSION = 5  # 3: a slow lens spin named only from gravity; 4: skate-game points;
+# 5: points from movement, precision and risk
 # Older versions kept the same tricks, scored the old way: they are scored again on load.
-READABLE_VERSIONS = (2, 3, 4)
-# The Tricktionary (docs/tricks.md) in its own order, which runs roughly from the easiest
-# tricks to the hardest. A trick's base points come from its place here.
-TRICK_ORDER = (
-    "hover",
-    "skating",
-    "flips",
-    "rolls",
-    "flat yaw spin",
-    "regular shove-it",
-    "switch shove-it",
-    "dive",
-    "reverse dive",
-    "regular huck",
-    "switch huck",
-    "stall",
-    "wacky roll",
-    "disarm roll regular",
-    "disarm roll switch",
-    "disarm back flip",
-    "disarm front flip",
-    "tornado dive",
-    "power loop",
-    "sideways power loop",
-    "split-S",
-    "look back",
-    "flare stop",
-    "perch",
-    "disarm perch",
-    "gap",
-    "rail slide",
-    "nose up wall tap",
-    "nose down wall tap",
-    "regular wall tap",
-    "switch wall tap",
-    "inverted ceiling tap",
-    "flip ceiling tap",
-    "roll ceiling tap",
-    "bonk",
-    "wall ride regular",
-    "wall ride switch",
-    "regular fakie wall ride",
-    "switch fakie wall ride",
-    "wall ride rewind",
-    "skimming",
-    "flippy-floppy",
-    "tic-toc",
-    "rewind",
-    "regular sideways rewind",
-    "switch sideways rewind",
-    "Cali slide",
-    "skidding",
-    "prop skid",
-    "fakie skid",
-    "fakie prop skid",
-    "dark slide",
-    "knife edge",
-    "butter knife",
-    "knife edge roll",
-    "knife edge front flip",
-    "knife edge back flip",
-    "regular orbit",
-    "switch orbit",
-    "Matty flip",
-    "Vanny roll",
-    "juicy flick",
-    "throw back",
-    "Immelmann",
-    "moonwalk",
-    "split-S reverse",
-    "reverse power loop",
-    "barrel roll",
-    "corkscrew",
-    "regular rodeo flip",
-    "switch rodeo flip",
-    "sick flip",
-    "Rubix cube",
-    "regular hurricane flip",
-    "switch hurricane flip",
-    "makita flip regular",
-    "inward makita flip",
-    "laser flip",
-    "switch laser flip",
-    "double flip Matty",
-    "roll Matty flip",
-    "regular inverted yaw spin",
-    "switch inverted yaw spin",
-    "inverted yaw tic-toc",
-    "double flip inverted yaw spin",
-    "trippy spin",
-    "trippy spin direction change",
-    "trippy spin front flip",
-    "trippy spin back flip",
-    "trippy spin regular roll",
-    "trippy spin switch roll",
-    "trippy spin figure 8",
-)  # fmt: skip  (the dictionary's "trippy spin hurricane flip" was dropped by a pilot)
+READABLE_VERSIONS = (2, 3, 4, 5)
+# Each Tricktionary trick (docs/tricks.md, in its order) rated 0-5 on three things, and its
+# points worked out from them (`base_points`):
+# - movement: what the gyro has to show. 0 no turn, 1 one turn on one axis, 2 one axis
+#   held, reversed or stretched (a loop, rocks), 3 two axes one after the other, 4 two axes
+#   at once or three moves, 5 three axes at once or a trick thrown into another.
+# - precision: 0 anywhere in open air, 1 a clean exit, 2 lined up on an object, 3 through a
+#   gap or a gentle tap, 4 held on an object (a reverse orbit, a wall ride), 5 millimetres
+#   from it the whole time (skids, a roll timed to a gap).
+# - risk of crashing: 0 high in the open, 1 low or upside down in the open, 2 close to an
+#   object, 3 touching it or threading it, 4 blind to it (camera at the sky) or disarmed in
+#   the air, 5 on the ground with the props near it or disarmed.
+TRICK_FACTORS: dict[str, tuple[int, int, int]] = {
+    "hover": (0, 0, 0),
+    "skating": (0, 1, 1),
+    "flips": (1, 0, 0),
+    "rolls": (1, 0, 0),
+    "flat yaw spin": (1, 0, 0),
+    "regular shove-it": (1, 2, 2),
+    "switch shove-it": (1, 2, 2),
+    "dive": (1, 1, 2),
+    "reverse dive": (1, 3, 2),
+    "regular huck": (2, 2, 2),
+    "switch huck": (2, 2, 2),
+    "stall": (1, 2, 2),
+    "wacky roll": (3, 0, 1),
+    "disarm roll regular": (1, 1, 4),
+    "disarm roll switch": (1, 1, 4),
+    "disarm back flip": (1, 1, 4),
+    "disarm front flip": (1, 1, 4),
+    "tornado dive": (2, 2, 3),
+    "power loop": (2, 3, 2),
+    "sideways power loop": (3, 3, 2),
+    "split-S": (3, 1, 2),
+    "look back": (2, 1, 1),
+    "flare stop": (1, 1, 1),
+    "perch": (1, 4, 3),
+    "disarm perch": (1, 4, 4),
+    "gap": (0, 3, 3),
+    "rail slide": (1, 5, 4),
+    "nose up wall tap": (1, 3, 3),
+    "nose down wall tap": (2, 3, 3),
+    "regular wall tap": (1, 3, 3),
+    "switch wall tap": (1, 3, 3),
+    "inverted ceiling tap": (1, 4, 4),
+    "flip ceiling tap": (2, 4, 4),
+    "roll ceiling tap": (2, 4, 4),
+    "bonk": (1, 3, 3),
+    "wall ride regular": (1, 4, 3),
+    "wall ride switch": (1, 4, 3),
+    "regular fakie wall ride": (2, 4, 3),
+    "switch fakie wall ride": (2, 4, 3),
+    "wall ride rewind": (3, 4, 3),
+    "skimming": (0, 3, 3),
+    "flippy-floppy": (2, 1, 1),
+    "tic-toc": (2, 2, 2),
+    "rewind": (2, 2, 1),
+    "regular sideways rewind": (2, 2, 1),
+    "switch sideways rewind": (2, 2, 1),
+    "Cali slide": (2, 4, 5),
+    "skidding": (1, 4, 5),
+    "prop skid": (1, 5, 5),
+    "fakie skid": (2, 4, 5),
+    "fakie prop skid": (2, 5, 5),
+    "dark slide": (2, 5, 5),
+    "knife edge": (1, 3, 3),
+    "butter knife": (2, 3, 3),
+    "knife edge roll": (1, 5, 3),
+    "knife edge front flip": (3, 3, 3),
+    "knife edge back flip": (3, 3, 3),
+    "regular orbit": (2, 2, 2),
+    "switch orbit": (2, 2, 2),
+    "Matty flip": (2, 3, 3),
+    "Vanny roll": (3, 2, 2),
+    "juicy flick": (4, 2, 2),
+    "throw back": (1, 1, 1),
+    "Immelmann": (3, 1, 1),
+    "moonwalk": (2, 3, 2),
+    "split-S reverse": (3, 3, 3),
+    "reverse power loop": (2, 4, 3),
+    "barrel roll": (1, 1, 1),
+    "corkscrew": (2, 1, 1),
+    "regular rodeo flip": (5, 2, 2),
+    "switch rodeo flip": (5, 2, 2),
+    "sick flip": (4, 2, 1),
+    "Rubix cube": (4, 1, 1),
+    "regular hurricane flip": (4, 2, 2),
+    "switch hurricane flip": (4, 2, 2),
+    "makita flip regular": (3, 2, 2),
+    "inward makita flip": (3, 3, 2),
+    "laser flip": (4, 2, 1),
+    "switch laser flip": (4, 2, 1),
+    "double flip Matty": (3, 3, 3),
+    "roll Matty flip": (3, 3, 3),
+    "regular inverted yaw spin": (3, 2, 2),
+    "switch inverted yaw spin": (3, 2, 2),
+    "inverted yaw tic-toc": (4, 3, 3),
+    "double flip inverted yaw spin": (5, 2, 2),
+    "trippy spin": (3, 4, 4),
+    "trippy spin direction change": (4, 4, 4),
+    "trippy spin front flip": (5, 4, 4),
+    "trippy spin back flip": (5, 4, 4),
+    "trippy spin regular roll": (5, 4, 4),
+    "trippy spin switch roll": (5, 4, 4),
+    "trippy spin figure 8": (4, 5, 4),
+}  # the dictionary's "trippy spin hurricane flip" was dropped by a pilot
+TRICK_ORDER = tuple(TRICK_FACTORS)
 # The names the app gives, as the Tricktionary entry they stand for.
 APP_NAMES = {
     "flip": "flips",
@@ -168,13 +181,17 @@ APP_NAMES = {
     "orbit": "regular orbit",
     REVERSE_S: "split-S reverse",
 }
-FIRST_POINTS = 100  # the Tricktionary's flips
-STEP_POINTS = 10  # each place further down the Tricktionary
-LEAST_POINTS = 50
-# A trick landed again in the same combo is worth this share of its points: the second
-# time 75%, the third 50%, then 25%, and 10% from then on. Only a different trick raises
-# the multiplier, so variety beats repeating one trick, however hard.
-REPEAT_SHARE = (1.0, 0.75, 0.5, 0.25, 0.1)
+# Points = 40 + 60 a movement step + 40 a precision step + 60 a risk step: a flip is 100,
+# a power loop 400, a trippy spin 620, a prop skid 600. Risk weighs as much as movement.
+POINTS_FROM = 40
+MOVEMENT_POINTS = 60
+PRECISION_POINTS = 40
+RISK_POINTS = 60
+# A trick landed again in the same flight is worth half what it was worth the time before
+# (100%, 50%, 25%, 12%...), so any number of one trick adds up to less than twice it: 85
+# back flips are worth under 200, less than one Immelmann (320). Only a different trick
+# raises the multiplier, so variety beats repeating one trick, however hard.
+REPEAT_SHARE = 0.5
 MAX_MULTIPLIER = 10  # different tricks counted towards the multiplier
 # The streak word for a combo of two or more tricks, by its points so far:
 # (below this, word). Until a combo has two different tricks it says ``LONE`` or ``SAME``.
@@ -234,6 +251,8 @@ class Combo:
     word: str
     colour: str  # RRGGBB
     bailed: bool = False
+    # How many times each trick was landed in the flight's earlier combos (name, times).
+    earlier: tuple[tuple[str, int], ...] = ()
 
     @property
     def start(self) -> float:
@@ -246,11 +265,11 @@ class Combo:
     @property
     def values(self) -> tuple[int, ...]:
         """What each trick added, in order: its points, less each time it repeats."""
-        return repeat_values(self.tricks)
+        return repeat_values(self.tricks, self.earlier)
 
     @property
     def chain(self) -> str:
-        """Each trick as it landed, with what it added: "Back flip 100 + Roll 110 + Back
+        """Each trick as it landed, with what it added: "Back flip 100 + Roll 100 + Back
         flip 75"."""
         return " + ".join(
             f"{title(trick.name)} {value:,}"
@@ -292,16 +311,18 @@ def shorten_chain(chain: str, limit: int) -> str:
     return " + ".join(["...", *parts])
 
 
-def repeat_values(tricks: Sequence[Trick]) -> tuple[int, ...]:
-    """What each of ``tricks`` adds to its combo: its points the first time, then a smaller
-    share each time the same trick comes again (`REPEAT_SHARE`)."""
-    seen: dict[str, int] = {}
+def repeat_values(
+    tricks: Sequence[Trick], earlier: Sequence[tuple[str, int]] = ()
+) -> tuple[int, ...]:
+    """What each of ``tricks`` adds to its combo: its points the first time in the flight,
+    then half as much each time the same trick comes again (`REPEAT_SHARE`), counting the
+    times it was landed in ``earlier`` combos."""
+    seen = dict(earlier)
     values = []
     for trick in tricks:
         times = seen.get(trick.name, 0)
         seen[trick.name] = times + 1
-        share = REPEAT_SHARE[min(times, len(REPEAT_SHARE) - 1)]
-        values.append(round(trick.points * share))
+        values.append(round(trick.points * REPEAT_SHARE**times))
     return tuple(values)
 
 
@@ -462,20 +483,25 @@ def name_turns(name: str) -> float:
     return 1.0
 
 
-_PLACES = {name.lower(): k for k, name in enumerate(TRICK_ORDER)}
+_FACTORS = {name.lower(): factors for name, factors in TRICK_FACTORS.items()}
 
 
 def base_points(name: str) -> int:
-    """Points for one of a trick, by its place in the Tricktionary: the flips 100, and 10
-    more for each place after them. A name the Tricktionary lacks counts as a flip."""
+    """Points for one of a trick, from how it rates for movement, precision and risk in
+    `TRICK_FACTORS`. A name the Tricktionary lacks counts as a flip."""
     entry = APP_NAMES.get(name, name).lower()
-    place = _PLACES.get(entry, _PLACES["flips"])
-    return max(LEAST_POINTS, FIRST_POINTS + STEP_POINTS * (place - _PLACES["flips"]))
+    movement, precision, risk = _FACTORS.get(entry, _FACTORS["flips"])
+    return (
+        POINTS_FROM + MOVEMENT_POINTS * movement + PRECISION_POINTS * precision + RISK_POINTS * risk
+    )
 
 
 def trick_points(name: str) -> int:
-    """A trick's points from its name alone: its Tricktionary points times how many turns
-    the name says ("double back flip" twice a back flip's), to the nearest 10."""
+    """A trick's points from its name alone: its points times how many turns the name says
+    ("double back flip" twice a back flip's), to the nearest 10. A Tricktionary name that
+    starts with "double" ("double flip Matty") is that trick, once."""
+    if APP_NAMES.get(name, name).lower() in _FACTORS:
+        return base_points(name)
     base = name
     for size in (*_SIZES, "1x", "2x", "3x", "4x"):
         base = base.removeprefix(f"{size} ")
@@ -503,17 +529,33 @@ def _reset_between(
     return longest >= config.reset_s * fps
 
 
-def combo_points(tricks: Sequence[Trick]) -> int:
+def combo_points(tricks: Sequence[Trick], earlier: Sequence[tuple[str, int]] = ()) -> int:
     """What ``tricks`` landed as one combo are worth: what each added (`repeat_values`)
     times how many different tricks there are."""
-    return sum(repeat_values(tricks)) * multiplier_of(tricks)
+    return sum(repeat_values(tricks, earlier)) * multiplier_of(tricks)
 
 
-def combo_of(tricks: Sequence[Trick], bailed: bool = False) -> Combo:
-    """A combo of ``tricks``, scored by the rules above."""
-    points = 0 if bailed else combo_points(tricks)
+def combo_of(
+    tricks: Sequence[Trick], bailed: bool = False, earlier: Sequence[tuple[str, int]] = ()
+) -> Combo:
+    """A combo of ``tricks``, scored by the rules above, after the flight's ``earlier``
+    landings (name, times)."""
+    points = 0 if bailed else combo_points(tricks, earlier)
     word, colour = (BAIL, BAIL_COLOUR) if bailed else word_for(points, tricks)
-    return Combo(tuple(tricks), points, word, colour, bailed)
+    return Combo(tuple(tricks), points, word, colour, bailed, tuple(sorted(earlier)))
+
+
+def flight_of(groups: Sequence[tuple[Sequence[Trick], bool]]) -> tuple[Combo, ...]:
+    """The flight's combos from their tricks and whether each bailed, in time order, each
+    scored after the tricks landed before it (a bailed combo's tricks did not land)."""
+    landed: dict[str, int] = {}
+    combos = []
+    for tricks, bailed in groups:
+        combos.append(combo_of(tricks, bailed, tuple(landed.items())))
+        if not bailed:
+            for trick in tricks:
+                landed[trick.name] = landed.get(trick.name, 0) + 1
+    return tuple(combos)
 
 
 def score_combos(
@@ -543,12 +585,12 @@ def score_combos(
             groups[-1].append(trick)
         else:
             groups.append([trick])
-    combos = []
+    scored = []
     for group in groups:
         end = group[-1].end
         bailed = any(group[0].start <= c <= end + config.bail_after_s for c in signals.crashes)
-        combos.append(combo_of(group, bailed))
-    run = ComboRun(COMBO_VERSION, tuple(combos))
+        scored.append((group, bailed))
+    run = ComboRun(COMBO_VERSION, flight_of(scored))
     return relabel(run, learned) if learned is not None else run
 
 
@@ -556,7 +598,7 @@ def relabel(run: ComboRun, learned: LearnedNames) -> ComboRun:
     """``run`` with each turn renamed as the pilot taught (`learned.py`) and the points
     worked out again from the new names; tricks without a measured turn keep theirs, and
     turns taught to be "not a trick" leave (with their combo, if nothing else is left)."""
-    combos = []
+    groups = []
     for combo in run.combos:
         tricks = []
         for trick in combo.tricks:
@@ -564,8 +606,8 @@ def relabel(run: ComboRun, learned: LearnedNames) -> ComboRun:
             if name != NOT_A_TRICK:
                 tricks.append(replace(trick, name=name, points=trick_points(name)))
         if tricks:
-            combos.append(combo_of(tricks, combo.bailed))
-    return ComboRun(run.version, tuple(combos))
+            groups.append((tricks, combo.bailed))
+    return ComboRun(run.version, flight_of(groups))
 
 
 PLAIN_FLIP = re.compile(r"((?:double |triple |\d+x )?)flip")  # a flip on no named axis
@@ -604,14 +646,15 @@ def run_from_json(text: str) -> ComboRun | None:
         data = json.loads(text)
         if data.get("version") not in READABLE_VERSIONS:
             return None
-        combos = []
+        groups = []
         for combo in data["combos"]:
             tricks = []
             for item in combo["tricks"]:
                 trick = _trick(item)
                 name = specific_name(trick.name, trick.turn)
                 tricks.append(replace(trick, name=name, points=trick_points(name)))
-            combos.append(combo_of(tricks, bool(combo["bailed"])))
+            groups.append((tricks, bool(combo["bailed"])))
+        combos = flight_of(groups)
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
         return None
-    return ComboRun(COMBO_VERSION, tuple(combos))
+    return ComboRun(COMBO_VERSION, combos)

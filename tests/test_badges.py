@@ -13,7 +13,7 @@ from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
 GOOD = FlightScore(Status.SCORED, SCORER_VERSION, 60.0, "daylight", freestyle=40.0, flow=50.0)
 ROLL = Trick(1.0, 1.5, "roll", 1.0, True, trick_points("roll"))
 DOUBLE = Trick(2.0, 3.0, "double back flip", 2.0, True, trick_points("double back flip"))
-# Five different tricks: (110 + 200 + 120 + 260 + 770) x5 = 7,300, a PERFECT combo.
+# Five different tricks: (100 + 200 + 100 + 400 + 540) x5 = 6,700, a PERFECT combo.
 FIVE = (
     ROLL,
     DOUBLE,
@@ -100,7 +100,7 @@ def test_recap_names_the_latest_import_its_best_and_what_is_new(tmp_path: Path) 
     history = saved(tmp_path, [combo(ROLL), combo(*FIVE)], batches=2)
     text = recap(history.flights())
     assert text.startswith("Last import: 1 flight")
-    assert "7,300 PERFECT" in text
+    assert "6,700 PERFECT" in text
     assert "01.mp4" in text
     assert "a new personal best" in text
     assert "Double up" in text and "Awesome!" in text
