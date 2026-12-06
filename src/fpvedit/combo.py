@@ -451,10 +451,10 @@ def score_combos(
     app (``learned``) where their answers agree."""
     config = config or ComboConfig()
     found = find_tricks(signals, usable, config)
-    tricks = [
-        Trick(start, end, name, turns, clean, trick_points(name), turned)
-        for start, end, name, turns, clean, turned in found
-    ]
+    tricks = []
+    for start, end, shown, turns, clean, turned in found:
+        name = specific_name(shown, turned)
+        tricks.append(Trick(start, end, name, turns, clean, trick_points(name), turned))
     groups: list[list[Trick]] = []
     for trick in tricks:
         last = groups[-1][-1] if groups else None
@@ -493,6 +493,25 @@ def relabel(run: ComboRun, learned: LearnedNames) -> ComboRun:
     return ComboRun(run.version, tuple(combos))
 
 
+PLAIN_FLIP = re.compile(r"((?:double |triple |\d+x )?)flip")  # a flip on no named axis
+
+
+def specific_name(name: str, turn: Turn | None) -> str:
+    """``name``, or for a turn the rules could only call a plain "flip" (blurred, or its
+    axes mixed), the turn's strongest axis: a back or front flip, a roll or a yaw spin.
+    The overlay never shows a bare "flip", which is no Tricktionary trick, and a blurred
+    back flip next to a clear one is the same trick, not a second one for the multiplier."""
+    plain = PLAIN_FLIP.fullmatch(name)
+    if plain is None or turn is None:
+        return name
+    pitch, yaw, roll = turn
+    sizes = ((abs(pitch), "back flip" if pitch > 0 else "front flip"), (abs(roll), "roll"))
+    size, kind = max((*sizes, (abs(yaw), "yaw spin")))
+    if size <= 0:
+        return name
+    return plain.group(1) + kind
+
+
 def run_to_json(run: ComboRun) -> str:
     """A flight's combos as text, to keep with its score."""
     return json.dumps(asdict(run), separators=(",", ":"))
@@ -515,7 +534,8 @@ def run_from_json(text: str) -> ComboRun | None:
             tricks = []
             for item in combo["tricks"]:
                 trick = _trick(item)
-                tricks.append(replace(trick, points=trick_points(trick.name)))
+                name = specific_name(trick.name, trick.turn)
+                tricks.append(replace(trick, name=name, points=trick_points(name)))
             combos.append(combo_of(tricks, bool(combo["bailed"])))
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
         return None

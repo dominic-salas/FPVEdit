@@ -12,7 +12,9 @@
   with the streak, the picture's edges burn with a shimmering heat glow from PERFECT up, and
   the tier colours sweep from cyan to gold. The words use a squared, extended italic like
   HD goggle OSD fonts (Saira, widest and ExtraBold).
-  Flights already scored are scored again by the new rules when they load.
+  A turn too blurred to name is scored as its strongest axis (back or front flip, roll or
+  yaw spin) instead of a bare "flip". Flights already scored are scored again by the new
+  rules when they load.
 - **Analog, HDZero and action-camera recordings.** FPVEdit now tells which kind each recording
   is (analog goggles, HDZero digital goggles or an action camera such as a RunCam Thumb 2) from
   its size, frame rate, the maker named in the file, a `.gcsv` file beside it and its picture,

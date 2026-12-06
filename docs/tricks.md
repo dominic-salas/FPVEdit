@@ -139,7 +139,9 @@ tuned on, so expect less on other footage.
   camera tilted much more than about 15 degrees can turn a double roll into a makita flip.
   A makita flip is only named when roll and yaw are within 1.5 times of each other.
 - **Blur.** A fast yaw spin smears the picture, so the app often cannot follow it and
-  leaves a plain "flip".
+  leaves a plain "flip". FlowFlight's score then names it after its strongest measured
+  axis (back or front flip, roll or yaw spin), so it never shows a bare "flip" and a
+  blurred back flip counts as the same trick as a clear one.
 - **Lens width.** Turn angles are measured through an assumed lens width. A much wider
   lens than the default reads every turn larger, a narrower one smaller.
 - **Trippy spin or tornado dive.** Without the gravity model (the `ml` extra) both are

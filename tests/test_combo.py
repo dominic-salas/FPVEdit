@@ -26,6 +26,7 @@ from fpvedit.combo import (
     run_to_json,
     score_combos,
     shorten_chain,
+    specific_name,
     tier_of,
     trick_points,
     word_for,
@@ -599,3 +600,35 @@ def test_a_stalled_roll_that_is_finished_is_one_trick() -> None:
     spans = [(30, 42), (49, 58), (150, 162), (168, 180)]
     joined = joined_turns(spans, rotation, FPS, ComboConfig())
     assert joined == [(30, 58, True), (150, 162, False), (168, 180, False)]
+
+
+@pytest.mark.parametrize(
+    ("name", "turn", "named"),
+    [
+        ("flip", (330.0, 20.0, 40.0), "back flip"),
+        ("flip", (-300.0, 10.0, 60.0), "front flip"),
+        ("flip", (-200.0, 10.0, 250.0), "roll"),
+        ("flip", (40.0, 340.0, 20.0), "yaw spin"),
+        ("double flip", (700.0, 10.0, 30.0), "double back flip"),
+        ("back flip", (10.0, 0.0, 350.0), "back flip"),  # a named trick keeps its name
+        ("rodeo flip", (300.0, 0.0, 200.0), "rodeo flip"),
+        ("flip", None, "flip"),  # nothing measured to go by
+    ],
+)
+def test_a_plain_flip_is_named_by_its_strongest_axis(
+    name: str, turn: tuple[float, float, float] | None, named: str
+) -> None:
+    assert specific_name(name, turn) == named
+
+
+def test_a_blurred_back_flip_is_the_same_trick_as_a_clear_one() -> None:
+    from fpvedit.combo import combo_of
+
+    clear = Trick(1.0, 1.5, "back flip", 1.0, True, 100, (350.0, 5.0, 10.0))
+    blurred = Trick(2.0, 2.5, "flip", 1.0, True, 100, (320.0, 30.0, 40.0))
+    stored = run_to_json(ComboRun(COMBO_VERSION, (combo_of([clear, blurred]),)))
+    run = run_from_json(stored)
+    assert run is not None
+    tricks = run.combos[0].tricks
+    assert [t.name for t in tricks] == ["back flip", "back flip"]
+    assert run.combos[0].multiplier == 1  # one trick, repeated
