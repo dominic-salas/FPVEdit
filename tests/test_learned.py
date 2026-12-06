@@ -2,7 +2,16 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fpvedit.combo import Combo, ComboRun, Trick, relabel, run_from_json, run_to_json, trick_points
+from fpvedit.combo import (
+    COMBO_VERSION,
+    Combo,
+    ComboRun,
+    Trick,
+    relabel,
+    run_from_json,
+    run_to_json,
+    trick_points,
+)
 from fpvedit.history import FlightHistory
 from fpvedit.learned import Example, LearnedNames, distance, from_answers, load
 
@@ -71,7 +80,7 @@ def _run() -> ComboRun:
         Trick(1.8, 2.0, "power loop", 0.0, True, trick_points("power loop")),
     )
     total = sum(t.points for t in tricks) * 2
-    return ComboRun(2, (Combo(tricks, total, "NICE", "FFFFFF"),))
+    return ComboRun(COMBO_VERSION, (Combo(tricks, total, "NICE", "FFFFFF"),))
 
 
 def test_relabel_renames_turns_and_adds_the_points_up_again() -> None:
@@ -123,14 +132,27 @@ def test_the_check_names_each_answer_from_the_others() -> None:
     assert from_answers(answers).check() == (4, 1, 4)
 
 
-def test_a_plain_flip_or_roll_gets_the_closest_tricktionary_name() -> None:
-    from fpvedit.learned import GENERAL, closest_trick
+def test_a_plain_flip_gets_the_closest_turn_name_never_a_position_trick() -> None:
+    from fpvedit.learned import GENERAL, TURN_NAMES, closest_trick
     from fpvedit.tricktionary import TEMPLATES
 
     names = LearnedNames()
     for shown in GENERAL:
         guess = names.name(shown, (250.0, 30.0, 240.0))
         assert guess == closest_trick((250.0, 30.0, 240.0))
-        assert guess in {name for name, _ in TEMPLATES}
+        assert guess in TURN_NAMES
+    # Every dictionary turn, however it was flown, gives a turn's name.
+    assert {closest_trick(turn) for _, turn in TEMPLATES} <= TURN_NAMES
+    assert names.name("roll", (0.0, 40.0, 300.0)) == "roll"  # a roll is a roll, not a huck
     assert names.name("back flip", (360.0, 0.0, 0.0)) == "back flip"  # already specific
     assert names.name("flip", None) == "flip"  # nothing measured to guess from
+
+
+def test_a_yes_to_a_name_whose_meaning_changed_teaches_nothing() -> None:
+    turn = [250.0, 20.0, 240.0]
+    answers = [
+        {"key": "a", "turn": turn, "shown": "rodeo flip", "answer": "yes"},  # old rodeo
+        {"key": "b", "turn": turn, "shown": "hurricane flip", "answer": "yes"},
+        {"key": "c", "turn": turn, "shown": "flip", "answer": "laser flip"},  # picked
+    ]
+    assert [e.name for e in from_answers(answers).examples] == ["laser flip"]

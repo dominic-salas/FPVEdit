@@ -184,16 +184,28 @@ def test_measure_turns_renames_and_rates_the_flips_again(monkeypatch: pytest.Mon
     assert turns[0]["checked"] and turns[0]["whole"] == 1
 
 
+def looking(degrees: float) -> np.ndarray:
+    """ "Up" as seen by a camera looking ``degrees`` above the horizon (below if negative)."""
+    angle = math.radians(degrees)
+    return np.array([0.0, -math.cos(angle), math.sin(angle)])
+
+
 @pytest.mark.parametrize(
     ("up", "name"),
-    [(np.array([0.1, -0.97, -0.2]), "tornado dive"), (UP, "trippy spin")],
+    [
+        (looking(35.0), "trippy spin"),  # a reverse orbit: the camera looks up
+        (looking(-30.0), "tornado dive"),
+        (looking(0.0), "roll"),  # level: a roll over the ground keeps its name
+    ],
 )
-def test_a_slow_lens_spin_looking_down_is_a_tornado_dive(
+def test_a_slow_lens_spin_is_named_by_where_the_camera_looked(
     monkeypatch: pytest.MonkeyPatch, up: np.ndarray, name: str
 ) -> None:
-    plan = a_plan(np.zeros((int(6 * FPS), 3)))
-    spin = Moment(2.2, MomentKind.SPIN, 1.0, "trippy spin")
-    turn = Moment(2.42, MomentKind.FLIP, 3.0, "trippy spin")  # a turn inside the same spin
+    rotation = np.zeros((int(6 * FPS), 3))
+    rotation[int(1.0 * FPS) : int(4.0 * FPS)] = ROLL * 150.0  # 450 degrees over 3 s
+    plan = a_plan(rotation)
+    spin = Moment(2.2, MomentKind.SPIN, 1.0, "spin")
+    turn = Moment(2.42, MomentKind.FLIP, 3.0, "roll")  # a turn inside the same spin
     shot = dataclasses.replace(plan.shots[0], moments=(spin, turn))
     plan = dataclasses.replace(plan, shots=(shot,), candidates=(shot,))
     asked: list[float] = []
@@ -206,8 +218,20 @@ def test_a_slow_lens_spin_looking_down_is_a_tornado_dive(
 
     monkeypatch.setattr(attitude, "read_gravity_in_process", fake)
     measured = measure_turns(TOOLS, plan)
-    assert {1.7, 2.2, 2.7} <= set(asked)  # gravity is read through the spin
-    assert [m.name for m in measured.shots[0].moments] == [name, name]
+    assert len([t for t in asked if 1.0 <= t <= 4.0]) >= 5  # gravity is read through it
+    moments = measured.shots[0].moments
+    assert moments[1].name == name
+    assert moments[0].name == (name if name != "roll" else "spin")
+
+
+def test_a_slow_lens_spin_without_gravity_is_neither_a_trippy_spin_nor_a_tornado_dive() -> None:
+    rotation = np.zeros((int(6 * FPS), 3))
+    rotation[int(1.0 * FPS) : int(4.0 * FPS)] = ROLL * 150.0
+    found = Attitude(20.0, ())  # gravity read nowhere near the spin
+    assert attitude.spin_look(found, 1.0, 4.0) is None
+    assert attitude.spin_look(None, 1.0, 4.0) is None
+    level = dataclasses.replace(found, looks=((2.0, math.sin(math.radians(4.0))),))
+    assert attitude.spin_look(level, 1.0, 4.0) is None  # about level: a plain roll
 
 
 def test_without_the_gravity_model_names_stay_and_a_note_says_why() -> None:

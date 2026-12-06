@@ -29,9 +29,11 @@ signals (`docs/tricks.md`). Besides single turns, the signals tell apart:
   it a makita flip reads as a yaw spin or a flip;
 - a corkscrew: three or more rolls in a row;
 - a tic-toc: three or more quarter turns rocking back and forth on one axis;
-- a trippy spin: a slow, steady spin about the lens axis with nothing coming closer (the
-  camera looks up into open sky or treetops). The same spin with the camera looking down
-  is a tornado dive; only gravity can tell the two apart (`pipeline.measure_turns`).
+- a trippy spin: a reverse orbit, the quad circling a tree or a pillar with its top to
+  it, so the camera looks up and the picture spins slowly and steadily about the lens
+  with nothing coming closer (`trippy_frames`). The same spin looking down is a tornado
+  dive, and looking about level it is a roll or a corkscrew over the ground. Only gravity
+  tells them apart (`attitude.spin_look`), so without it no spin is named either.
 
 Tricks defined by where the quad goes rather than how it turns (plain dives, wall rides,
 taps, perches, skids, gaps, orbits) are not named.
@@ -115,6 +117,9 @@ class TrickConfig:
 # Names of a pattern found over several turns or a slow one, not of a single fast turn:
 # gravity measuring one of its turns does not rename it.
 TRIPPY = "trippy spin"
+TORNADO = "tornado dive"
+# Turn names a slow spin about the lens can show before gravity says what it was.
+SPIN_PARTS = frozenset({"roll", "double roll", "yaw spin", "flip", "spin"})
 REVERSE_S = "split-S reverse"
 PATTERNS = frozenset({"power loop", "tic-toc", TRIPPY})
 
@@ -292,6 +297,11 @@ def tic_toc_frames(
     return found
 
 
+def spin_name(look: str | None) -> str | None:
+    """The name of a slow lens spin by where the camera looked (`attitude.spin_look`)."""
+    return {"up": TRIPPY, "down": TORNADO}.get(look or "")
+
+
 def trippy_frames(
     rotation: FloatArray,
     confidence: FloatArray,
@@ -299,7 +309,9 @@ def trippy_frames(
     fps: float,
     config: TrickConfig | None = None,
 ) -> NDArray[np.bool_]:
-    """Per frame: whether it is inside a trippy spin (`TrickConfig`)."""
+    """Per frame: whether it is inside a slow, steady spin about the lens (`TrickConfig`):
+    a trippy spin or a tornado dive once gravity says where the camera looked
+    (`attitude.spin_look`), else neither."""
     config = config or TrickConfig()
     count = len(rotation)
     width = max(2, round(config.trippy_window_s * fps))

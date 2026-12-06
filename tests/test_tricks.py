@@ -97,7 +97,7 @@ def test_a_rock_that_mixes_in_pitch_still_rocks_back() -> None:
     assert tic_toc_frames(rotation, 30) == []
 
 
-def test_a_slow_steady_spin_about_the_lens_with_nothing_closing_in_is_a_trippy_spin() -> None:
+def test_a_slow_steady_spin_about_the_lens_with_nothing_closing_in_is_a_lens_spin() -> None:
     fps = 30
     spin = np.zeros((150, 3))
     spin[:, 2] = 130  # steady, about the lens axis

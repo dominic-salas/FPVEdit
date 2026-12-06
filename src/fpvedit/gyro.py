@@ -65,6 +65,9 @@ KNOWN_OFFSETS: dict[str, float] = {"thumb2": 0.040}
 PICTURE_SCALE = 0.67
 
 
+MOST_SKIPPED = 0.01  # a log with more damaged lines than this share is not trusted
+
+
 class GyroLogError(ValueError):
     """The gyro log could not be read."""
 
@@ -79,6 +82,7 @@ class GyroLog:
     times: FloatArray  # s from the start of the log
     rates: FloatArray  # (samples, 3) deg/s, the log's own axes
     clipped: int  # readings at the sensor's limit (the true rate was higher)
+    skipped: int = 0  # damaged lines left out (a camera that lost power cuts the last one)
 
     @property
     def rate_hz(self) -> float:
@@ -160,13 +164,23 @@ def read_gyro_log(path: Path) -> GyroLog:
         gscale = float(header["gscale"])
     except (KeyError, ValueError) as exc:
         raise GyroLogError(f"{path.name} has no usable gscale/tscale") from exc
-    rows = [line.split(",")[:4] for line in lines[first:] if line.strip()]
-    try:
-        data = np.asarray(rows, dtype=np.float64)
-    except ValueError as exc:
-        raise GyroLogError(f"{path.name} has rows that are not numbers") from exc
-    if data.ndim != 2 or len(data) < 2:
-        raise GyroLogError(f"{path.name} holds no readings")
+    rows: list[list[float]] = []
+    skipped = 0
+    for line in lines[first:]:
+        if not line.strip():
+            continue
+        fields = line.split(",")[:4]
+        try:
+            row = [float(field) for field in fields]
+        except ValueError:
+            row = []
+        if len(row) == 4 and all(math.isfinite(v) for v in row):
+            rows.append(row)
+        else:
+            skipped += 1
+    if len(rows) < 2 or skipped > MOST_SKIPPED * (len(rows) + skipped):
+        raise GyroLogError(f"{path.name} holds no readings or is mostly damaged")
+    data = np.asarray(rows, dtype=np.float64)
     times = data[:, 0] * tscale
     order = np.argsort(times, kind="stable")
     times, raw = times[order], data[order, 1:4]
@@ -181,6 +195,7 @@ def read_gyro_log(path: Path) -> GyroLog:
         times=times - times[0],
         rates=np.degrees(raw * gscale),
         clipped=int((np.abs(raw) >= CLIP_SHARE * 32767).sum()),
+        skipped=skipped,
     )
 
 
@@ -314,6 +329,14 @@ def sync(
     return GyroSync(axes, offset, drift, _match(gyro, flow, trusted & covered), len(found))
 
 
+def coverage(measurements: Measurements, log: GyroLog, sync_: GyroSync) -> NDArray[np.bool_]:
+    """Per frame: whether the log covers it, once lined up (`with_gyro` uses it there)."""
+    _, covered = frame_rates(
+        log, sync_.axes, len(measurements), measurements.fps, sync_.offset, sync_.drift
+    )
+    return covered
+
+
 def with_gyro(measurements: Measurements, log: GyroLog, sync_: GyroSync) -> Measurements:
     """``measurements`` with the turning rates read from the gyro wherever the log covers
     the frame, in the flow's scale (`PICTURE_SCALE`). Speed, approach and how sure the
@@ -356,15 +379,23 @@ def gyro_attitude(
     fps: float,
     config: GyroConfig | None = None,
     attitude_config: AttitudeConfig | None = None,
+    *,
+    covered: NDArray[np.bool_] | None = None,
 ) -> Attitude:
     """Every fast turn of gyro ``rotation`` (deg/s: pitch, yaw, roll, in the flow's scale
     as `with_gyro` leaves it), measured whole: the angle and axis are what the gyro turned
-    through, so each is a checked turn."""
+    through, so each is a checked turn.
+
+    ``covered`` marks the frames the log covers (`coverage`); a turn reaching outside them
+    was read from the picture, not the gyro, so it is left out here and named from the
+    picture as on any clip."""
     config = config or GyroConfig()
     rotation = np.nan_to_num(rotation) / PICTURE_SCALE
     spans = _widened(rotation, fast_turns(rotation, fps, attitude_config), fps, config)
     turns = []
     for start, end in spans:
+        if covered is not None and not covered[start:end].all():
+            continue
         net = rotation[start:end].sum(axis=0) / fps
         degrees = float(np.linalg.norm(net))
         if degrees <= 0:

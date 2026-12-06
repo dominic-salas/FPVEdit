@@ -57,7 +57,6 @@ from fpvedit.motion import CONFIDENCE
 from fpvedit.osd import Throttle
 from fpvedit.rating import ClipSignals, Quality, rate_shot
 from fpvedit.tricks import (
-    TRIPPY,
     TrickConfig,
     name_fast_turn,
     power_loop_frames,
@@ -258,16 +257,14 @@ def find_moments(
     spin = max(config.spin_floor, config.spin_factor * float(np.median(sustained[usable])))
     for index in _peaks(np.where(usable, sustained, 0.0), spin, config.spin_gap_s, fps):
         moments.append(Moment(index / fps, MomentKind.SPIN, config.spin_weight, "spin"))
-    # The turns of a trippy spin are the spin, so they take its name.
-    trippy = trippy_frames(motion.rotation, confidence, motion.divergence, fps) & usable
-    for k, moment in enumerate(moments):
-        index = min(round(moment.time * fps), len(trippy) - 1)
-        if trippy[index] and moment.trick in ("roll", "double roll", "yaw spin", "flip", "spin"):
-            moments[k] = dataclasses.replace(moment, trick=TRIPPY)
-    for start, end in runs(trippy):
+    # A slow lens spin is a trippy spin or a tornado dive only once gravity says where the
+    # camera looked (`pipeline.measure_turns`); until then its turns keep their names, and
+    # a spin with no turn found in it is a plain spin.
+    lens = trippy_frames(motion.rotation, confidence, motion.divergence, fps) & usable
+    for start, end in runs(lens):
         if not any(start <= round(m.time * fps) < end for m in moments):
             middle = (start + end) // 2
-            moments.append(Moment(middle / fps, MomentKind.SPIN, config.spin_weight, TRIPPY))
+            moments.append(Moment(middle / fps, MomentKind.SPIN, config.spin_weight, "spin"))
     close = max(config.pass_floor, float(np.quantile(approach[usable], config.pass_quantile)))
     baseline = rolling_median(approach, max(1, round(config.pass_baseline_s * fps)))
     sudden = usable & (approach - baseline >= config.pass_prominence)
