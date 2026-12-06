@@ -27,6 +27,19 @@
   yaw spin) is no longer given to a single turn. The trick descriptions were corrected by
   a pilot against the trick dictionary's clips: taps are with the bottom of the quad, and
   a trippy spin is a reverse orbit.
+- **FlowFlight scoring and effects reworked.** Combos now score like a skateboarding game:
+  each trick has its own points from its place in the Tricktionary (a flip 100 up to a
+  trippy spin 930), the same trick again in a combo is worth less each time, and the
+  multiplier counts different tricks, so variety beats repeating one trick. Everything sits
+  in a panel down the left side: a banner with the streak word (GOOD, GREAT, AWESOME,
+  PERFECT, INSANE, UNREAL) that changes as each trick lands, the combo's points and
+  multiplier, and its last tricks with what each added; a lone trick says JUST ONE. Each
+  kind of trick lands with its own burst, bursts grow with the streak, the picture's edges burn with a shimmering heat glow from PERFECT up, and
+  the tier colours sweep from cyan to gold. The words use a squared, extended italic like
+  HD goggle OSD fonts (Saira, widest and ExtraBold).
+  A turn too blurred to name is scored as its strongest axis (back or front flip, roll or
+  yaw spin) instead of a bare "flip". Flights already scored are scored again by the new
+  rules when they load.
 - **Analog, HDZero and action-camera recordings.** FPVEdit now tells which kind each recording
   is (analog goggles, HDZero digital goggles or an action camera such as a RunCam Thumb 2) from
   its size, frame rate, the maker named in the file, a `.gcsv` file beside it and its picture,

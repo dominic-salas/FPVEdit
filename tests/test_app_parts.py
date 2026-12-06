@@ -361,7 +361,7 @@ def test_pilot_page_shows_the_best_line_only_when_there_is_one(tmp_path: Path) -
 
 def test_pilot_page_shows_the_best_combo_and_offers_its_replay(tmp_path: Path) -> None:
     from fpvedit.app.pilotpage import PilotPage
-    from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
+    from fpvedit.combo import COMBO_VERSION, ComboRun, Trick, combo_of, trick_points
     from fpvedit.history import FlightHistory
     from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
 
@@ -376,14 +376,13 @@ def test_pilot_page_shows_the_best_combo_and_offers_its_replay(tmp_path: Path) -
     page.refresh()
     assert not page._columns["combo"].isVisible()
     assert not page._replay.isVisible()
-    roll = Trick(1.0, 1.5, "roll", 1.0, True, 250)
-    history.set_combos(
-        flight, ComboRun(COMBO_VERSION, (Combo((roll, roll), 1000, "NICE!", "57FF6B"),))
-    )
+    roll = Trick(1.0, 1.5, "roll", 1.0, True, trick_points("roll"))
+    flip = Trick(2.0, 2.5, "back flip", 1.0, True, trick_points("back flip"))
+    history.set_combos(flight, ComboRun(COMBO_VERSION, (combo_of((roll, flip, roll)),)))
     page.refresh()
     assert page._columns["combo"].isVisible()
-    assert page._stats["combo"].text() == "1,000"
-    assert "Roll 250 x2" in page._combo_chain.text()
+    assert page._stats["combo"].text() == f"{(110 + 100 + 82) * 2:,}"
+    assert "Roll 110 + Back flip 100 + Roll 82" in page._combo_chain.text()
     assert "YOUR BEST" in page._combo_chain.text()
     assert page._replay.isVisible()
     asked: list[object] = []

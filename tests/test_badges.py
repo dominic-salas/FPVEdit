@@ -6,17 +6,25 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from fpvedit.badges import CHALLENGES, challenge_done, earned, recap, weekly_challenge
-from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
+from fpvedit.combo import COMBO_VERSION, ComboRun, Trick, combo_of, trick_points
 from fpvedit.history import FlightHistory
 from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
 
 GOOD = FlightScore(Status.SCORED, SCORER_VERSION, 60.0, "daylight", freestyle=40.0, flow=50.0)
-ROLL = Trick(1.0, 1.5, "roll", 1.0, True, 250)
-DOUBLE = Trick(2.0, 3.0, "double back flip", 2.0, True, 750)
+ROLL = Trick(1.0, 1.5, "roll", 1.0, True, trick_points("roll"))
+DOUBLE = Trick(2.0, 3.0, "double back flip", 2.0, True, trick_points("double back flip"))
+# Five different tricks: (110 + 200 + 120 + 260 + 770) x5 = 7,300, a PERFECT combo.
+FIVE = (
+    ROLL,
+    DOUBLE,
+    Trick(3.0, 3.5, "yaw spin", 1.0, True, trick_points("yaw spin")),
+    Trick(4.0, 5.0, "power loop", 0.0, True, trick_points("power loop")),
+    Trick(5.5, 6.0, "rodeo flip", 1.0, True, trick_points("rodeo flip")),
+)
 
 
-def combo(*tricks: Trick, points: int = 500, bailed: bool = False) -> ComboRun:
-    return ComboRun(COMBO_VERSION, (Combo(tricks, points, "NICE!", "57FF6B", bailed),))
+def combo(*tricks: Trick, bailed: bool = False) -> ComboRun:
+    return ComboRun(COMBO_VERSION, (combo_of(tricks, bailed),))
 
 
 def saved(
@@ -39,7 +47,7 @@ def saved(
 def test_badges_are_earned_by_the_first_flight_that_meets_them(tmp_path: Path) -> None:
     history = saved(
         tmp_path,
-        [combo(ROLL), combo(ROLL, DOUBLE), combo(*[ROLL] * 5, points=6000)],
+        [combo(ROLL), combo(ROLL, DOUBLE), combo(*FIVE)],
     )
     got = {e.badge.key: e.flight.name for e in earned(history.flights())}
     assert got["double"] == "01.mp4"
@@ -50,7 +58,7 @@ def test_badges_are_earned_by_the_first_flight_that_meets_them(tmp_path: Path) -
 
 
 def test_a_bailed_combo_earns_nothing(tmp_path: Path) -> None:
-    history = saved(tmp_path, [combo(*[DOUBLE] * 5, points=0, bailed=True)])
+    history = saved(tmp_path, [combo(*[DOUBLE] * 5, bailed=True)])
     assert earned(history.flights()) == []
 
 
@@ -74,12 +82,9 @@ def test_only_a_flight_from_this_week_meets_the_challenge(tmp_path: Path) -> Non
     challenge = weekly_challenge(today)
     # Find a flight that meets this week's challenge, whatever it is.
     candidates = [
-        combo(ROLL, ROLL, ROLL, ROLL, ROLL, points=2000),
-        ComboRun(
-            COMBO_VERSION,
-            (Combo((Trick(1, 2, "power loop", 0, True, 300), ROLL), 600, "NICE!", "x"),),
-        ),
-        combo(Trick(1, 1.5, "back flip", 1, True, 250), ROLL, ROLL, ROLL, points=2000),
+        combo(*FIVE),
+        combo(Trick(1, 2, "power loop", 0, True, trick_points("power loop")), ROLL),
+        combo(Trick(1, 1.5, "back flip", 1, True, trick_points("back flip")), ROLL, ROLL, ROLL),
     ]
     history = saved(tmp_path, candidates, today=today)
     flights = history.flights()
@@ -92,13 +97,13 @@ def test_only_a_flight_from_this_week_meets_the_challenge(tmp_path: Path) -> Non
 
 
 def test_recap_names_the_latest_import_its_best_and_what_is_new(tmp_path: Path) -> None:
-    history = saved(tmp_path, [combo(ROLL), combo(ROLL, DOUBLE, points=2000)], batches=2)
+    history = saved(tmp_path, [combo(ROLL), combo(*FIVE)], batches=2)
     text = recap(history.flights())
     assert text.startswith("Last import: 1 flight")
-    assert "2,000 NICE!" in text
+    assert "7,300 PERFECT" in text
     assert "01.mp4" in text
     assert "a new personal best" in text
-    assert "Double up" in text and "Great!" in text
+    assert "Double up" in text and "Awesome!" in text
 
 
 def test_recap_of_no_flights_is_empty() -> None:
