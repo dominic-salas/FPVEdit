@@ -63,7 +63,7 @@ on these same clips, so expect less on other footage.
 | 21 | Split-S | Half roll then half back flip, reversing direction | roll |
 | 22 | Look back | Starts a front flip, stops upside down looking back at what it passed, then finishes the flip | front flip |
 | 23 | Flare stop | Pitches up hard to stop | not named (sometimes a combo by mistake) |
-| 24 | Perch | Lands on top of something | not named |
+| 24 | Perch | Lands on top of something | perch (with a gyro log) |
 | 25 | Disarm perch | Perch with the motors cut | not named |
 | 26 | Gap | Flies through a small opening | roll when it rolls through |
 | 27 | Rail slide | Touches a rail and slides along it | not named |
@@ -133,6 +133,19 @@ on these same clips, so expect less on other footage.
 | 91 | Trippy spin switch roll | The same rolling the other way | trippy spin (with gravity) |
 | 92 | Trippy spin figure 8 | A reverse orbit flown as a figure 8 round two trees | trippy spin (with gravity) |
 | 93 | Trippy spin hurricane flip | Dropped: not a real dictionary trick, by a pilot's call | not named |
+
+## With an action camera's gyro log
+
+A log beside the recording is read by `trickreader`: the quad's attitude, and from the
+accelerometer its throttle and its height over a few seconds. On top of the names above:
+
+- **Yaw spin looking at the ground.** Flown mostly on the roll stick, but the quad turns
+  about the vertical and never goes over, so it is a yaw spin and not a roll. A slow steady
+  one is a tornado dive.
+- **Split-S.** The half roll and half flip must also lose height.
+- **Perch.** The quad sits dead still in the middle of a flight after a soft touchdown. A
+  landing with a new take-off soon after reads the same.
+- **Huck.** The log cannot see the object, so a huck is a roll.
 
 ## What the camera cannot tell apart
 

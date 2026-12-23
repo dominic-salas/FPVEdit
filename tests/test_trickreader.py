@@ -14,7 +14,15 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from fpvedit.trickreader import decode, from_gyro, from_picture, read_track, simulate, strokes
+from fpvedit.trickreader import (
+    decode,
+    from_gyro,
+    from_picture,
+    perches,
+    read_track,
+    simulate,
+    strokes,
+)
 from fpvedit.trickreader.decode import strictness
 from fpvedit.trickreader.dictionary import TRICKS, Step, TrickDef
 from fpvedit.trickreader.strokes import Stroke
@@ -288,3 +296,29 @@ def test_a_slow_steady_spin_down_is_a_tornado_dive() -> None:
     down = {"up_start": 0.46, "up_mid": 0.1, "up_end": -0.2, "look": -49.0}
     slow = _stroke((55, 13, 306), 311, 0.0, seconds=1.74, spin=-289.0, **down)
     assert [r.name for r in decode([slow]).tricks] == ["tornado dive"]
+
+
+def _sitting(touchdown: float, after: float = 200.0, shake: float = 0.001) -> Track:
+    """Ten seconds: flying, a touchdown at 4 s, sitting until 7 s, then flying again."""
+    rng = np.random.default_rng(3)
+    rate, push = np.full(2000, 100.0), 1.0 + rng.normal(0, 0.2, 2000)
+    rate[1400:] = after
+    rate[800:1400], push[800:1400] = 0.3, 1.0 + rng.normal(0, shake, 600)
+    push[780:800] = touchdown
+    rates = np.column_stack([rate, 0 * rate, 0 * rate])
+    up = np.tile([0.0, -1.0, 0.0], (2000, 1))
+    return Track(200.0, 0.0, rates, up, push, np.ones(2000), "gyro")
+
+
+def test_sitting_still_mid_flight_is_a_perch() -> None:
+    found = perches(_sitting(1.8))
+    assert len(found) == 1
+    assert found[0][0] == pytest.approx(4.0, abs=0.3)
+    assert perches(_sitting(1.8, shake=0.03)) == []  # hovering
+    assert perches(_sitting(4.0)) == []  # a crash
+    assert perches(_sitting(1.8, after=0.3)) == []  # landed for good
+
+
+def test_a_simulated_flight_has_no_perches() -> None:
+    flight = simulate.flight(["roll", "back flip"], seed=4)
+    assert perches(from_gyro(flight.times, flight.gyro, flight.accel)) == []
