@@ -36,7 +36,8 @@ class Step:
     round steadily: a loop); when
     the push is unknown, a "high" step counts as punched if it took at least ``slow`` s.
     ``where``: "vertical" (the turn's axis near vertical: a flat spin), "level" (axis near
-    level: a loop in a vertical plane, or a yaw on its side), "nose-up"/"nose-down" (the
+    level: a loop in a vertical plane), "side" (that, with the quad on its side),
+    "nose-up"/"nose-down" (the
     camera well above/below the horizon), "nose-level" (neither); for a pause, "inverted"
     or "upright". Needs gravity unless ``soft`` (then an
     unknown attitude passes).
@@ -86,11 +87,11 @@ TRICKS: tuple[TrickDef, ...] = (
     # Single turns.
     TrickDef(
         "back flip",
-        (Step("pitch", 360, 75, sign="back", push="low", min_rate=100, seconds=(0.0, 2.2)),),
+        (Step("pitch", 360, 75, sign="back", push="low", min_rate=100, seconds=(0.0, 2.6)),),
     ),
     TrickDef(
         "front flip",
-        (Step("pitch", 360, 75, sign="front", push="low", min_rate=100, seconds=(0.0, 2.2)),),
+        (Step("pitch", 360, 75, sign="front", push="low", min_rate=100, seconds=(0.0, 2.6)),),
     ),
     TrickDef("double back flip", (Step("pitch", 720, 90, sign="back", push="low", min_rate=150),)),
     TrickDef(
@@ -105,7 +106,7 @@ TRICKS: tuple[TrickDef, ...] = (
                 75,
                 push="low",
                 min_rate=100,
-                seconds=(0.0, 2.2),
+                seconds=(0.0, 2.6),
                 where="nose-level",
                 soft=True,
             ),
@@ -119,7 +120,7 @@ TRICKS: tuple[TrickDef, ...] = (
         "barrel roll",
         (
             Step(
-                "roll", 360, 75, push="high", slow=1.2, min_rate=120, where="nose-level", soft=True
+                "roll", 360, 75, push="high", slow=1.2, min_rate=200, where="nose-level", soft=True
             ),
         ),
     ),
@@ -133,7 +134,7 @@ TRICKS: tuple[TrickDef, ...] = (
                 push="high",
                 slow=1.2,
                 more=True,
-                min_rate=120,
+                min_rate=200,
                 where="nose-level",
                 soft=True,
             ),
@@ -148,7 +149,7 @@ TRICKS: tuple[TrickDef, ...] = (
     TrickDef("laser flip", (Step("pitch+roll", 360, 75, min_rate=250),)),
     TrickDef("inverted yaw spin", (Step("pitch+yaw", 360, 75, sign="back", min_rate=250),)),
     # Where the quad faces.
-    TrickDef("makita flip", (Step("yaw", 360, 80, where="level", min_rate=150),), clean=False),
+    TrickDef("makita flip", (Step("yaw", 360, 80, where="side", min_rate=150),), clean=False),
     TrickDef(
         "trippy spin",
         (Step("lens", 360, 90, more=True, where="nose-up", seconds=(1.3, INF), max_rate=550),),

@@ -9,6 +9,7 @@ flights check the dictionary itself.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -140,7 +141,7 @@ def test_tolerances_tighten_with_points() -> None:
 
 def test_a_makita_needs_the_quad_on_its_side() -> None:
     flat = _stroke((0, 1, 0), 360, 0.0, axis_elevation=85.0)
-    side = _stroke((0, 1, 0), 360, 2.0, axis_elevation=10.0)
+    side = _stroke((0, 1, 0), 360, 2.0, axis_elevation=10.0, up_start=0.1, up_end=-0.1)
     assert [r.name for r in decode([flat, side]).tricks] == ["yaw spin", "makita flip"]
 
 
@@ -148,6 +149,19 @@ def test_a_power_loop_needs_the_push() -> None:
     punched = _stroke((1, 0, 0), 360, 0.0, seconds=1.4, push=2.2)
     cut = _stroke((1, 0, 0), 360, 3.0, seconds=0.55, push=0.4)
     assert [r.name for r in decode([punched, cut]).tricks] == ["power loop", "back flip"]
+
+
+def test_a_half_turn_counts_by_where_it_took_the_quad() -> None:
+    # As flown on 2026-12-08 at 1:35: 231 degrees of pitch to get upside down, a turn and a
+    # third of yaw there, and 122 degrees of roll to come out.
+    flown = [
+        _stroke((1, 0, 0), 231, 0.0, up_start=0.77, up_end=-0.92),
+        _stroke((0, 1, 0), 483, 0.5, seconds=0.7, up_start=-0.91, up_end=-0.91),
+        _stroke((0, -38, 116), 122, 1.2, seconds=0.3, up_start=-0.89, up_end=0.62),
+    ]
+    assert [r.name for r in decode(flown).tricks] == ["inverted yaw spin"]
+    level = [replace(s, up_start=1.0, up_end=1.0) for s in flown]
+    assert "inverted yaw spin" not in [r.name for r in decode(level).tricks]
 
 
 def test_a_punched_flip_is_not_a_power_loop() -> None:

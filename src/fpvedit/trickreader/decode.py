@@ -59,8 +59,8 @@ class DecodeConfig:
     # round: slower, with the props still pulling. So the peak rate tells them apart first.
     flip_s: float = 1.6  # s: a flip whose push is unknown is done by now
     snap_rate: float = 550.0  # deg/s: faster than this is snapped whatever the push
-    push_low: float = 1.15  # a low push is at most this (g; 1 is a hover)
-    push_high: float = 1.3  # a high push is at least this
+    push_low: float = 1.2  # a low push is at most this (g; 1 is a hover)
+    push_high: float = 1.2  # a high push is at least this
     # Cosine from level at a clean trick's start and end. Fast flight leans 60 degrees and
     # the gravity estimate strays another 15.
     clean_upright: float = 0.0
@@ -68,6 +68,7 @@ class DecodeConfig:
     max_strokes: int = 14  # longest run of strokes one trick may explain
     max_seconds: float = 8.0
     vertical_deg: float = 50.0  # axis elevation of a flat spin
+    side_cos: float = 0.55  # |cosine from level| at the ends of a spin on its side
     level_deg: float = 40.0  # axis elevation of a spin on its side
     # By where the camera faced: fast flight alone pitches the nose 40-60 degrees down.
     look_up_deg: float = 10.0
@@ -123,6 +124,8 @@ class _Group:
     look: float
     rate: float
     peak: float
+    up_start: float
+    up_end: float
 
 
 def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
@@ -152,6 +155,8 @@ def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
         middle([s.look for s in big]),
         float(np.linalg.norm(vector)) / max(duration, 1e-6),
         max(s.peak for s in chosen),
+        chosen[0].up_start,
+        chosen[-1].up_end,
     )
 
 
@@ -185,13 +190,31 @@ def _push_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     return not snapped and group.push >= config.push_high
 
 
+def _angle_tolerance(step: Step, group: _Group, over: float, picture: bool, tol: float) -> float:
+    """How far (deg) the step's turn may be off. Where gravity shows what the turn did, that
+    counts for more than its degrees: a quad leaning into fast flight takes 130 or 230 of
+    them to go from upright to upside down."""
+    if not (math.isfinite(group.up_start) and math.isfinite(group.up_end)):
+        return tol
+    turned_over = group.up_start * group.up_end < 0 and abs(group.up_start - group.up_end) >= 1.3
+    if turned_over and step.degrees == 180 and step.axis in ("pitch", "roll"):
+        return max(tol, 90.0)
+    # The flow loses degrees in a snapped turn; upright before and after, it went round.
+    round_again = min(group.up_start, group.up_end) >= 0.5 and group.peak >= 550.0
+    if picture and step.degrees == 360 and over < 0 and round_again:
+        return max(tol, 165.0)
+    return tol
+
+
 def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     if step.where == "any":
         return True
     value = group.look if step.where.startswith("nose") else group.elevation
     if not math.isfinite(value):
         return step.soft
+    ends = [v for v in (group.up_start, group.up_end) if math.isfinite(v)]
     checks = {
+        "side": value <= config.level_deg and all(abs(v) <= config.side_cos for v in ends),
         "vertical": value >= config.vertical_deg,
         "level": value <= config.level_deg,
         "nose-up": value >= config.look_up_deg,
@@ -241,6 +264,7 @@ class _Fitter:
         self.config = config
         self.points = points
         picture = track is not None and track.source == "picture"
+        self.picture = picture
         self.slack = config.picture_slack if picture else 1.0
         self.axis_tol = (
             config.picture_axis_tol
@@ -314,7 +338,8 @@ class _Fitter:
                 continue
             axis_err = misfit / (self.axis_tol * scale)
             over = size - step.degrees
-            angle_err = (0.0 if step.more and over > 0 else over) / (step.tol * scale * self.slack)
+            tol = _angle_tolerance(step, group, over, self.picture, step.tol * scale * self.slack)
+            angle_err = (0.0 if step.more and over > 0 else over) / tol
             duration = group.end - group.start
             ok = (
                 abs(angle_err) <= 1.0
