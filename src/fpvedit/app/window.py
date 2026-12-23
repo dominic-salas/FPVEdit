@@ -797,7 +797,7 @@ class MainWindow(QMainWindow):
         inner.addWidget(logo)
         for child in (mark, logo):
             child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        link.setFixedSize(26 + 10 + logo.width(), 36)
+        link.setFixedSize(26 + 10 + logo.width(), 34)  # leaves room for its focus outline
         return link
 
     def _build_modes(self) -> dict[int, QPushButton]:

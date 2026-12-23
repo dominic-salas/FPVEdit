@@ -207,7 +207,7 @@ class LabelPage(QWidget):
             shortcut(sequence, self._unless_typing(self.undo))
         for sequence in ("S", "Right"):
             shortcut(sequence, self._unless_typing(self.skip))
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # the keys come back here after a search
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # the keys come back here after a search
         shortcut(SEARCH_KEY, self._start_search)
         shortcut("Escape", self._escape)
         self._show_progress()

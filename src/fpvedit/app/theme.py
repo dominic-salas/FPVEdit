@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication
 from fpvedit.app import focusring, titlebar
 
 FONTS = Path(__file__).parent / "fonts"
+SYMBOLS = "Segoe UI Symbol"  # draws ★ ▶ ↶ and other signs the bundled fonts lack
 
 
 # Corner radii in px: pictures, controls, panels.
@@ -96,11 +97,15 @@ def load_fonts() -> Fonts:
     def first(*names: str) -> str:
         return next((name for name in names if name in families), names[-1])
 
-    return Fonts(
+    fonts = Fonts(
         sans=first("Sofia Sans", "Segoe UI", "Arial"),
         display=first("Sofia Sans Condensed", "Bahnschrift", "Segoe UI", "Arial"),
         mono=first("Martian Mono", "Cascadia Mono", "Consolas", "Courier New"),
     )
+    for family in (fonts.sans, fonts.display, fonts.mono):
+        # Left to itself, Windows takes the signs from a font with jagged small sizes.
+        QFont.insertSubstitution(family, SYMBOLS)
+    return fonts
 
 
 def data_font(fonts: Fonts, size: float = 8.0) -> QFont:
@@ -175,7 +180,7 @@ def stylesheet(p: Palette, fonts: Fonts) -> str:
 
     QPushButton {{ background: transparent; color: {p.text}; border: 1px solid {p.border_strong};
         border-radius: {control}; padding: 6px 12px; font-family: {sans}; font-size: 10.5pt;
-        font-weight: 600; }}
+        font-weight: 600; outline: none; min-height: 19px; }}  /* as high as one with a ★ */
     QPushButton:hover {{ border-color: {p.border_input}; background: {p.surface}; }}
     QPushButton:pressed {{ background: {p.surface_2}; }}
     QPushButton:disabled {{ color: {p.faint}; border-color: {p.border}; background: transparent; }}
@@ -203,6 +208,14 @@ def stylesheet(p: Palette, fonts: Fonts) -> str:
         selection-background-color: {p.surface_2}; color: {p.text}; }}
     QComboBox::drop-down {{ border: none; width: 18px; }}
     QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0; border: none; }}
+
+    QCheckBox {{ outline: none; }}
+    QCheckBox::indicator:unchecked {{ width: 12px; height: 12px; background: {p.surface};
+        border: 1px solid {p.border_input}; border-radius: {control}; }}
+
+    QSlider::groove:horizontal {{ height: 4px; background: {p.border_strong}; }}
+    QSlider::handle:horizontal {{ width: 12px; margin: -4px 0; background: {p.text};
+        border-radius: {control}; }}
 
     QProgressBar {{ background: {p.border}; border: none; max-height: 4px; min-height: 4px; }}
     QProgressBar::chunk {{ background: {p.accent}; }}

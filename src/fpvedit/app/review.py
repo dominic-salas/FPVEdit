@@ -565,7 +565,7 @@ class ReviewPage(QWidget):
         for stars in range(1, 6):
             star = button("☆", functools.partial(self.rate_current, stars))
             star.setToolTip(f"{stars} star{'s' if stars > 1 else ''} (or press {stars})")
-            star.setFixedWidth(34)
+            star.setFixedWidth(40)
             mine.addWidget(star)
             self._my_star_buttons.append(star)
             self._rating_widgets.append(star)

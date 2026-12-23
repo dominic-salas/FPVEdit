@@ -10,8 +10,8 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QSettings, Qt, QTimer
-from PySide6.QtGui import QContextMenuEvent
+from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
+from PySide6.QtGui import QContextMenuEvent, QFont
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidgetItem, QMenu
 
@@ -238,6 +238,79 @@ def test_the_keyboard_outlines_every_button_and_a_click_does_not() -> None:
     window.close()
 
 
+def test_the_outline_stands_off_a_button_that_fills_its_corner_and_follows_it() -> None:
+    from PySide6.QtWidgets import QListWidget, QPushButton, QVBoxLayout, QWidget
+
+    from fpvedit.app import theme
+    from fpvedit.app.focusring import FocusRing
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    theme.apply(app, theme.DARK, theme.load_fonts())
+    window = QWidget()
+    outer = QVBoxLayout(window)
+    outer.setContentsMargins(20, 20, 20, 20)
+    panel = QWidget()
+    column = QVBoxLayout(panel)
+    column.setContentsMargins(0, 0, 0, 0)
+    primary, clips = QPushButton("Export"), QListWidget()
+    primary.setProperty("primary", "true")
+    column.addWidget(primary)
+    column.addWidget(clips)
+    outer.addWidget(panel)
+    window.show()
+    window.activateWindow()
+    clips.setFocus()
+    app.processEvents()
+
+    def gap() -> tuple[int, int]:
+        (ring,) = [ring for ring in window.findChildren(FocusRing) if ring.isVisible()]
+        target = app.focusWidget()
+        assert target is not None
+        away = target.mapToGlobal(QPoint(0, 0)) - ring.mapToGlobal(QPoint(0, 0))
+        return away.x(), away.y()
+
+    QTest.keyClick(clips, Qt.Key.Key_Tab)
+    assert app.focusWidget() is primary and gap() == (4, 4)
+    outer.setContentsMargins(60, 40, 20, 20)  # only the panel moves in the window
+    app.processEvents()
+    assert gap() == (4, 4)
+    QTest.keyClick(primary, Qt.Key.Key_Tab)
+    assert app.focusWidget() is clips and gap() == (4, 4)
+    primary.setFocus(Qt.FocusReason.MouseFocusReason)
+    clips.resize(40, 40)  # before Qt has deleted the outline it had
+    assert not [ring for ring in window.findChildren(FocusRing) if ring.isVisible()]
+    window.close()
+
+
+def test_the_outline_does_not_keep_a_closed_window_alive() -> None:
+    """Freed only when the focus next moved, the window took Qt down with it."""
+    from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
+    from shiboken6 import isValid
+
+    from fpvedit.app import theme
+    from fpvedit.app.focusring import FocusRing
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    theme.apply(app, theme.DARK, theme.load_fonts())
+    window = QWidget()
+    column = QVBoxLayout(window)
+    column.setContentsMargins(20, 20, 20, 20)
+    first, second = QPushButton("Yes"), QPushButton("No")
+    column.addWidget(first)
+    column.addWidget(second)
+    window.show()
+    window.activateWindow()
+    first.setFocus()
+    app.processEvents()
+    QTest.keyClick(first, Qt.Key.Key_Tab)
+    (ring,) = window.findChildren(FocusRing)
+    window.close()
+    del window
+    assert not isValid(ring) and not isValid(second)
+
+
 def test_the_bundled_fonts_are_the_ones_used() -> None:
     from PySide6.QtWidgets import QApplication
 
@@ -245,6 +318,7 @@ def test_the_bundled_fonts_are_the_ones_used() -> None:
 
     _ = QApplication.instance() or QApplication([])
     assert load_fonts() == Fonts("Sofia Sans", "Sofia Sans Condensed", "Martian Mono")
+    assert [s.lower() for s in QFont.substitutes("Sofia Sans")] == ["segoe ui symbol"]
 
 
 def test_montages_default_to_the_videos_folder_not_the_clips_card(tmp_path: Path) -> None:
