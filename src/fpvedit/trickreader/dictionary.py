@@ -28,7 +28,8 @@ class Step:
     """One step of a trick.
 
     ``axis``: "pitch", "roll", "yaw", two at once ("pitch+roll", "pitch+yaw",
-    "roll+yaw"), "lens" (about the way the camera faces, whatever its tilt), or "pause"
+    "roll+yaw"), "lens" (about the way the camera faces, whatever its tilt), "spin" (about
+    the world's vertical, whichever sticks flew it; needs gravity), or "pause"
     (no turn: a held moment, its length in ``seconds``).
     ``sign``: "back"/"front" for a pitch; "same N"/"opposite N" to match the direction
     of step N (from 1) about the same axis; "alt" the opposite of the step before.
@@ -38,7 +39,8 @@ class Step:
     ``where``: "vertical" (the turn's axis near vertical: a flat spin), "level" (axis near
     level: a loop in a vertical plane), "side" (that, with the quad on its side),
     "nose-up"/"nose-down" (the
-    camera well above/below the horizon), "nose-level" (neither); for a pause, "inverted"
+    camera well above/below the horizon), "nose-level" (neither), "rolled" (it went upside
+    down and did not spin about the vertical); for a pause, "inverted"
     or "upright". Needs gravity unless ``soft`` (then an
     unknown attitude passes).
     """
@@ -63,6 +65,7 @@ class TrickDef:
     steps: tuple[Step, ...]
     clean: bool = True  # starts and ends about upright (when gravity is known)
     gap_s: float = 0.4  # longest gap between turns inside the trick, pauses aside
+    drops: bool = False  # ends lower than it started (when the height is known)
 
 
 def _rocking(
@@ -145,6 +148,13 @@ TRICKS: tuple[TrickDef, ...] = (
     TrickDef("yaw spin", (Step("yaw", 360, 80, where="vertical", min_rate=150),)),
     # Without gravity, slow yaw may be an orbit or a carve: only a quick one is a spin.
     TrickDef("yaw spin", (Step("yaw", 360, 80, where="vertical", soft=True, min_rate=250),)),
+    # Looking down at the ground, a spin is mostly roll stick. It never takes the quad over.
+    TrickDef("yaw spin", (Step("spin", 360, 80, min_rate=165),)),
+    # A roll with yaw in it, the camera's horizon going right round.
+    TrickDef(
+        "roll",
+        (Step("lens", 360, 75, where="rolled", push="low", min_rate=150, seconds=(0.0, 2.6)),),
+    ),
     # Two axes at once.
     TrickDef("laser flip", (Step("pitch+roll", 360, 75, min_rate=250),)),
     TrickDef("inverted yaw spin", (Step("pitch+yaw", 360, 75, sign="back", min_rate=250),)),
@@ -157,7 +167,7 @@ TRICKS: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "tornado dive",
-        (Step("lens", 360, 90, more=True, where="nose-down", seconds=(1.2, INF), max_rate=550),),
+        (Step("lens", 360, 90, more=True, where="nose-down", seconds=(1.2, INF), max_rate=350),),
         clean=False,
     ),
     # Loops: a full pitch with the props pushing.
@@ -214,15 +224,15 @@ TRICKS: tuple[TrickDef, ...] = (
     TrickDef(
         "inverted yaw spin",
         (
-            Step("pitch", 180, 50, sign="back"),
+            Step("pitch", 180, 50),
             Step("yaw", 360, 80, more=True),
-            Step("pitch", 180, 50, sign="same 1"),
+            Step("pitch", 180, 50),
         ),
     ),
     TrickDef(  # rolled out of instead of pitched
         "inverted yaw spin",
         (
-            Step("pitch", 180, 55, sign="back"),
+            Step("pitch", 180, 55),
             Step("yaw", 360, 80, more=True),
             Step("roll", 180, 55),
         ),
@@ -252,10 +262,11 @@ TRICKS: tuple[TrickDef, ...] = (
     TrickDef(
         "split-S",
         (Step("roll", 180, 50), Step("pitch", 180, 55, sign="back")),
+        drops=True,
     ),
     TrickDef(
         "split-S reverse",
-        (Step("roll", 180, 50), Step("pitch", 180, 55, sign="front", push="high", slow=0.4)),
+        (Step("roll", 180, 50), Step("pitch", 180, 55, sign="front")),
     ),
     TrickDef(
         "Immelmann",
@@ -263,11 +274,15 @@ TRICKS: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "juicy flick",
-        (Step("pitch", 180, 55, sign="back"), Step("roll", 180, 50), Step("yaw", 180, 55)),
+        (Step("pitch", 180, 55), Step("roll", 180, 50), Step("yaw", 180, 55)),
+    ),
+    TrickDef(
+        "juicy flick",
+        (Step("pitch", 180, 55), Step("roll", 180, 50), Step("spin", 180, 90)),
     ),
     TrickDef(
         "Vanny roll",
-        (Step("yaw", 180, 55), Step("roll", 720, 90, more=True, push="high", slow=1.2)),
+        (Step("yaw", 180, 55), Step("roll", 360, 75, more=True, where="nose-level", soft=True)),
     ),
     TrickDef(
         "knife edge front flip",

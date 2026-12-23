@@ -18,7 +18,7 @@ from fpvedit.trickreader import decode, from_gyro, from_picture, read_track, sim
 from fpvedit.trickreader.decode import strictness
 from fpvedit.trickreader.dictionary import TRICKS, Step, TrickDef
 from fpvedit.trickreader.strokes import Stroke
-from fpvedit.trickreader.track import body_from_camera, uptilt_from_turns
+from fpvedit.trickreader.track import Track, body_from_camera, uptilt_from_turns
 
 
 def _read(names: list[str], seed: int) -> tuple[simulate.Flight, list[tuple[str, float, float]]]:
@@ -180,6 +180,49 @@ def test_a_trippy_spin_looks_clearly_up() -> None:
     assert [r.name for r in decode([up]).tricks] == ["trippy spin"]
 
 
+def test_a_spin_looking_at_the_ground_is_not_a_roll() -> None:
+    # 2026-12-08 at 80.5 s: a yaw spin flown on the roll stick, facing the ground.
+    down = {"up_start": 0.46, "up_mid": 0.1, "up_end": 0.1, "look": -70.0}
+    spin = _stroke((21, 82, -430), 438, 0.0, seconds=1.9, spin=419.0, up_low=-0.6, **down)
+    roll = _stroke((0, 0, 1), 360, 4.0, seconds=0.5, spin=30.0, up_low=-0.9)
+    assert [r.name for r in decode([replace(spin, peak=801.0), roll]).tricks] == [
+        "yaw spin",
+        "roll",
+    ]
+
+
+def test_a_half_yaw_and_a_roll_are_a_vanny_roll() -> None:
+    steps = [_stroke((0, -1, 0), 170, 0.0), _stroke((0, 0, 1), 370, 0.5, push=1.5, seconds=1.4)]
+    assert [r.name for r in decode(steps).tricks] == ["Vanny roll"]
+
+
+def test_a_split_s_has_to_drop() -> None:
+    steps = [
+        _stroke((0, 0, 1), 178, 0.0, up_end=-0.9),
+        _stroke((1, 0, 0), 175, 0.5, up_start=-0.9, push=2.0),
+    ]
+    flat = np.zeros((400, 3))
+    up = np.tile([0.0, -1.0, 0.0], (400, 1))
+    ones = np.ones(400)
+    track = Track(200.0, 0.0, flat, up, ones, ones, "gyro", climb=-3.0 * ones)
+    assert [r.name for r in decode(steps, track).tricks] == ["split-S"]
+    assert decode(steps, replace(track, climb=ones)).tricks == ()
+
+
+def test_height_is_read_from_the_push() -> None:
+    sim = simulate.Simulator(seed=60, uptilt=28.0)
+    sim.cruise(2.0)
+    for name in ("split-S", "back flip", "split-S"):
+        sim.ordinary(3.0)
+        sim.cruise(1.0)
+        sim.trick(name)
+    sim.ordinary(3.0)
+    flight = sim.log()
+    track = from_gyro(flight.times, flight.gyro, flight.accel)
+    drops = [track.rise(start, end) for _, start, end in flight.tricks]
+    assert drops[0] < -2 and drops[2] < -2 and drops[1] > 0
+
+
 def test_a_punched_flip_is_not_a_power_loop() -> None:
     # As flown on 2026-12-06: 4 g just before, then snapped round at 830 deg/s.
     snapped = _stroke((1, 0, 0), 382, 0.0, seconds=0.65, push=2.0)
@@ -200,7 +243,17 @@ def test_an_accelerometer_logged_the_other_way_round_is_put_right() -> None:
 
 
 def test_dictionary_steps_are_well_formed() -> None:
-    known_axes = {"pitch", "roll", "yaw", "pitch+roll", "pitch+yaw", "roll+yaw", "lens", "pause"}
+    known_axes = {
+        "pitch",
+        "roll",
+        "yaw",
+        "pitch+roll",
+        "pitch+yaw",
+        "roll+yaw",
+        "lens",
+        "spin",
+        "pause",
+    }
     for trick in TRICKS:
         assert isinstance(trick, TrickDef)
         for number, step in enumerate(trick.steps, start=1):

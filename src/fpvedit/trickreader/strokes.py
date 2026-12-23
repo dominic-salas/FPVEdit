@@ -63,6 +63,11 @@ class Stroke:
     look: float  # median elevation the camera faced, deg; NaN unknown
     axis_elevation: float  # deg the rotation axis stood from level, 0-90; NaN unknown
     sure: float  # mean trust in the rates
+    # How far it turned about the world's vertical, deg (signed): nearly all of a yaw spin
+    # and next to none of a level roll or flip, whichever sticks flew it. NaN unknown.
+    spin: float = math.nan
+    up_low: float = math.nan  # the least upright it got (cosine from level)
+    push_over: float = math.nan  # mean push while upside down; NaN if it never was
 
     @property
     def duration(self) -> float:
@@ -218,6 +223,14 @@ def _stroke(track: Track, a: int, b: int, vector: FloatArray) -> Stroke:
     # The push while it turned hard: a pilot punches out once a flip is round.
     hard = rate >= 0.5 * float(rate.max()) if b > a else np.zeros(0, dtype=bool)
     push = track.push[a:b][hard] if hard.any() else track.push[a:b]
+    spin = low = over = nan
+    if known.mean() >= 0.6:
+        about = np.einsum("ni,ni->n", track.rates[a:b], np.nan_to_num(up))
+        spin = float(about.sum()) / track.rate_hz / float(known.mean())
+        low = float(np.nanmin(upright))
+        inverted = known & (np.nan_to_num(upright) < 0) & np.isfinite(track.push[a:b])
+        if inverted.any():
+            over = float(track.push[a:b][inverted].mean())
     return Stroke(
         start=track.seconds(a),
         end=track.seconds(b),
@@ -234,6 +247,9 @@ def _stroke(track: Track, a: int, b: int, vector: FloatArray) -> Stroke:
         look=look,
         axis_elevation=elevation,
         sure=float(np.mean(track.sure[a:b])) if b > a else 0.0,
+        spin=spin,
+        up_low=low,
+        push_over=over,
     )
 
 

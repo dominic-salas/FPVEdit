@@ -58,6 +58,9 @@ class TrackConfig:
     blur_reach_s: float = 0.08
     blur_rate: float = 120.0
     blur_share: float = 80.0  # percentile of the neighbours' turning about the axis
+    # Height from the push: what it lifts beyond gravity, summed twice. Each sum drifts, so
+    # each is kept about zero over this long (s, Gaussian sigma).
+    climb_sigma_s: float = 4.0
     steady_g: float = 0.4  # pushes this near 1 g settle the accelerometer's signs
     # A gyro's offset is the mean rate over still stretches: under `still_rate` deg/s for
     # at least `still_s`.
@@ -83,6 +86,7 @@ class Track:
     sure: FloatArray  # (n,) 0-1
     source: str  # "gyro" or "picture"
     uptilt: float = 0.0  # deg, the camera's up-tilt that was taken out
+    climb: FloatArray | None = None  # (n,) m/s upwards, good over a few seconds; None unknown
 
     def __len__(self) -> int:
         return len(self.rates)
@@ -94,6 +98,13 @@ class Track:
 
     def seconds(self, index: float) -> float:
         return self.start + index / self.rate_hz
+
+    def rise(self, start: float, end: float) -> float:
+        """Metres climbed between two moments (negative: dropped); NaN unknown."""
+        if self.climb is None:
+            return math.nan
+        a, b = max(0, self.index(start)), min(len(self), self.index(end))
+        return float(self.climb[a:b].sum() / self.rate_hz) if b > a else math.nan
 
     def index(self, seconds: float) -> int:
         return round((seconds - self.start) * self.rate_hz)
@@ -326,7 +337,15 @@ def from_gyro(
     mean_up /= np.maximum(np.linalg.norm(mean_up, axis=1), 1e-9)[:, None]
     up = np.einsum("nji,nj->ni", matrices, mean_up)  # world to body: transpose
     strength = _gaussian(size, np.ones(count), max(1.0, config.push_smooth_s * rate))
-    return Track(rate, start + first, rates, up, strength, np.ones(count), "gyro", uptilt)
+    climb = climb_rate(np.einsum("ni,ni->n", push, up), rate, config)
+    return Track(rate, start + first, rates, up, strength, np.ones(count), "gyro", uptilt, climb)
+
+
+def climb_rate(lift: FloatArray, rate_hz: float, config: TrackConfig) -> FloatArray:
+    """Vertical speed (m/s) from ``lift``, the push's upward part in g."""
+    sigma, even = config.climb_sigma_s * rate_hz, np.ones(len(lift))
+    speed = np.cumsum(lift - _gaussian(lift, even, sigma)) * 9.80665 / rate_hz
+    return np.asarray(speed - _gaussian(speed, even, sigma), dtype=np.float64)
 
 
 # From the picture -----------------------------------------------------------------------

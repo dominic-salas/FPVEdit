@@ -39,6 +39,7 @@ PROFILES = {
     "pitch+yaw": (0, 1),
     "roll+yaw": (2, 1),
     "lens": (2, 2),  # handled apart in `_axis_misfit`
+    "spin": (1,),  # handled apart in `_turned`
 }
 
 
@@ -76,6 +77,14 @@ class DecodeConfig:
     look_up_deg: float = 20.0
     look_down_deg: float = -40.0
     look_level_up_deg: float = 25.0
+    # The share of a turn that went about the world's vertical. Above this it was a spin, not
+    # a roll: looking down at the ground, a spin is flown mostly on the roll stick. Spins a
+    # pilot named on 2026-12-08 read 0.74-0.96, his rolls 0.2 and less.
+    spin_share: float = 0.65
+    spin_upright: float = -0.2  # a spin more upside down than this is an inverted one
+    rolled_low: float = -0.3  # a roll about the lens must at least get this far over
+    over_tol: float = 1.5  # a half turn that turned the quad over may stray this much more
+    drop_m: float = 0.5  # a trick that drops loses at least this much height
     pause_upright: float = 0.5  # |cosine from level| through a held pause
     step_weight: float = 0.5  # cost of a step at its tolerance limits is up to 1
 
@@ -128,6 +137,11 @@ class _Group:
     peak: float
     up_start: float
     up_end: float
+    spin: float  # deg about the world's vertical; NaN unknown
+    share: float  # ... of all it turned, 0-1
+    up_mid: float
+    up_low: float
+    push_over: float
     up_most: float  # largest |cosine from level| where its strokes meet and end
 
 
@@ -147,6 +161,7 @@ def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
 
     big = [s for s in chosen if s.degrees >= 45] or list(chosen)
     duration = chosen[-1].end - chosen[0].start
+    spin = float(sum(s.spin for s in chosen))
     return _Group(
         first,
         last,
@@ -160,6 +175,11 @@ def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
         max(s.peak for s in chosen),
         chosen[0].up_start,
         chosen[-1].up_end,
+        spin,
+        abs(spin) / max(sum(s.degrees for s in chosen), 1e-6),
+        middle([s.up_mid for s in big]),
+        min((s.up_low for s in chosen if math.isfinite(s.up_low)), default=math.nan),
+        middle([s.push_over for s in chosen]),
         max(
             (abs(v) for s in chosen for v in (s.up_start, s.up_end) if math.isfinite(v)),
             default=math.nan,
@@ -193,8 +213,15 @@ def _push_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
         slow = duration >= step.slow and not snapped
         return slow if step.push == "high" else snapped or duration < config.flip_s
     if step.push == "low":
-        return snapped or group.push <= config.push_low
+        # Punched into and cut over the top is a flip too, however slowly it went round.
+        cut = step.axis == "pitch" and group.push_over <= config.push_low
+        return snapped or cut or group.push <= config.push_low
     return not snapped and group.push >= config.push_high
+
+
+def _turned_over(group: _Group) -> bool:
+    """Whether it went from upright to upside down, or back."""
+    return group.up_start * group.up_end < 0 and abs(group.up_start - group.up_end) >= 1.3
 
 
 def _angle_tolerance(step: Step, group: _Group, over: float, picture: bool, tol: float) -> float:
@@ -203,8 +230,7 @@ def _angle_tolerance(step: Step, group: _Group, over: float, picture: bool, tol:
     them to go from upright to upside down."""
     if not (math.isfinite(group.up_start) and math.isfinite(group.up_end)):
         return tol
-    turned_over = group.up_start * group.up_end < 0 and abs(group.up_start - group.up_end) >= 1.3
-    if turned_over and step.degrees == 180 and step.axis in ("pitch", "roll"):
+    if _turned_over(group) and step.degrees == 180 and step.axis in ("pitch", "roll"):
         return max(tol, 90.0)
     # The flow loses degrees in a snapped turn; upright before and after, it went round.
     round_again = min(group.up_start, group.up_end) >= 0.5 and group.peak >= 550.0
@@ -216,6 +242,11 @@ def _angle_tolerance(step: Step, group: _Group, over: float, picture: bool, tol:
 def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     if step.where == "any":
         return True
+    if step.where == "rolled":
+        return group.share <= 0.4 and group.up_low <= config.rolled_low
+    # Only looking down: with the camera up, a roll goes partly about the vertical too.
+    if step.where == "nose-level" and group.share > config.spin_share and not group.look > 0:
+        return False
     value = group.look if step.where.startswith("nose") else group.elevation
     if not math.isfinite(value):
         return step.soft
@@ -337,12 +368,25 @@ class _Fitter:
                 continue
             axis = group.vector / size
             members = [strokes[k] for k in range(start, end + 1) if not self.small(k)]
-            if any(float(np.dot(m.axis, axis)) < config.join_cos for m in members):
-                continue
-            misfit = _axis_misfit(axis, PROFILES[step.axis], config)
-            if misfit is None:
-                continue
-            axis_err = misfit / (self.axis_tol * scale)
+            if step.axis == "spin":
+                size = abs(group.spin)
+                if not (
+                    all(m.spin * group.spin > 0 for m in members)
+                    and group.share >= config.spin_share
+                    and abs(axis[0]) <= 0.5  # turning mostly on pitch is a flip
+                    and group.up_mid >= config.spin_upright
+                ):
+                    continue
+                axis_err = (1.0 - group.share) / (1.0 - config.spin_share)
+            else:
+                if any(float(np.dot(m.axis, axis)) < config.join_cos for m in members):
+                    continue
+                misfit = _axis_misfit(axis, PROFILES[step.axis], config)
+                if misfit is None:
+                    continue
+                half = step.degrees == 180 and step.axis in ("pitch", "roll")
+                loose = config.over_tol if half and _turned_over(group) else 1.0
+                axis_err = misfit / (self.axis_tol * scale * loose)
             over = size - step.degrees
             tol = _angle_tolerance(step, group, over, self.picture, step.tol * scale * self.slack)
             angle_err = (0.0 if step.more and over > 0 else over) / tol
@@ -351,7 +395,7 @@ class _Fitter:
                 abs(angle_err) <= 1.0
                 and axis_err <= 1.0
                 and step.seconds[0] <= duration <= step.seconds[1]
-                and step.min_rate <= group.rate
+                and step.min_rate <= (size / max(duration, 1e-6))
                 and group.peak <= step.max_rate
                 and _sign_ok(step, group.vector, done)
                 and _push_ok(step, group, config)
@@ -441,6 +485,10 @@ def _clean(
     return all(not math.isfinite(v) or v >= config.clean_upright for v in ends)
 
 
+def _rise(track: Track | None, first: Stroke, last: Stroke) -> float:
+    return math.nan if track is None else track.rise(first.start, last.end)
+
+
 # The whole flight -----------------------------------------------------------------------
 
 
@@ -468,6 +516,8 @@ def decode(
                 if strokes[last].end - strokes[first].start > config.max_seconds:
                     continue
                 if not _clean(trick, strokes[first], strokes[last], track, config):
+                    continue
+                if trick.drops and _rise(track, strokes[first], strokes[last]) > -config.drop_m:
                     continue
                 matches[first].append((trick, cost, last, words))
     for i in range(count):
