@@ -322,3 +322,15 @@ def test_sitting_still_mid_flight_is_a_perch() -> None:
 def test_a_simulated_flight_has_no_perches() -> None:
     flight = simulate.flight(["roll", "back flip"], seed=4)
     assert perches(from_gyro(flight.times, flight.gyro, flight.accel)) == []
+
+
+def test_a_turn_out_of_upside_down_is_not_a_yaw_spin() -> None:
+    # 2026-12-08 at 173.1 s: over an object on pitch, a half roll and a half yaw. The last
+    # three turns alone add up to a full turn about the vertical.
+    steps = [
+        _stroke((-122, 1, -23), 124, 0.0, up_start=0.87, up_mid=0.1, up_end=-0.85, spin=28.0),
+        _stroke((-42, 66, -156), 175, 0.5, up_start=-0.86, up_mid=-0.1, up_end=0.49, spin=117.0),
+        _stroke((-2, -76, -110), 134, 1.0, up_start=0.49, up_mid=0.5, up_end=0.61, spin=119.0),
+        _stroke((58, 5, -131), 143, 1.5, up_start=0.6, up_mid=0.1, up_end=-0.1, spin=124.0),
+    ]
+    assert [r.name for r in decode(steps).tricks] == ["juicy flick"]

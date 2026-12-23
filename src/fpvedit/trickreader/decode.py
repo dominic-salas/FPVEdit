@@ -371,10 +371,11 @@ class _Fitter:
             if step.axis == "spin":
                 size = abs(group.spin)
                 if not (
-                    all(m.spin * group.spin > 0 for m in members)
+                    all(m.spin * math.copysign(1, group.spin) >= 0.5 * m.degrees for m in members)
                     and group.share >= config.spin_share
                     and abs(axis[0]) <= 0.5  # turning mostly on pitch is a flip
                     and group.up_mid >= config.spin_upright
+                    and not group.up_start < config.spin_upright
                 ):
                     continue
                 axis_err = (1.0 - group.share) / (1.0 - config.spin_share)
