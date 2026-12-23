@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 from fpvedit.app.clips import clip_key
 from fpvedit.app.myratings import MyRatings
 from fpvedit.app.preview import PreviewView, Segment
-from fpvedit.app.widgets import BusyBar
+from fpvedit.app.widgets import BusyBar, plural
 from fpvedit.combo import ComboRun, Trick, title
 from fpvedit.learned import GENERAL, NOT_A_TRICK, RADIUS, LearnedNames, distance
 from fpvedit.media import MediaInfo, Tools
@@ -391,7 +391,9 @@ class LabelPage(QWidget):
         elif self._current is None:
             text = "No tricks left to label. Add more clips on step 1."
         else:
-            text = f"{taught} answers teaching the names   ({left} tricks waiting)"
+            text = (
+                f"{plural(taught, 'answer')} teaching the names   ({plural(left, 'trick')} waiting)"
+            )
             now, before, checked = learned.check()
             if checked >= CHECK_FROM:
                 text += (

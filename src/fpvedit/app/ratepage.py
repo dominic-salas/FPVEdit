@@ -22,7 +22,7 @@ from fpvedit.app.clips import clip_key
 from fpvedit.app.myratings import MyRatings
 from fpvedit.app.preview import PreviewView, Segment
 from fpvedit.app.timeline import rating_colour
-from fpvedit.app.widgets import BusyBar
+from fpvedit.app.widgets import BusyBar, plural
 from fpvedit.media import MediaInfo, Tools
 from fpvedit.montage import Shot
 
@@ -253,7 +253,7 @@ class RatePage(QWidget):
         elif total >= GOAL:
             text = f"{total} rated. That's enough to tune it; keep going if you like."
         else:
-            text = f"{total} of {GOAL} rated   ({left} shots waiting)"
+            text = f"{total} of {GOAL} rated   ({plural(left, 'shot')} waiting)"
         self._progress.setText(text)
         showing = self._current is not None
         self._video.setVisible(showing)

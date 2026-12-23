@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication
 from fpvedit.app import focusring, titlebar
 
 FONTS = Path(__file__).parent / "fonts"
+IMAGES = Path(__file__).parent / "images"  # the arrow of drop-down lists, per theme
 SYMBOLS = "Segoe UI Symbol"  # draws ★ ▶ ↶ and other signs the bundled fonts lack
 
 
@@ -149,6 +150,7 @@ def apply(app: QApplication, palette: Palette, fonts: Fonts) -> None:
 def stylesheet(p: Palette, fonts: Fonts) -> str:
     sans, display, mono = f'"{fonts.sans}"', f'"{fonts.display}"', f'"{fonts.mono}"'
     control, panel = f"{CONTROL_RADIUS}px", f"{PANEL_RADIUS}px"
+    arrow = (IMAGES / f"down-{p.name}.png").as_posix()
     return f"""
     QMainWindow, QDialog {{ background: {p.bg}; }}
     QWidget {{ color: {p.body}; }}
@@ -163,7 +165,7 @@ def stylesheet(p: Palette, fonts: Fonts) -> str:
     QLabel[role="hero"] {{ color: {p.body}; font-size: 13pt; }}
     QLabel[role="heading"] {{ color: {p.text}; font-family: {display}; font-size: 28pt;
         font-weight: 800; }}
-    QLabel[role="stat"] {{ color: {p.text}; font-family: {display}; font-size: 28pt;
+    QLabel[role="stat"] {{ color: {p.text}; font-family: {display}; font-size: 22pt;
         font-weight: 800; }}
     QLabel[role="big-number"] {{ color: {p.text}; font-family: {display}; font-size: 72pt;
         font-weight: 800; }}
@@ -206,7 +208,8 @@ def stylesheet(p: Palette, fonts: Fonts) -> str:
     QComboBox:disabled {{ color: {p.faint}; background: transparent; border-color: {p.border}; }}
     QComboBox QAbstractItemView {{ background: {p.surface}; border: 1px solid {p.border_strong};
         selection-background-color: {p.surface_2}; color: {p.text}; }}
-    QComboBox::drop-down {{ border: none; width: 18px; }}
+    QComboBox::drop-down {{ border: none; width: 24px; }}
+    QComboBox::down-arrow {{ image: url("{arrow}"); width: 10px; height: 10px; }}
     QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0; border: none; }}
 
     QCheckBox {{ outline: none; }}
