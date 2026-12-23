@@ -38,37 +38,41 @@ PROFILES = {
     "pitch+roll": (0, 2),
     "pitch+yaw": (0, 1),
     "roll+yaw": (2, 1),
+    "lens": (2, 2),  # handled apart in `_axis_misfit`
 }
 
 
 @dataclass(frozen=True)
 class DecodeConfig:
     unexplained: float = 1.0  # cost per whole turn no trick explains
+    trick_cost: float = 0.04  # per trick: settles ties for a double over two singles
     slop_deg: float = 35.0  # strokes under this are wobble
     slop_cost: float = 0.1  # per wobble stroke skipped inside a trick
     join_gap_s: float = 0.35  # strokes of one step may pause this long between them
     join_cos: float = 0.7  # ... and must turn within about 45 degrees of the step's axis
     axis_tol: float = 30.0  # deg a pure axis may stray (before strictness)
     picture_axis_tol: float = 38.0  # the same, on the picture's noisier turning
+    picture_slack: float = 1.35  # degrees may stray this much more on the picture's turning
     mix_min: float = 0.4  # each axis of a two-axis step carries at least this share
     # A flip is punched into and then snapped round with the throttle cut: real ones peaked
     # at 750-1170 deg/s with 4 g just before and 0.2-1 g over the top. A loop is pushed
     # round: slower, with the props still pulling. So the peak rate tells them apart first.
-    snap_rate: float = 480.0  # deg/s: faster than this is snapped whatever the push
+    flip_s: float = 1.6  # s: a flip whose push is unknown is done by now
+    snap_rate: float = 550.0  # deg/s: faster than this is snapped whatever the push
     push_low: float = 1.15  # a low push is at most this (g; 1 is a hover)
     push_high: float = 1.3  # a high push is at least this
-    push_over: float = 0.9  # ... and over the top, for a turn that goes upside down
     # Cosine from level at a clean trick's start and end. Fast flight leans 60 degrees and
     # the gravity estimate strays another 15.
     clean_upright: float = 0.0
+    clean_reach_s: float = 0.3  # ... or this close before and after it
     max_strokes: int = 14  # longest run of strokes one trick may explain
     max_seconds: float = 8.0
     vertical_deg: float = 50.0  # axis elevation of a flat spin
     level_deg: float = 40.0  # axis elevation of a spin on its side
     # By where the camera faced: fast flight alone pitches the nose 40-60 degrees down.
     look_up_deg: float = 10.0
-    look_down_deg: float = -35.0
-    look_level_up_deg: float = 40.0
+    look_down_deg: float = -40.0
+    look_level_up_deg: float = 25.0
     pause_upright: float = 0.5  # |cosine from level| through a held pause
     step_weight: float = 0.5  # cost of a step at its tolerance limits is up to 1
 
@@ -119,7 +123,6 @@ class _Group:
     look: float
     rate: float
     peak: float
-    push_over: float
 
 
 def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
@@ -149,12 +152,16 @@ def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
         middle([s.look for s in big]),
         float(np.linalg.norm(vector)) / max(duration, 1e-6),
         max(s.peak for s in chosen),
-        middle([s.push_over for s in chosen]),
     )
 
 
 def _axis_misfit(axis: np.ndarray, profile: tuple[int, ...], config: DecodeConfig) -> float | None:
     """Degrees ``axis`` strays from the step's axes, or None when it is the wrong kind."""
+    if profile == PROFILES["lens"]:
+        # Roll with the opposite yaw, by the camera's tilt: anywhere from 0 to 60 degrees.
+        tilt = np.clip(np.arctan2(-axis[1] * np.sign(axis[2]), abs(axis[2])), 0, math.pi / 3)
+        along = abs(axis[2]) * math.cos(tilt) - axis[1] * np.sign(axis[2]) * math.sin(tilt)
+        return math.degrees(math.acos(float(np.clip(along, -1, 1))))
     size = np.abs(axis)
     if len(profile) == 1:
         return math.degrees(math.acos(float(np.clip(size[profile[0]], -1, 1))))
@@ -168,15 +175,14 @@ def _axis_misfit(axis: np.ndarray, profile: tuple[int, ...], config: DecodeConfi
 def _push_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     if step.push == "any":
         return True
+    snapped = group.peak >= config.snap_rate
     duration = group.end - group.start
     if not math.isfinite(group.push):
-        return duration >= step.slow if step.push == "high" else duration < step.slow
-    snapped = group.peak >= config.snap_rate
+        slow = duration >= step.slow and not snapped
+        return slow if step.push == "high" else snapped or duration < config.flip_s
     if step.push == "low":
-        eased = group.push_over < config.push_over if math.isfinite(group.push_over) else False
-        return snapped or eased or group.push <= config.push_low
-    pulled = not math.isfinite(group.push_over) or group.push_over >= config.push_over
-    return not snapped and pulled and group.push >= config.push_high
+        return snapped or group.push <= config.push_low
+    return not snapped and group.push >= config.push_high
 
 
 def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
@@ -190,7 +196,9 @@ def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
         "level": value <= config.level_deg,
         "nose-up": value >= config.look_up_deg,
         "nose-down": value <= config.look_down_deg,
-        "nose-level": config.look_down_deg < value < config.look_level_up_deg,
+        # A snapped roll is a roll wherever the camera faced.
+        "nose-level": group.peak >= config.snap_rate
+        or config.look_down_deg < value < config.look_level_up_deg,
     }
     return bool(checks[step.where])
 
@@ -232,6 +240,8 @@ class _Fitter:
         self.track = track
         self.config = config
         self.points = points
+        picture = track is not None and track.source == "picture"
+        self.slack = config.picture_slack if picture else 1.0
         self.axis_tol = (
             config.picture_axis_tol
             if track is not None and track.source == "picture"
@@ -304,7 +314,7 @@ class _Fitter:
                 continue
             axis_err = misfit / (self.axis_tol * scale)
             over = size - step.degrees
-            angle_err = (0.0 if step.more and over > 0 else over) / (step.tol * scale)
+            angle_err = (0.0 if step.more and over > 0 else over) / (step.tol * scale * self.slack)
             duration = group.end - group.start
             ok = (
                 abs(angle_err) <= 1.0
@@ -381,10 +391,22 @@ class _Fitter:
         )
 
 
-def _clean(trick: TrickDef, first: Stroke, last: Stroke, config: DecodeConfig) -> bool:
+def _clean(
+    trick: TrickDef, first: Stroke, last: Stroke, track: Track | None, config: DecodeConfig
+) -> bool:
     if not trick.clean:
         return True
     ends = [first.up_start, last.up_end]
+    if track is not None:
+        # A tilt into the trick or out of it may be a stroke of its own.
+        reach = round(config.clean_reach_s * track.rate_hz)
+        a, b = track.index(first.start), track.index(last.end)
+        for k, span in enumerate(
+            (slice(max(0, a - reach), a + 1), slice(max(0, b - 1), b + reach))
+        ):
+            near = track.upright[span]
+            if np.isfinite(near).any():
+                ends[k] = float(np.nanmax(near))
     return all(not math.isfinite(v) or v >= config.clean_upright for v in ends)
 
 
@@ -414,7 +436,7 @@ def decode(
                     continue
                 if strokes[last].end - strokes[first].start > config.max_seconds:
                     continue
-                if not _clean(trick, strokes[first], strokes[last], config):
+                if not _clean(trick, strokes[first], strokes[last], track, config):
                     continue
                 matches[first].append((trick, cost, last, words))
     for i in range(count):
@@ -425,7 +447,7 @@ def decode(
         if alone < best[i + 1]:
             best[i + 1], choice[i + 1] = alone, (i, None)
         for trick, cost, last, words in matches[i]:
-            total = best[i] + cost
+            total = best[i] + cost + config.trick_cost
             if total < best[last + 1]:
                 fit = 1.0 - min(1.0, cost / (config.step_weight * 2 * len(trick.steps)))
                 read = Read(

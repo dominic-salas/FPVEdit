@@ -95,7 +95,6 @@ def _stroke(axis: tuple[float, float, float], degrees: float, start: float, **kw
     seconds = kw.pop("seconds", 0.5)
     values = {
         "push": 0.5,
-        "push_over": math.nan,
         "up_start": 1.0,
         "up_end": 1.0,
         "up_mid": 1.0,
@@ -153,7 +152,7 @@ def test_a_power_loop_needs_the_push() -> None:
 
 def test_a_punched_flip_is_not_a_power_loop() -> None:
     # As flown on 2026-12-06: 4 g just before, then snapped round at 830 deg/s.
-    snapped = _stroke((1, 0, 0), 382, 0.0, seconds=0.65, push=2.0, push_over=1.1)
+    snapped = _stroke((1, 0, 0), 382, 0.0, seconds=0.65, push=2.0)
     assert [r.name for r in decode([snapped]).tricks] == ["back flip"]
 
 
@@ -171,7 +170,7 @@ def test_an_accelerometer_logged_the_other_way_round_is_put_right() -> None:
 
 
 def test_dictionary_steps_are_well_formed() -> None:
-    known_axes = {"pitch", "roll", "yaw", "pitch+roll", "pitch+yaw", "roll+yaw", "pause"}
+    known_axes = {"pitch", "roll", "yaw", "pitch+roll", "pitch+yaw", "roll+yaw", "lens", "pause"}
     for trick in TRICKS:
         assert isinstance(trick, TrickDef)
         for number, step in enumerate(trick.steps, start=1):
@@ -184,7 +183,7 @@ def test_dictionary_steps_are_well_formed() -> None:
 def test_picture_track_carries_gravity_near_its_readings() -> None:
     fps = 60.0
     rotation = np.zeros((600, 3))
-    rotation[300:330, 0] = 360 * 0.67 / 0.5  # a back flip, in the flow's scale
+    rotation[300:330, 0] = 360 * 0.8 / 0.5  # a back flip, in the flow's scale
     up_camera = (0.0, -1.0, 0.0)
     track = from_picture(rotation, fps, gravity=[(4.0, up_camera, 2.0), (6.0, up_camera, 2.0)])
     assert np.isnan(track.up[0]).all()  # no reading near the start

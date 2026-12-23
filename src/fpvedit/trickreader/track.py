@@ -52,6 +52,12 @@ class TrackConfig:
     clipped_g: float = 3.9
     clipped_weight: float = 0.3
     push_smooth_s: float = 0.03
+    # Flow in blurred frames (`through_blur`): trusted under this little, filled from this
+    # close (s), where the frames about it turned at least this fast (deg/s, flow scale).
+    blur_confidence: float = 0.3
+    blur_reach_s: float = 0.08
+    blur_rate: float = 120.0
+    blur_share: float = 80.0  # percentile of the neighbours' turning about the axis
     steady_g: float = 0.4  # pushes this near 1 g settle the accelerometer's signs
     # A gyro's offset is the mean rate over still stretches: under `still_rate` deg/s for
     # at least `still_s`.
@@ -63,7 +69,7 @@ class TrackConfig:
     carry_s: float = 1.5
     max_uncertainty: float = 10.0
     # What the flow reads of a true turn (`gyro.PICTURE_SCALE`).
-    flow_reads: float = 0.67
+    flow_reads: float = 0.8
 
 
 @dataclass(frozen=True)
@@ -79,6 +85,11 @@ class Track:
 
     def __len__(self) -> int:
         return len(self.rates)
+
+    @property
+    def stop(self) -> float:
+        """Recording seconds where the track ends."""
+        return self.start + len(self.rates) / self.rate_hz
 
     def seconds(self, index: float) -> float:
         return self.start + index / self.rate_hz
@@ -269,11 +280,13 @@ def from_gyro(
     *,
     start: float = 0.0,
     uptilt: float | None = None,
+    accel_signs: tuple[float, float, float] | None = None,
     config: TrackConfig | None = None,
 ) -> Track:
     """The track of a gyro log: ``times`` (s on the recording's clock), ``gyro`` (n, 3)
     deg/s and ``accel`` (n, 3) in the camera's axes (x right, y down, z forward; pitch,
-    yaw, roll for the rates). ``uptilt`` (deg) is found from the turning when not given."""
+    yaw, roll for the rates). ``uptilt`` (deg) is found from the turning when not given,
+    and ``accel_signs`` (its axes against the gyro's) from which fit the gyro best."""
     config = config or TrackConfig()
     rate = config.rate_hz
     columns = [gyro] if accel is None else [gyro, oriented_push(accel)]
@@ -299,7 +312,10 @@ def from_gyro(
             uptilt,
         )
     matrices = _matrices(_orientations(rates, rate))
-    push = _signed_push(cam_push, matrices, uptilt, config)
+    if accel_signs is None:
+        push = _signed_push(cam_push, matrices, uptilt, config)
+    else:
+        push = body_from_camera(cam_push * np.array(accel_signs), uptilt)
     if float(np.median(push @ UP_BODY)) < 0:
         push = -push  # the log's sign is the other way round
     world = np.einsum("nij,nj->ni", matrices, push)
@@ -328,6 +344,25 @@ def carry_up(
     return np.arange(low, high).astype(np.float64), carried
 
 
+def through_blur(
+    rotation: FloatArray, confidence: FloatArray, fps: float, config: TrackConfig
+) -> FloatArray:
+    """The flow's turning with its blurred frames filled in. In a fast turn the flow loses
+    many frames and reads next to nothing in them, never too much, so a blurred frame
+    takes the turning about the local axis that the better frames near it read."""
+    out = rotation.copy()
+    reach = max(1, round(config.blur_reach_s * fps))
+    for k in np.flatnonzero(confidence < config.blur_confidence):
+        near = rotation[max(0, k - reach) : k + reach + 1]
+        total = near.sum(axis=0)
+        size = float(np.linalg.norm(total))
+        if size / len(near) < config.blur_rate:
+            continue
+        axis = total / size
+        out[k] = axis * float(np.percentile(near @ axis, config.blur_share))
+    return out
+
+
 def from_picture(
     rotation: FloatArray,
     fps: float,
@@ -344,7 +379,10 @@ def from_picture(
     frame (percent; NaN unread). Samples are the frames."""
     config = config or TrackConfig()
     count = len(rotation)
-    rates = body_from_camera(np.nan_to_num(rotation) / config.flow_reads, uptilt)
+    turning = np.nan_to_num(rotation)
+    if confidence is not None:
+        turning = through_blur(turning, np.nan_to_num(confidence), fps, config)
+    rates = body_from_camera(turning / config.flow_reads, uptilt)
     up = np.full((count, 3), np.nan)
     best = np.full(count, np.inf)  # distance to the reading each sample took up from
     reach = max(1, int(config.carry_s * fps))

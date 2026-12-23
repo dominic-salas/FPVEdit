@@ -29,6 +29,7 @@ Gyroflow's GCSV format: https://docs.gyroflow.xyz/app/technical-details/gcsv-for
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import math
 from dataclasses import dataclass, replace
@@ -40,6 +41,7 @@ from numpy.typing import NDArray
 from fpvedit.attitude import Attitude, AttitudeConfig, Turn, estimate_uptilt, fast_turns
 from fpvedit.measure import Measurements
 from fpvedit.motion import CONFIDENCE, PITCH, ROLL
+from fpvedit.trickreader.track import Track, from_gyro
 
 FloatArray = NDArray[np.float64]
 Mapping3 = tuple[tuple[int, int], tuple[int, int], tuple[int, int]]
@@ -57,6 +59,10 @@ KNOWN_AXES: dict[tuple[str, str], Mapping3] = {
 # The usual gyro-to-picture offset (s) by camera id, in this module's convention: frame
 # k shows the turning logged between (k-1)/fps - offset and k/fps - offset.
 KNOWN_OFFSETS: dict[str, float] = {"thumb2": 0.040}
+# The accelerometer's camera axes against the gyro's. The Thumb 2 logs x and z the other
+# way round: at rest it read as looking down in 7 of 8 logs though it is mounted looking
+# up, and the gyro agreed better with them turned round (2026-12-23).
+KNOWN_ACCEL_SIGNS: dict[str, tuple[float, float, float]] = {"thumb2": (-1.0, 1.0, -1.0)}
 
 
 # What the flow reads of a true turn: the picture's turning against the gyro's, fitted on
@@ -83,6 +89,8 @@ class GyroLog:
     rates: FloatArray  # (samples, 3) deg/s, the log's own axes
     clipped: int  # readings at the sensor's limit (the true rate was higher)
     skipped: int = 0  # damaged lines left out (a camera that lost power cuts the last one)
+    # (samples, 3) accelerometer in g, the log's own axes; None when the log has none.
+    accel: FloatArray | None = None
 
     @property
     def rate_hz(self) -> float:
@@ -164,17 +172,19 @@ def read_gyro_log(path: Path) -> GyroLog:
         gscale = float(header["gscale"])
     except (KeyError, ValueError) as exc:
         raise GyroLogError(f"{path.name} has no usable gscale/tscale") from exc
+    has_accel = columns[4:7] == ["ax", "ay", "az"] and "ascale" in header
+    width = 7 if has_accel else 4
     rows: list[list[float]] = []
     skipped = 0
     for line in lines[first:]:
         if not line.strip():
             continue
-        fields = line.split(",")[:4]
+        fields = line.split(",")[:width]
         try:
             row = [float(field) for field in fields]
         except ValueError:
             row = []
-        if len(row) == 4 and all(math.isfinite(v) for v in row):
+        if len(row) == width and all(math.isfinite(v) for v in row):
             rows.append(row)
         else:
             skipped += 1
@@ -183,9 +193,14 @@ def read_gyro_log(path: Path) -> GyroLog:
     data = np.asarray(rows, dtype=np.float64)
     times = data[:, 0] * tscale
     order = np.argsort(times, kind="stable")
-    times, raw = times[order], data[order, 1:4]
+    times, data = times[order], data[order]
     keep = np.concatenate([[True], np.diff(times) > 0])  # repeated stamps add nothing
-    times, raw = times[keep], raw[keep]
+    times, data = times[keep], data[keep]
+    raw = data[:, 1:4]
+    accel = None
+    if has_accel:
+        with contextlib.suppress(ValueError):
+            accel = data[:, 4:7] * float(header["ascale"])
     if len(times) < 2:
         raise GyroLogError(f"{path.name} holds no readings")
     return GyroLog(
@@ -196,6 +211,7 @@ def read_gyro_log(path: Path) -> GyroLog:
         rates=np.degrees(raw * gscale),
         clipped=int((np.abs(raw) >= CLIP_SHARE * 32767).sum()),
         skipped=skipped,
+        accel=accel,
     )
 
 
@@ -409,3 +425,16 @@ def gyro_attitude(
         )
     uptilt = estimate_uptilt([t.axis for t in turns], attitude_config)
     return Attitude(uptilt, tuple(turns), source="gyro")
+
+
+def track_of(log: GyroLog, sync_: GyroSync) -> Track:
+    """The quad's attitude track from the log (`trickreader.track`), on the recording's
+    clock: the gyro in camera axes, and the accelerometer (put in the same axes) for
+    gravity and the push."""
+    rates = _camera_axes(log.rates, sync_.axes)
+    accel = None if log.accel is None else _camera_axes(log.accel, sync_.axes)
+    # Frame time t shows the log at t - offset(t) (`frame_rates`), so the log's time l is
+    # the recording's l + offset, the drift taken at that moment.
+    recording = (log.times + sync_.offset) / (1.0 - sync_.drift)
+    signs = KNOWN_ACCEL_SIGNS.get(log.camera)
+    return from_gyro(recording, rates, accel, accel_signs=signs)

@@ -40,6 +40,8 @@ from fpvedit.attitude import fast_turns, spin_look
 from fpvedit.flight import runs
 from fpvedit.learned import NOT_A_TRICK, LearnedNames, Turn
 from fpvedit.rating import ClipSignals
+from fpvedit.trickreader import read_track
+from fpvedit.trickreader.track import Track
 from fpvedit.tricks import (
     REVERSE_S,
     TrickConfig,
@@ -57,10 +59,10 @@ from fpvedit.tricks import (
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 
-COMBO_VERSION = 5  # 3: a slow lens spin named only from gravity; 4: skate-game points;
-# 5: points from movement, precision and risk
+COMBO_VERSION = 6  # 3: a slow lens spin named only from gravity; 4: skate-game points;
+# 5: points from movement, precision and risk; 6: tricks from the whole-flight reader
 # Older versions kept the same tricks, scored the old way: they are scored again on load.
-READABLE_VERSIONS = (2, 3, 4, 5)
+READABLE_VERSIONS = (2, 3, 4, 5, 6)
 # Each Tricktionary trick (docs/tricks.md, in its order) rated 0-5 on three things, and its
 # points worked out from them (`base_points`):
 # - movement: what the gyro has to show. 0 no turn, 1 one turn on one axis, 2 one axis
@@ -402,6 +404,16 @@ def find_tricks(
     """Every trick in usable footage, in time order: (start s, end s, name, whole turns,
     clean, net degrees turned for a fast turn). Points come later (`score_combos`)."""
     config = config or ComboConfig()
+    if signals.track is not None:
+        track = signals.track
+        read = read_tricks(track, usable, signals.fps)
+        # Where the gyro log does not reach, the picture's own turns are named.
+        beyond = usable.copy()
+        beyond[max(0, round(track.start * signals.fps)) : round(track.stop * signals.fps)] = False
+        if not beyond.any():
+            return read
+        rest = find_tricks(replace(signals, track=None), beyond, config, trick_config)
+        return sorted([*read, *rest], key=lambda trick: trick[:2])
     trick_config = trick_config or TrickConfig()
     fps = signals.fps
     rotation = np.nan_to_num(signals.rotation)
@@ -464,6 +476,28 @@ def find_tricks(
             found.append((start / fps, end / fps, "power loop", 0.0, True, None))
             taken[start:end] = True
     return sorted(found)
+
+
+def read_tricks(
+    track: Track, usable: BoolArray, fps: float, *, clean_fit: float = 0.5
+) -> list[tuple[float, float, str, float, bool, Turn | None]]:
+    """`find_tricks` from the whole-flight reader (`trickreader`): every trick it names in
+    usable footage. A trick is clean when its steps fit well; its net turn is the sum of
+    its strokes' turning about the quad's (pitch, yaw, roll)."""
+    reading = read_track(track)
+    found: list[tuple[float, float, str, float, bool, Turn | None]] = []
+    for trick in reading.tricks:
+        start, end = round(trick.start * fps), round(trick.end * fps)
+        if end <= start or float(usable[start:end].mean()) < 0.8:
+            continue
+        net = np.zeros(3)
+        for index in trick.strokes:
+            stroke = reading.strokes[index]
+            net += np.asarray(stroke.axis) * stroke.degrees
+        turned = (float(net[0]), float(net[1]), float(net[2]))
+        clean = trick.fit >= clean_fit
+        found.append((trick.start, trick.end, trick.name, name_turns(trick.name), clean, turned))
+    return found
 
 
 _SIZES = {"double": 2.0, "triple": 3.0, "half": 0.5, "quarter": 0.25, "3/4": 0.75}

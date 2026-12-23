@@ -28,6 +28,7 @@ from numpy.typing import NDArray
 
 from fpvedit.attitude import Attitude
 from fpvedit.osd import Throttle
+from fpvedit.trickreader.track import Track
 
 FloatArray = NDArray[np.float64]
 
@@ -122,6 +123,7 @@ class ClipSignals:
     crashes: tuple[float, ...]  # start times of crash cuts
     throttle: Throttle | None = None  # read from the OSD (`osd.py`), if shown
     attitude: Attitude | None = None  # turns measured with gravity (`attitude.py`)
+    track: Track | None = None  # the quad's attitude through the clip (`trickreader.track`)
 
 
 def _clip(value: float, low: float = 0.0, high: float = 1.0) -> float:

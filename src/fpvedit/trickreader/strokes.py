@@ -40,6 +40,10 @@ class StrokeConfig:
     # Turning that slows to under this share of the peaks on both sides may be two moves:
     # it is cut there, and the decoder joins the parts again where one step needs both.
     dip_share: float = 0.4
+    # Tricks start and end near upright, so a long turn is also cut where the quad came
+    # upright (cosine from level at least this) at least `upright_room` deg from its ends.
+    upright_cut: float = 0.3
+    upright_room: float = 60.0
 
 
 @dataclass(frozen=True)
@@ -51,7 +55,6 @@ class Stroke:
     rate: float  # mean deg/s
     peak: float  # deg/s
     push: float  # mean push relative to a hover; NaN unknown
-    push_over: float  # mean push while upside down; NaN never or unknown
     up_start: float  # cosine of the tilt from level at its start (1 upright); NaN unknown
     up_end: float
     up_mid: float  # the middle value through the stroke
@@ -156,7 +159,8 @@ def _cut(directions: FloatArray, cost: float) -> list[tuple[int, int]]:
 
 
 def _dips(track: Track, first: int, last: int, config: StrokeConfig) -> list[tuple[int, int]]:
-    """[first, last) cut wherever the turning slowed between two faster parts."""
+    """[first, last) cut wherever the turning slowed between two faster parts, and where
+    a long turn came upright."""
     rate = np.linalg.norm(track.rates[first:last], axis=1)
     if len(rate) < 8:
         return [(first, last)]
@@ -168,7 +172,21 @@ def _dips(track: Track, first: int, last: int, config: StrokeConfig) -> list[tup
     depth = np.where(room, rate / np.maximum(np.minimum(before, after), 1e-9), np.inf)
     cut = int(np.argmin(depth))
     if not depth[cut] < config.dip_share:
-        return [(first, last)]
+        upright = np.nan_to_num(track.upright[first:last], nan=-1.0)
+        room = (turned >= config.upright_room) & (turned[-1] - turned >= config.upright_room)
+        room[0] = room[-1] = False
+        # A peak: no more upright anywhere within `upright_room` degrees of turning.
+        low = np.searchsorted(turned, turned - config.upright_room)
+        high = np.searchsorted(turned, turned + config.upright_room)
+        peaks = [
+            k
+            for k in np.flatnonzero(room & (upright >= config.upright_cut))
+            if upright[k] >= upright[low[k] : high[k]].max()
+            and min(upright[:k].min(), upright[k:].min()) < upright[k] - 0.6
+        ]
+        if not peaks:
+            return [(first, last)]
+        cut = int(peaks[0])
     middle = first + max(cut, 1)
     return _dips(track, first, middle, config) + _dips(track, middle, last, config)
 
@@ -200,7 +218,6 @@ def _stroke(track: Track, a: int, b: int, vector: FloatArray) -> Stroke:
     # The push while it turned hard: a pilot punches out once a flip is round.
     hard = rate >= 0.5 * float(rate.max()) if b > a else np.zeros(0, dtype=bool)
     push = track.push[a:b][hard] if hard.any() else track.push[a:b]
-    over = track.push[a:b][known & (upright < -0.2)]
     return Stroke(
         start=track.seconds(a),
         end=track.seconds(b),
@@ -209,7 +226,6 @@ def _stroke(track: Track, a: int, b: int, vector: FloatArray) -> Stroke:
         rate=float(rate.mean()) if b > a else 0.0,
         peak=float(rate.max()) if b > a else 0.0,
         push=float(np.nanmean(push)) if np.isfinite(push).any() else nan,
-        push_over=float(np.nanmean(over)) if np.isfinite(over).any() else nan,
         up_start=at(a),
         up_end=at(b - 1),
         up_mid=mid,

@@ -6,6 +6,7 @@ at two thirds of its size and moved in time, so the log has to be lined up with 
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ import pytest
 
 from fpvedit import attitude, gyro
 from fpvedit.attitude import Attitude, Turn
+from fpvedit.combo import find_tricks
 from fpvedit.gyro import (
     PICTURE_SCALE,
     GyroLogError,
@@ -38,6 +40,7 @@ from fpvedit.pipeline import (
     with_camera_gyro,
 )
 from fpvedit.rating import ClipSignals, rate_shot
+from fpvedit.trickreader import from_gyro, simulate
 from fpvedit.tricks import name_measured
 
 FPS = 60.0
@@ -325,6 +328,26 @@ def test_a_goggle_recording_takes_its_camera_s_gyro_turns_in_its_own_time() -> N
     assert same == list(plan.shots)
 
 
+def test_paired_goggles_name_their_tricks_from_the_cameras_track() -> None:
+    still = np.zeros((900, 3))
+    flight = simulate.flight(["back flip"], seed=4, gap_s=2.0)
+    track = from_gyro(flight.times, flight.gyro, flight.accel)
+    _, start, end = flight.tricks[0]
+    plan = plan_of([still, still], [None, back_flip_at(3.7)])
+    camera = plan.clips[1]
+    assert camera.cuts is not None
+    signals = replace(camera.cuts.signals, track=track)
+    camera = replace(camera, cuts=replace(camera.cuts, signals=signals))
+    pair = Pair(goggle=0, camera=1, alignment=Alignment(1.5, 0.9, 0.5))
+    clips, _ = with_camera_gyro([plan.clips[0], camera], plan.shots, [pair])
+    goggle = clips[0].cuts
+    assert goggle is not None
+    found = find_tricks(goggle.signals, np.ones(len(still), dtype=bool))
+    assert [name for _, _, name, *_ in found] == ["back flip"]
+    assert found[0][0] == pytest.approx(start - 1.5, abs=0.3)
+    assert found[0][1] == pytest.approx(end - 1.5, abs=0.3)
+
+
 def test_gravity_is_not_read_for_a_clip_the_gyro_measured(monkeypatch: pytest.MonkeyPatch) -> None:
     rotation = np.zeros((360, 3))
     rotation[120:150, 0] = 600.0  # a fast turn the gravity model would be asked about
@@ -345,7 +368,7 @@ def test_a_recording_with_a_gyro_log_beside_it_reads_its_turns_from_it(tmp_path:
     write_log(tmp_path / "Thumb2_0001.gcsv", rates)
     picture = picture_of(rates, round(29 * FPS), 0.04)
     info = SimpleNamespace(path=tmp_path / "Thumb2_0001.mp4")
-    measured, covered, notes = gyro_measurements(info, picture)  # type: ignore[arg-type]
+    measured, covered, notes, track = gyro_measurements(info, picture)  # type: ignore[arg-type]
     assert (
         covered is not None
         and covered[60:1700].all()
@@ -353,9 +376,9 @@ def test_a_recording_with_a_gyro_log_beside_it_reads_its_turns_from_it(tmp_path:
     )
     assert measured.motion[60:1700, :3] == pytest.approx(picture.motion[60:1700, :3], abs=3.0)
     bare = SimpleNamespace(path=tmp_path / "other.mp4")
-    kept, covered, notes = gyro_measurements(bare, picture)  # type: ignore[arg-type]
-    assert kept is picture and covered is None and notes == []
+    kept, covered, notes, track = gyro_measurements(bare, picture)  # type: ignore[arg-type]
+    assert kept is picture and covered is None and notes == [] and track is None
     (tmp_path / "broken.gcsv").write_text("not a log", encoding="utf-8")
     broken = SimpleNamespace(path=tmp_path / "broken.mp4")
-    kept, covered, notes = gyro_measurements(broken, picture)  # type: ignore[arg-type]
+    kept, covered, notes, _ = gyro_measurements(broken, picture)  # type: ignore[arg-type]
     assert kept is picture and covered is None and "read from the picture" in notes[0]

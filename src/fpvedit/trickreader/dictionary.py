@@ -28,7 +28,8 @@ class Step:
     """One step of a trick.
 
     ``axis``: "pitch", "roll", "yaw", two at once ("pitch+roll", "pitch+yaw",
-    "roll+yaw"), or "pause" (no turn: a held moment, its length in ``seconds``).
+    "roll+yaw"), "lens" (about the way the camera faces, whatever its tilt), or "pause"
+    (no turn: a held moment, its length in ``seconds``).
     ``sign``: "back"/"front" for a pitch; "same N"/"opposite N" to match the direction
     of step N (from 1) about the same axis; "alt" the opposite of the step before.
     ``push``: "low" (snapped round, or with the throttle cut: a flip) or "high" (pushed
@@ -83,14 +84,32 @@ PAUSE_INVERTED = Step("pause", where="inverted", seconds=(0.25, 2.5))
 
 TRICKS: tuple[TrickDef, ...] = (
     # Single turns.
-    TrickDef("back flip", (Step("pitch", 360, 75, sign="back", push="low", min_rate=100),)),
-    TrickDef("front flip", (Step("pitch", 360, 75, sign="front", push="low", min_rate=100),)),
+    TrickDef(
+        "back flip",
+        (Step("pitch", 360, 75, sign="back", push="low", min_rate=100, seconds=(0.0, 2.2)),),
+    ),
+    TrickDef(
+        "front flip",
+        (Step("pitch", 360, 75, sign="front", push="low", min_rate=100, seconds=(0.0, 2.2)),),
+    ),
     TrickDef("double back flip", (Step("pitch", 720, 90, sign="back", push="low", min_rate=150),)),
     TrickDef(
         "double front flip", (Step("pitch", 720, 90, sign="front", push="low", min_rate=150),)
     ),
     TrickDef(
-        "roll", (Step("roll", 360, 75, push="low", min_rate=100, where="nose-level", soft=True),)
+        "roll",
+        (
+            Step(
+                "roll",
+                360,
+                75,
+                push="low",
+                min_rate=100,
+                seconds=(0.0, 2.2),
+                where="nose-level",
+                soft=True,
+            ),
+        ),
     ),
     TrickDef(
         "double roll",
@@ -98,17 +117,33 @@ TRICKS: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "barrel roll",
-        (Step("roll", 360, 75, push="high", min_rate=120, where="nose-level", soft=True),),
+        (
+            Step(
+                "roll", 360, 75, push="high", slow=1.2, min_rate=120, where="nose-level", soft=True
+            ),
+        ),
     ),
     TrickDef(
         "corkscrew",
         (
             Step(
-                "roll", 720, 90, push="high", more=True, min_rate=120, where="nose-level", soft=True
+                "roll",
+                720,
+                90,
+                push="high",
+                slow=1.2,
+                more=True,
+                min_rate=120,
+                where="nose-level",
+                soft=True,
             ),
         ),
     ),
-    TrickDef("yaw spin", (Step("yaw", 360, 80, where="vertical", soft=True, min_rate=220),)),
+    # Three turns or more without a stop are a corkscrew however fast.
+    TrickDef("corkscrew", (Step("roll", 1080, 90, more=True, min_rate=220),)),
+    TrickDef("yaw spin", (Step("yaw", 360, 80, where="vertical", min_rate=150),)),
+    # Without gravity, slow yaw may be an orbit or a carve: only a quick one is a spin.
+    TrickDef("yaw spin", (Step("yaw", 360, 80, where="vertical", soft=True, min_rate=250),)),
     # Two axes at once.
     TrickDef("laser flip", (Step("pitch+roll", 360, 75, min_rate=250),)),
     TrickDef("inverted yaw spin", (Step("pitch+yaw", 360, 75, sign="back", min_rate=250),)),
@@ -116,22 +151,22 @@ TRICKS: tuple[TrickDef, ...] = (
     TrickDef("makita flip", (Step("yaw", 360, 80, where="level", min_rate=150),), clean=False),
     TrickDef(
         "trippy spin",
-        (Step("roll", 360, 90, more=True, where="nose-up", seconds=(1.0, INF), max_rate=480),),
+        (Step("lens", 360, 90, more=True, where="nose-up", seconds=(1.3, INF), max_rate=550),),
         clean=False,
     ),
     TrickDef(
         "tornado dive",
-        (Step("roll", 360, 90, more=True, where="nose-down", seconds=(1.2, INF), max_rate=480),),
+        (Step("lens", 360, 90, more=True, where="nose-down", seconds=(1.2, INF), max_rate=550),),
         clean=False,
     ),
     # Loops: a full pitch with the props pushing.
     TrickDef(
         "power loop",
-        (Step("pitch", 360, 80, sign="back", push="high", slow=0.9, where="level", soft=True),),
+        (Step("pitch", 360, 80, sign="back", push="high", slow=1.6, where="level", soft=True),),
     ),
     TrickDef(
         "Matty flip",
-        (Step("pitch", 360, 80, sign="front", push="high", slow=0.9, where="level", soft=True),),
+        (Step("pitch", 360, 80, sign="front", push="high", slow=1.6, where="level", soft=True),),
     ),
     TrickDef(
         "double flip Matty",
@@ -245,7 +280,8 @@ TRICKS: tuple[TrickDef, ...] = (
     ),
     # Rocking back and forth.
     *_rocking("tic-toc", Step("roll", 110, 50), 1, 6, edge=Step("roll", 60, 35), gap_s=1.5),
-    *_rocking("flippy-floppy", Step("roll", 180, 50), 2, 6, gap_s=0.6),
+    *_rocking("tic-toc", Step("roll", 110, 50, min_rate=130), 4, 8, gap_s=1.5),  # already rocking
+    *_rocking("flippy-floppy", Step("roll", 180, 50, min_rate=230), 2, 6, gap_s=0.6),
 )
 
 

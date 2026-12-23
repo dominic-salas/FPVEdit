@@ -100,6 +100,7 @@ from fpvedit.render import (
 from fpvedit.source import AUTO, Source, SourceKind
 from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
+from fpvedit.trickreader.track import Track, from_picture
 from fpvedit.tricks import (
     PATTERNS,
     SPIN_PARTS,
@@ -562,6 +563,36 @@ def combine_clips(
 PAIRED = "paired gyro"  # `Attitude.source` of goggle turns taken from the camera's gyro
 
 
+def picture_track(
+    cuts: CutMap,
+    gravity: Mapping[float, tuple[Any, float] | None],
+    found: attitude.Attitude,
+) -> Track:
+    """The quad's attitude through a recording without a gyro log, from the flow's
+    turning, GeoCalib's gravity readings and the OSD throttle (`trickreader.track`)."""
+    signals = cuts.signals
+    count = len(signals.rotation)
+    throttle = None
+    if signals.throttle is not None and len(signals.throttle.values):
+        times = np.arange(count) / cuts.fps
+        source = np.arange(len(signals.throttle.values)) / signals.throttle.fps
+        throttle = np.interp(times, source, signals.throttle.values, left=np.nan, right=np.nan)
+    readings = [
+        (t, tuple(float(v) for v in up), float(uncertainty))
+        for t, reading in sorted(gravity.items())
+        if reading is not None
+        for up, uncertainty in [reading]
+    ]
+    return from_picture(
+        signals.rotation,
+        cuts.fps,
+        confidence=signals.confidence,
+        gravity=readings,  # type: ignore[arg-type]
+        throttle=throttle,
+        uptilt=found.uptilt,
+    )
+
+
 def with_camera_gyro(
     clips: Sequence[Clip], shots: Sequence[Shot], pairs: Sequence[Pair]
 ) -> tuple[list[Clip], list[Shot]]:
@@ -569,6 +600,7 @@ def with_camera_gyro(
     turns, moved to the goggles' time, and its flips are named from them (`gyro.py`)."""
     by_index = {clip.index: clip for clip in clips}
     given: dict[int, attitude.Attitude] = {}
+    tracks: dict[int, Track] = {}
     for pair in pairs:
         camera, goggle = by_index.get(pair.camera), by_index.get(pair.goggle)
         if camera is None or goggle is None or camera.cuts is None or goggle.cuts is None:
@@ -581,13 +613,19 @@ def with_camera_gyro(
             dataclasses.replace(t, start=t.start - shift, end=t.end - shift) for t in found.turns
         )
         given[goggle.index] = dataclasses.replace(found, turns=turns, source=PAIRED)
+        if camera.cuts.signals.track is not None:
+            tracks[goggle.index] = dataclasses.replace(
+                camera.cuts.signals.track, start=camera.cuts.signals.track.start - shift
+            )
     if not given:
         return list(clips), list(shots)
     result = []
     for clip in clips:
         found = given.get(clip.index)
         if found is not None and clip.cuts is not None:
-            signals = dataclasses.replace(clip.cuts.signals, attitude=found)
+            signals = dataclasses.replace(
+                clip.cuts.signals, attitude=found, track=tracks.get(clip.index)
+            )
             clip = dataclasses.replace(clip, cuts=dataclasses.replace(clip.cuts, signals=signals))
         result.append(clip)
     renamed = []
@@ -886,6 +924,8 @@ def measure_turns(
         )
         found = dataclasses.replace(found, looks=looks)
         signals = dataclasses.replace(cuts.signals, attitude=found)
+        if signals.track is None:
+            signals = dataclasses.replace(signals, track=picture_track(cuts, gravity, found))
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
 
     def named(moment: Moment, found: attitude.Attitude, clip: int) -> Moment:
@@ -1068,9 +1108,11 @@ def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
     )
     # The flight (arming, crashes) is found from the picture; the turns, where the camera
     # logged its gyro, from the gyro.
-    measured, covered, notes = gyro_measurements(info, analysis.measurements)
+    measured, covered, notes, track = gyro_measurements(info, analysis.measurements)
     warnings.extend(f"{name}: {note}" for note in notes)
     cuts = cut_map(measured, analysis.selection, job.montage, job.config.selection, throttle)
+    if track is not None:
+        cuts = dataclasses.replace(cuts, signals=dataclasses.replace(cuts.signals, track=track))
     moments = find_moments(measured, cuts.usable, job.montage)
     if covered is not None:
         found_turns = gyro.gyro_attitude(cuts.signals.rotation, cuts.fps, covered=covered)
@@ -1096,21 +1138,22 @@ def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
 
 def gyro_measurements(
     info: MediaInfo, measurements: Measurements
-) -> tuple[Measurements, NDArray[np.bool_] | None, list[str]]:
+) -> tuple[Measurements, NDArray[np.bool_] | None, list[str], Track | None]:
     """``measurements`` with the turning read from the camera's gyro log beside the
-    recording (`gyro.py`), the frames the log covers (None when it was not read), and
-    notes for the pilot."""
+    recording (`gyro.py`), the frames the log covers (None when it was not read), notes
+    for the pilot, and the quad's attitude track from the log (`trickreader.track`)."""
     path = gyro.gyro_log_path(info.path)
     if path is None:
-        return measurements, None, []
+        return measurements, None, [], None
     fallback = "tricks are read from the picture"
     try:
         log = gyro.read_gyro_log(path)
     except gyro.GyroLogError as exc:
-        return measurements, None, [f"{exc}; {fallback}"]
+        return measurements, None, [f"{exc}; {fallback}"], None
     axes = gyro.find_axes(log, measurements)
     if axes is None:
-        return measurements, None, [f"{path.name}'s axes do not match the picture; {fallback}"]
+        note = f"{path.name}'s axes do not match the picture; {fallback}"
+        return measurements, None, [note], None
     fit = gyro.sync(log, axes, measurements)
     how = (
         f"lined up with the picture at {fit.offset * 1000:+.0f} ms"
@@ -1132,7 +1175,12 @@ def gyro_measurements(
             f"{path.name} covers {covered.mean():.0%} of the recording; the rest is read "
             "from the picture"
         )
-    return gyro.with_gyro(measurements, log, fit), covered, notes
+    if log.accel is None:
+        notes.append(
+            f"{path.name} has no accelerometer readings, so tricks that depend on which way "
+            "is up are not named"
+        )
+    return gyro.with_gyro(measurements, log, fit), covered, notes, gyro.track_of(log, fit)
 
 
 def named_by(moment: Moment, found: attitude.Attitude) -> Moment:
