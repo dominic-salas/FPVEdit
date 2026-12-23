@@ -478,6 +478,9 @@ def find_tricks(
     return sorted(found)
 
 
+PERCH_LEAD_S = 5.0
+
+
 def read_tricks(
     track: Track, usable: BoolArray, fps: float, *, clean_fit: float = 0.5
 ) -> list[tuple[float, float, str, float, bool, Turn | None]]:
@@ -488,6 +491,12 @@ def read_tricks(
     found: list[tuple[float, float, str, float, bool, Turn | None]] = []
     for trick in reading.tricks:
         start, end = round(trick.start * fps), round(trick.end * fps)
+        if trick.name == "perch":
+            # Sitting still is cut from a montage as idle footage, so a perch asks only for
+            # flying it can be in just before.
+            if usable[max(0, start - round(PERCH_LEAD_S * fps)) : end].any():
+                found.append((trick.start, trick.end, trick.name, 0.0, True, None))
+            continue
         if end <= start or float(usable[start:end].mean()) < 0.8:
             continue
         net = np.zeros(3)

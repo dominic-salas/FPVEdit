@@ -14,6 +14,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from fpvedit.combo import read_tricks
 from fpvedit.trickreader import (
     decode,
     from_gyro,
@@ -321,6 +322,16 @@ def test_sitting_still_mid_flight_is_a_perch() -> None:
     assert perches(_sitting(4.0)) == []  # a crash
     assert perches(_sitting(1.8, after=0.3)) == []  # landed for good
     assert perches(_sitting(1.8, punch=1.0)) == []  # carried, not flown yet
+
+
+def test_a_perch_counts_though_idle_footage_is_cut() -> None:
+    fps = 60.0
+    usable = np.ones(600, dtype=bool)
+    usable[round(4.0 * fps) : round(7.0 * fps)] = False  # idle
+    # The steady turning around it reads as flips; only the perch matters here.
+    found = [trick[2] for trick in read_tricks(_sitting(1.8), usable, fps)]
+    assert found.count("perch") == 1
+    assert read_tricks(_sitting(1.8), np.zeros(600, dtype=bool), fps) == []
 
 
 def test_a_simulated_flight_has_no_perches() -> None:
