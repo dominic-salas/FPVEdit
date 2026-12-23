@@ -1,0 +1,180 @@
+"""The trick reader: attitude track, strokes, dictionary and whole-flight decoder.
+
+Most checks fly simulated flights (`trickreader.simulate`): a quad flying ordinary
+stretches and scripted tricks with pilot sloppiness, logged by a tilted action camera
+with noise. They prove the reader follows its dictionary through that noise; real
+flights check the dictionary itself.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from fpvedit.trickreader import decode, from_gyro, from_picture, read_track, simulate, strokes
+from fpvedit.trickreader.decode import strictness
+from fpvedit.trickreader.dictionary import TRICKS, Step, TrickDef
+from fpvedit.trickreader.strokes import Stroke
+from fpvedit.trickreader.track import body_from_camera, uptilt_from_turns
+
+
+def _read(names: list[str], seed: int) -> tuple[simulate.Flight, list[tuple[str, float, float]]]:
+    flight = simulate.flight(names, seed=seed, gap_s=3.0)
+    track = from_gyro(flight.times, flight.gyro, flight.accel)
+    reading = read_track(track)
+    return flight, [(r.name, r.start, r.end) for r in reading.tricks]
+
+
+def _names_at(read: list[tuple[str, float, float]], start: float, end: float) -> list[str]:
+    return [name for name, a, b in read if a < end + 0.3 and b > start - 0.3]
+
+
+@pytest.mark.parametrize("seed", [11, 12])
+def test_every_scripted_trick_is_read_by_name(seed: int) -> None:
+    names = list(simulate.SCRIPTS)
+    order = list(np.random.default_rng(seed).permutation(names))
+    flight, read = _read(order, seed)
+    right = sum(name in _names_at(read, a, b) for name, a, b in flight.tricks)
+    # The simulated pilot is sloppy on purpose; nearly every trick must still be named.
+    assert right >= len(names) - 2, (flight.tricks, read)
+
+
+def test_ordinary_flying_names_no_tricks() -> None:
+    sim = simulate.Simulator(seed=5, uptilt=28.0)
+    sim.cruise(1.5)
+    sim.ordinary(90.0)
+    flight = sim.log()
+    track = from_gyro(flight.times, flight.gyro, flight.accel)
+    assert read_track(track).tricks == ()
+
+
+def test_gravity_from_the_push_tracks_the_true_attitude() -> None:
+    sim = simulate.Simulator(seed=7, uptilt=25.0)
+    sim.cruise(2.0)
+    for name in ("Rubix cube", "power loop", "makita flip"):
+        sim.ordinary(4.0)
+        sim.trick(name)
+    flight = sim.log()
+    track = from_gyro(flight.times, flight.gyro, flight.accel)
+    # The simulator's true upright cosine at every sample, resampled to the track's rate.
+    true_up = []
+    orientation = np.array([[1.0, 0, 0], [0, 0, 1.0], [0, -1.0, 0]])
+    for rate in sim.rates:
+        true_up.append(float((orientation @ simulate.BODY_UP) @ simulate.UP))
+        orientation = orientation @ simulate._rotation(np.radians(rate) * sim.dt)
+    picks = (np.arange(len(track)) * sim.rate / track.rate_hz).astype(np.int64)
+    picks = picks[picks < len(true_up)]
+    truth = np.asarray(true_up)[picks]
+    error = np.abs(track.upright[: len(truth)] - truth)
+    assert float(np.nanmedian(error)) < 0.05
+    assert float(np.nanpercentile(error, 95)) < 0.3
+
+
+def test_uptilt_is_found_from_rolls_and_spins() -> None:
+    flight = simulate.flight(["roll", "yaw spin", "double roll", "yaw spin"], seed=3)
+    found = uptilt_from_turns(flight.gyro, 500.0)
+    assert found is not None
+    assert abs(found - flight.uptilt) < 4.0
+
+
+def test_a_rubix_cube_is_three_strokes_and_a_laser_flip_one() -> None:
+    _, read = _read(["Rubix cube", "laser flip"], seed=21)
+    assert [name for name, _, _ in read] == ["Rubix cube", "laser flip"]
+
+
+def test_left_and_right_versions_read_the_same() -> None:
+    for seed in (31, 32, 33, 34):
+        flight, read = _read(["roll", "tic-toc", "makita flip"], seed)
+        for name, a, b in flight.tricks:
+            assert name in _names_at(read, a, b), (seed, name, read)
+
+
+def _stroke(axis: tuple[float, float, float], degrees: float, start: float, **kw: float) -> Stroke:
+    seconds = kw.pop("seconds", 0.5)
+    values = {
+        "push": 0.5,
+        "up_start": 1.0,
+        "up_end": 1.0,
+        "up_mid": 1.0,
+        "side": 0.0,
+        "nose": 0.0,
+        "axis_elevation": 0.0,
+        "sure": 1.0,
+    }
+    values.update(kw)
+    size = math.sqrt(sum(a * a for a in axis))
+    unit = (axis[0] / size, axis[1] / size, axis[2] / size)
+    return Stroke(
+        start, start + seconds, unit, degrees, degrees / seconds, degrees / seconds * 1.5, **values
+    )
+
+
+def test_unexplained_turning_gets_no_name() -> None:
+    half_flip = _stroke((1, 0, 0), 180, 0.0)
+    assert decode([half_flip]).tricks == ()
+
+
+def test_a_trick_must_start_and_end_upright_when_gravity_says() -> None:
+    upside_down = _stroke((1, 0, 0), 360, 0.0, up_start=-0.9, up_end=-0.9)
+    level = _stroke((1, 0, 0), 360, 2.0)
+    names = [r.name for r in decode([upside_down, level]).tricks]
+    assert names == ["back flip"]
+
+
+def test_tolerances_tighten_with_points() -> None:
+    assert strictness(100) > strictness(400) > strictness(600)
+    sloppy = [
+        _stroke((1, 0, 0), 180, 0.0, seconds=0.3),
+        _stroke((0, 0, 1), 300, 0.3, seconds=0.45),
+        _stroke((1, 0, 0), 180, 0.75, seconds=0.3),
+    ]
+    # 60 degrees short on the roll: fine for a plain roll's tolerance, too loose for a
+    # rubix cube's.
+    assert [r.name for r in decode(sloppy).tricks] != ["Rubix cube"]
+    clean = [*sloppy[:1], _stroke((0, 0, 1), 350, 0.3, seconds=0.45), sloppy[2]]
+    assert [r.name for r in decode(clean).tricks] == ["Rubix cube"]
+
+
+def test_a_makita_needs_the_quad_on_its_side() -> None:
+    flat = _stroke((0, 1, 0), 360, 0.0, axis_elevation=85.0)
+    side = _stroke((0, 1, 0), 360, 2.0, axis_elevation=10.0)
+    assert [r.name for r in decode([flat, side]).tricks] == ["yaw spin", "makita flip"]
+
+
+def test_a_power_loop_needs_the_push() -> None:
+    punched = _stroke((1, 0, 0), 360, 0.0, seconds=1.4, push=2.2)
+    cut = _stroke((1, 0, 0), 360, 3.0, seconds=0.55, push=0.4)
+    assert [r.name for r in decode([punched, cut]).tricks] == ["power loop", "back flip"]
+
+
+def test_dictionary_steps_are_well_formed() -> None:
+    known_axes = {"pitch", "roll", "yaw", "pitch+roll", "pitch+yaw", "roll+yaw", "pause"}
+    for trick in TRICKS:
+        assert isinstance(trick, TrickDef)
+        for number, step in enumerate(trick.steps, start=1):
+            assert isinstance(step, Step)
+            assert step.axis in known_axes, trick.name
+            if step.sign.startswith(("same", "opposite")):
+                assert int(step.sign.split()[1]) < number, trick.name
+
+
+def test_picture_track_carries_gravity_near_its_readings() -> None:
+    fps = 60.0
+    rotation = np.zeros((600, 3))
+    rotation[300:330, 0] = 360 * 0.67 / 0.5  # a back flip, in the flow's scale
+    up_camera = (0.0, -1.0, 0.0)
+    track = from_picture(rotation, fps, gravity=[(4.0, up_camera, 2.0), (6.0, up_camera, 2.0)])
+    assert np.isnan(track.up[0]).all()  # no reading near the start
+    upright = track.upright
+    assert upright[int(4.0 * fps)] > 0.95
+    assert upright[int(5.25 * fps)] < -0.5  # halfway round the flip: inverted
+    found = [s for s in strokes(track) if s.degrees > 200]
+    assert len(found) == 1 and abs(found[0].degrees - 360) < 20
+
+
+def test_body_axes_take_out_the_camera_tilt() -> None:
+    roll_in_camera = np.array([[0.0, math.sin(math.radians(30)), math.cos(math.radians(30))]])
+    body = body_from_camera(roll_in_camera, 30.0)
+    assert np.allclose(body, [[0.0, 0.0, 1.0]], atol=1e-9)

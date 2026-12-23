@@ -1,0 +1,431 @@
+"""The whole flight explained as a chain of tricks.
+
+After the flight every stroke is known, so the reader does not name turns one at a time:
+it finds the one chain of tricks (and unexplained turning) that explains all the strokes
+best, the way speech recognition picks a sentence rather than word by word.
+
+- A trick explains a run of strokes when each of its steps fits (`dictionary.Step`): the
+  axis, how far, which way, the push, where the axis points, and the pauses between.
+- Turning that no trick explains costs `unexplained` per whole turn. So a half flip, a
+  roll and a half flip become a rubix cube rather than a roll with two loose half flips,
+  and a roll and a roll back become one trick when the dictionary has one that fits.
+- A trick costs how loosely its steps fit. Tolerances tighten as a trick's points go up
+  (`strictness`), so flailing cannot land an elaborate trick: every step must fit.
+- A trick must start and end about upright when gravity says where up was ("clean").
+- There is no bonus for longer tricks: when a big trick fits no better than smaller ones
+  together, the smaller sure tricks win.
+
+Strokes smaller than `slop_deg` are wobble: inside a trick they are skipped at a small
+cost, and outside one they cost little.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from fpvedit.trickreader.dictionary import TRICKS, Step, TrickDef
+from fpvedit.trickreader.strokes import Stroke
+from fpvedit.trickreader.track import UP_BODY, Track
+
+PROFILES = {
+    "pitch": (0,),
+    "yaw": (1,),
+    "roll": (2,),
+    "pitch+roll": (0, 2),
+    "pitch+yaw": (0, 1),
+    "roll+yaw": (2, 1),
+}
+
+
+@dataclass(frozen=True)
+class DecodeConfig:
+    unexplained: float = 1.0  # cost per whole turn no trick explains
+    slop_deg: float = 35.0  # strokes under this are wobble
+    slop_cost: float = 0.1  # per wobble stroke skipped inside a trick
+    join_gap_s: float = 0.35  # strokes of one step may pause this long between them
+    join_cos: float = 0.7  # ... and must turn within about 45 degrees of the step's axis
+    axis_tol: float = 30.0  # deg a pure axis may stray (before strictness)
+    picture_axis_tol: float = 38.0  # the same, on the picture's noisier turning
+    mix_min: float = 0.4  # each axis of a two-axis step carries at least this share
+    push_low: float = 1.15  # a low push is at most this (relative to a hover)
+    push_high: float = 1.3  # a high push is at least this
+    clean_upright: float = 0.3  # cosine from level at a clean trick's start and end
+    max_strokes: int = 14  # longest run of strokes one trick may explain
+    max_seconds: float = 8.0
+    vertical_deg: float = 50.0  # axis elevation of a flat spin
+    level_deg: float = 40.0  # axis elevation of a spin on its side
+    nose_up_deg: float = 25.0
+    nose_down_deg: float = -35.0
+    pause_upright: float = 0.5  # |cosine from level| through a held pause
+    step_weight: float = 0.5  # cost of a step at its tolerance limits is up to 1
+
+
+@dataclass(frozen=True)
+class Read:
+    """One trick read from the flight."""
+
+    name: str
+    start: float
+    end: float
+    strokes: tuple[int, ...]  # indices into the flight's strokes
+    fit: float  # 0-1, how well the steps fit (1 exactly)
+    steps: tuple[str, ...] = ()  # what each step turned, for checking
+
+
+@dataclass(frozen=True)
+class Reading:
+    tricks: tuple[Read, ...]
+    strokes: tuple[Stroke, ...]
+    unexplained: tuple[int, ...] = field(default_factory=tuple)  # big strokes left unnamed
+
+
+def default_points(name: str) -> int:
+    from fpvedit.combo import trick_points
+
+    return trick_points(name)
+
+
+def strictness(points: int) -> float:
+    """How far a trick's tolerances are kept: 1.1 for a 100-point flip, down to 0.7 for
+    the riskiest, most elaborate tricks (450 points and more)."""
+    return float(np.clip(1.15 - points / 1000.0, 0.7, 1.1))
+
+
+# Fitting one trick ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Group:
+    first: int
+    last: int  # inclusive
+    vector: np.ndarray
+    start: float
+    end: float
+    push: float
+    elevation: float
+    nose: float
+    rate: float
+
+
+def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
+    chosen = strokes[first : last + 1]
+    vector = np.sum([s.vector for s in chosen], axis=0)
+    weights = np.array([s.duration for s in chosen])
+    pushes = np.array([s.push for s in chosen])
+    known = np.isfinite(pushes)
+    push = (
+        float(np.average(pushes[known], weights=weights[known] + 1e-9)) if known.any() else math.nan
+    )
+
+    def middle(values: list[float]) -> float:
+        finite = [v for v in values if math.isfinite(v)]
+        return float(np.median(finite)) if finite else math.nan
+
+    big = [s for s in chosen if s.degrees >= 45] or list(chosen)
+    duration = chosen[-1].end - chosen[0].start
+    return _Group(
+        first,
+        last,
+        vector,
+        chosen[0].start,
+        chosen[-1].end,
+        push,
+        middle([s.axis_elevation for s in big]),
+        middle([s.nose for s in big]),
+        float(np.linalg.norm(vector)) / max(duration, 1e-6),
+    )
+
+
+def _axis_misfit(axis: np.ndarray, profile: tuple[int, ...], config: DecodeConfig) -> float | None:
+    """Degrees ``axis`` strays from the step's axes, or None when it is the wrong kind."""
+    size = np.abs(axis)
+    if len(profile) == 1:
+        return math.degrees(math.acos(float(np.clip(size[profile[0]], -1, 1))))
+    a, b = profile
+    if min(size[a], size[b]) < config.mix_min:
+        return None
+    other = 3 - a - b
+    return math.degrees(math.asin(float(np.clip(size[other], 0, 1))))
+
+
+def _push_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
+    if step.push == "any":
+        return True
+    duration = group.end - group.start
+    if not math.isfinite(group.push):
+        return duration >= step.slow if step.push == "high" else duration < step.slow
+    return group.push >= config.push_high if step.push == "high" else group.push <= config.push_low
+
+
+def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
+    if step.where == "any":
+        return True
+    value = group.nose if step.where.startswith("nose") else group.elevation
+    if not math.isfinite(value):
+        return step.soft
+    checks = {
+        "vertical": value >= config.vertical_deg,
+        "level": value <= config.level_deg,
+        "nose-up": value >= config.nose_up_deg,
+        "nose-down": value <= config.nose_down_deg,
+        "nose-level": config.nose_down_deg < value < config.nose_up_deg,
+    }
+    return bool(checks[step.where])
+
+
+def _sign_ok(step: Step, vector: np.ndarray, done: Sequence[tuple[Step, np.ndarray]]) -> bool:
+    if step.sign == "any":
+        return True
+    main = PROFILES[step.axis][0]
+    if step.sign in ("back", "front"):
+        return bool(vector[0] > 0) == (step.sign == "back")
+    if step.sign == "alt":
+        if not done:
+            return True
+        return bool(np.sign(vector[main]) == -np.sign(done[-1][1][main]))
+    word, number = step.sign.split()
+    earlier = done[int(number) - 1][1]
+    same = bool(np.sign(vector[main]) == np.sign(earlier[main]))
+    return same if word == "same" else not same
+
+
+def _pause_attitude(track: Track | None, start: float, end: float) -> float:
+    if track is None:
+        return math.nan
+    a, b = track.index(start), track.index(end)
+    up = track.up[max(0, a) : max(a + 1, b)] @ UP_BODY
+    finite = up[np.isfinite(up)]
+    return float(np.median(finite)) if len(finite) else math.nan
+
+
+class _Fitter:
+    def __init__(
+        self,
+        strokes: Sequence[Stroke],
+        track: Track | None,
+        config: DecodeConfig,
+        points: Callable[[str], int],
+    ) -> None:
+        self.strokes = strokes
+        self.track = track
+        self.config = config
+        self.points = points
+        self.axis_tol = (
+            config.picture_axis_tol
+            if track is not None and track.source == "picture"
+            else config.axis_tol
+        )
+
+    def small(self, index: int) -> bool:
+        return self.strokes[index].degrees < self.config.slop_deg
+
+    def fit(self, trick: TrickDef, first: int) -> list[tuple[float, int, tuple[str, ...]]]:
+        """Every way ``trick`` explains strokes ``first``..: (cost, last stroke, steps)."""
+        if self.small(first):
+            return []
+        scale = strictness(self.points(trick.name))
+        results: list[tuple[float, int, tuple[str, ...]]] = []
+        self._step(trick, 0, first, first - 1, 0.0, [], (), scale, results)
+        best: dict[int, tuple[float, int, tuple[str, ...]]] = {}
+        for item in results:
+            if item[1] not in best or item[0] < best[item[1]][0]:
+                best[item[1]] = item
+        return list(best.values())
+
+    def _step(
+        self,
+        trick: TrickDef,
+        number: int,
+        next_index: int,
+        last: int,
+        cost: float,
+        done: list[tuple[Step, np.ndarray]],
+        words: tuple[str, ...],
+        scale: float,
+        out: list[tuple[float, int, tuple[str, ...]]],
+    ) -> None:
+        config, strokes = self.config, self.strokes
+        if number == len(trick.steps):
+            out.append((cost, last, words))
+            return
+        step = trick.steps[number]
+        if step.axis == "pause":
+            self._pause(trick, number, next_index, last, cost, done, words, scale, out)
+            return
+        # Wobble may sit between steps.
+        skipped = 0
+        start = next_index
+        while start < len(strokes) and self.small(start) and number > 0:
+            start += 1
+            skipped += 1
+        if start >= len(strokes):
+            return
+        if number > 0 and last >= 0:
+            gap = strokes[start].start - strokes[last].end
+            if gap > trick.gap_s:
+                return
+        for end in range(start, min(len(strokes), start + 4)):
+            if end > start:
+                gap = strokes[end].start - strokes[end - 1].end
+                if gap > config.join_gap_s:
+                    break
+            group = _group(strokes, start, end)
+            size = float(np.linalg.norm(group.vector))
+            if size <= 0:
+                continue
+            axis = group.vector / size
+            members = [strokes[k] for k in range(start, end + 1) if not self.small(k)]
+            if any(float(np.dot(m.axis, axis)) < config.join_cos for m in members):
+                continue
+            misfit = _axis_misfit(axis, PROFILES[step.axis], config)
+            if misfit is None:
+                continue
+            axis_err = misfit / (self.axis_tol * scale)
+            over = size - step.degrees
+            angle_err = (0.0 if step.more and over > 0 else over) / (step.tol * scale)
+            duration = group.end - group.start
+            ok = (
+                abs(angle_err) <= 1.0
+                and axis_err <= 1.0
+                and step.seconds[0] <= duration <= step.seconds[1]
+                and step.min_rate <= group.rate <= step.max_rate
+                and _sign_ok(step, group.vector, done)
+                and _push_ok(step, group, config)
+                and _where_ok(step, group, config)
+            )
+            if not ok:
+                continue
+            step_cost = config.step_weight * (angle_err**2 + axis_err**2)
+            text = " ".join(
+                f"{name} {group.vector[i]:+.0f}"
+                for i, name in enumerate(("pitch", "yaw", "roll"))
+                if abs(axis[i]) >= 0.25
+            )
+            self._step(
+                trick,
+                number + 1,
+                end + 1,
+                end,
+                cost + step_cost + config.slop_cost * skipped,
+                [*done, (step, group.vector)],
+                (*words, text),
+                scale,
+                out,
+            )
+
+    def _pause(
+        self,
+        trick: TrickDef,
+        number: int,
+        next_index: int,
+        last: int,
+        cost: float,
+        done: list[tuple[Step, np.ndarray]],
+        words: tuple[str, ...],
+        scale: float,
+        out: list[tuple[float, int, tuple[str, ...]]],
+    ) -> None:
+        step, strokes, config = trick.steps[number], self.strokes, self.config
+        start = next_index
+        while start < len(strokes) and self.small(start):
+            start += 1
+        if start >= len(strokes) or last < 0:
+            return
+        held_from, held_to = strokes[last].end, strokes[start].start
+        held = held_to - held_from
+        if not step.seconds[0] <= held <= step.seconds[1]:
+            return
+        if step.where != "any":
+            upright = _pause_attitude(self.track, held_from, held_to)
+            if not math.isfinite(upright):
+                if not step.soft:
+                    return
+            else:
+                wanted = -1.0 if step.where == "inverted" else 1.0
+                if wanted * upright < config.pause_upright:
+                    return
+        # The turn after the pause is not held to the trick's gap (``last`` -1).
+        self._step(
+            trick,
+            number + 1,
+            start,
+            -1,
+            cost,
+            [*done, (step, np.zeros(3))],
+            (*words, f"pause {held:.2f}s"),
+            scale,
+            out,
+        )
+
+
+def _clean(trick: TrickDef, first: Stroke, last: Stroke, config: DecodeConfig) -> bool:
+    if not trick.clean:
+        return True
+    ends = [first.up_start, last.up_end]
+    return all(not math.isfinite(v) or v >= config.clean_upright for v in ends)
+
+
+# The whole flight -----------------------------------------------------------------------
+
+
+def decode(
+    strokes: Sequence[Stroke],
+    track: Track | None = None,
+    *,
+    tricks: Sequence[TrickDef] = TRICKS,
+    config: DecodeConfig | None = None,
+    points: Callable[[str], int] = default_points,
+) -> Reading:
+    """The best chain of tricks for the flight's ``strokes``."""
+    config = config or DecodeConfig()
+    count = len(strokes)
+    fitter = _Fitter(strokes, track, config, points)
+    best = [math.inf] * (count + 1)
+    best[0] = 0.0
+    choice: list[tuple[int, Read | None]] = [(0, None)] * (count + 1)
+    matches: list[list[tuple[TrickDef, float, int, tuple[str, ...]]]] = [[] for _ in range(count)]
+    for first in range(count):
+        for trick in tricks:
+            for cost, last, words in fitter.fit(trick, first):
+                if last - first + 1 > config.max_strokes:
+                    continue
+                if strokes[last].end - strokes[first].start > config.max_seconds:
+                    continue
+                if not _clean(trick, strokes[first], strokes[last], config):
+                    continue
+                matches[first].append((trick, cost, last, words))
+    for i in range(count):
+        if not math.isfinite(best[i]):
+            continue
+        stroke = strokes[i]
+        alone = best[i] + config.unexplained * stroke.degrees / 360.0
+        if alone < best[i + 1]:
+            best[i + 1], choice[i + 1] = alone, (i, None)
+        for trick, cost, last, words in matches[i]:
+            total = best[i] + cost
+            if total < best[last + 1]:
+                fit = 1.0 - min(1.0, cost / (config.step_weight * 2 * len(trick.steps)))
+                read = Read(
+                    trick.name,
+                    strokes[i].start,
+                    strokes[last].end,
+                    tuple(range(i, last + 1)),
+                    round(fit, 3),
+                    words,
+                )
+                best[last + 1], choice[last + 1] = total, (i, read)
+    found: list[Read] = []
+    loose: list[int] = []
+    at = count
+    while at > 0:
+        before, picked = choice[at]
+        if picked is not None:
+            found.append(picked)
+        elif strokes[before].degrees >= 270:
+            loose.append(before)
+        at = before
+    return Reading(tuple(found[::-1]), tuple(strokes), tuple(loose[::-1]))

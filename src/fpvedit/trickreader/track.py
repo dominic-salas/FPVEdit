@@ -1,0 +1,369 @@
+"""How the quad was oriented through a whole recording: the attitude track.
+
+Every trick reading starts here. The track holds, at an even sample rate:
+
+- the quad's turning rates about its own axes (deg/s; pitch, yaw, roll; x right, y down,
+  z forward, so a positive pitch lifts the nose: a back flip);
+- which way is up, seen from the quad (a unit vector in the same axes; NaN where it is
+  not known), so every moment says whether the quad was upright, inverted or on its side,
+  and where its nose pointed;
+- how hard the props pushed, relative to a hover (1.0 holds the quad up; a flip with the
+  throttle cut reads about 0.3, a punch 2 or more; NaN where it is not known);
+- how far the rates can be trusted (0-1).
+
+Two sources build it:
+
+- **An action camera's gyro log** (`from_gyro`). The rates are integrated into an
+  orientation. An accelerometer on a flying quad does not feel gravity directly, only the
+  props' push (and drag), but the push has to hold the quad up: averaged over a few
+  seconds, in a frame that does not turn with the quad, it points straight up. That gives
+  "up" at every moment, through darkness and blur. The push's strength is the throttle.
+- **The picture** (`from_picture`), when there is no log: the optical flow's turning,
+  and "up" only near the moments a gravity model (GeoCalib, `attitude.py`) read it,
+  carried a little way forward and back by the rates.
+
+The camera is tilted up on the quad. Everything here is in the quad's own axes: the
+tilt is taken out first (`body_from_camera`).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import NDArray
+
+FloatArray = NDArray[np.float64]
+BoolArray = NDArray[np.bool_]
+
+UP_BODY = np.array([0.0, -1.0, 0.0])  # the quad's own up (y points down)
+NOSE_BODY = np.array([0.0, 0.0, 1.0])
+
+
+@dataclass(frozen=True)
+class TrackConfig:
+    rate_hz: float = 200.0  # the track's sample rate
+    # Gravity from the push: the push in the world frame, averaged over a window this wide
+    # (s, Gaussian sigma), points up. Pushes past `clipped_g` hit the sensor's limit and
+    # count `clipped_weight` as much (their direction is still right).
+    up_sigma_s: float = 2.5
+    clipped_g: float = 3.9
+    clipped_weight: float = 0.3
+    push_smooth_s: float = 0.03
+    # A gyro's offset is the mean rate over still stretches: under `still_rate` deg/s for
+    # at least `still_s`.
+    still_rate: float = 4.0
+    still_s: float = 1.0
+    # Up-tilt from the push: the push is along the quad's own up axis, so its typical
+    # direction in the camera's axes gives the tilt. Only pushes between these (g) count.
+    tilt_push: tuple[float, float] = (0.7, 3.5)
+    # Picture tracks: a gravity reading is carried this far (s) by the flow's rates, and
+    # only readings this sure (deg) are used.
+    carry_s: float = 1.5
+    max_uncertainty: float = 10.0
+    # What the flow reads of a true turn (`gyro.PICTURE_SCALE`).
+    flow_reads: float = 0.67
+
+
+@dataclass(frozen=True)
+class Track:
+    rate_hz: float
+    start: float  # recording seconds at sample 0
+    rates: FloatArray  # (n, 3) deg/s, the quad's (pitch, yaw, roll)
+    up: FloatArray  # (n, 3) unit "up" in the quad's axes; NaN rows unknown
+    push: FloatArray  # (n,) push relative to a hover; NaN unknown
+    sure: FloatArray  # (n,) 0-1
+    source: str  # "gyro" or "picture"
+    uptilt: float = 0.0  # deg, the camera's up-tilt that was taken out
+
+    def __len__(self) -> int:
+        return len(self.rates)
+
+    def seconds(self, index: float) -> float:
+        return self.start + index / self.rate_hz
+
+    def index(self, seconds: float) -> int:
+        return round((seconds - self.start) * self.rate_hz)
+
+    @property
+    def upright(self) -> FloatArray:
+        """Per sample: cosine of the tilt from level (1 upright, 0 on its side, -1
+        inverted); NaN unknown."""
+        return np.asarray(self.up @ UP_BODY, dtype=np.float64)
+
+    @property
+    def nose(self) -> FloatArray:
+        """Per sample: how far the nose pointed above the horizon (deg); NaN unknown."""
+        return np.asarray(np.degrees(np.arcsin(np.clip(self.up @ NOSE_BODY, -1.0, 1.0))))
+
+
+# Rotations -----------------------------------------------------------------------------
+
+
+def body_from_camera(vectors: FloatArray, uptilt: float) -> FloatArray:
+    """Camera-axes vectors (x right, y down, z forward) in the quad's axes, for a camera
+    tilted up ``uptilt`` degrees (as `attitude.Attitude.body_axis`)."""
+    tilt = math.radians(uptilt)
+    c, s = math.cos(tilt), math.sin(tilt)
+    out = np.empty_like(vectors, dtype=np.float64)
+    out[..., 0] = vectors[..., 0]
+    out[..., 1] = vectors[..., 1] * c - vectors[..., 2] * s
+    out[..., 2] = vectors[..., 1] * s + vectors[..., 2] * c
+    return out
+
+
+def _orientations(rates: FloatArray, rate_hz: float) -> FloatArray:
+    """(n, 4) unit quaternions (w, x, y, z), body to world, integrating body ``rates``
+    (deg/s) from the identity. Sample k is the orientation at the start of step k."""
+    count = len(rates)
+    out = np.empty((count, 4))
+    w, x, y, z = 1.0, 0.0, 0.0, 0.0
+    half = math.radians(1.0) / rate_hz / 2.0
+    for k in range(count):
+        out[k] = (w, x, y, z)
+        a, b, c = rates[k, 0] * half, rates[k, 1] * half, rates[k, 2] * half
+        angle = math.sqrt(a * a + b * b + c * c)
+        if angle < 1e-12:
+            continue
+        sin = math.sin(angle) / angle
+        qw, qx, qy, qz = math.cos(angle), a * sin, b * sin, c * sin
+        w, x, y, z = (
+            w * qw - x * qx - y * qy - z * qz,
+            w * qx + x * qw + y * qz - z * qy,
+            w * qy - x * qz + y * qw + z * qx,
+            w * qz + x * qy - y * qx + z * qw,
+        )
+        norm = math.sqrt(w * w + x * x + y * y + z * z)
+        w, x, y, z = w / norm, x / norm, y / norm, z / norm
+    return out
+
+
+def _matrices(quaternions: FloatArray) -> FloatArray:
+    """(n, 3, 3) rotation matrices of (w, x, y, z) quaternions."""
+    w, x, y, z = (quaternions[:, i] for i in range(4))
+    return np.stack(
+        [
+            np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], -1),
+            np.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], -1),
+            np.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1),
+        ],
+        axis=1,
+    )
+
+
+def _gaussian(values: FloatArray, weights: FloatArray, sigma: float) -> FloatArray:
+    """Weighted Gaussian smoothing along axis 0 (``sigma`` in samples), by FFT-free
+    separable convolution on cumulative sums of a box cascade (three boxes)."""
+    width = max(1, round(math.sqrt(12 * sigma * sigma / 3 + 1)))
+    num = values * weights[:, None] if values.ndim == 2 else values * weights
+    den = weights.astype(np.float64)
+    for _ in range(3):
+        num = _box(num, width)
+        den = _box(den, width)
+    den = np.maximum(den, 1e-9)
+    return np.asarray(num / (den[:, None] if values.ndim == 2 else den), dtype=np.float64)
+
+
+def _box(values: FloatArray, width: int) -> FloatArray:
+    """Centred moving sum over ``width`` samples, clipped at the ends."""
+    count = len(values)
+    padded = np.concatenate([np.zeros((1, *values.shape[1:])), np.cumsum(values, axis=0)])
+    index = np.arange(count)
+    low = np.clip(index - width // 2, 0, count)
+    high = np.clip(index + (width - width // 2), 0, count)
+    return np.asarray(padded[high] - padded[low], dtype=np.float64)
+
+
+# Resampling -----------------------------------------------------------------------------
+
+
+def resample(times: FloatArray, values: FloatArray, rate_hz: float) -> tuple[float, FloatArray]:
+    """Mean of ``values`` (n, k) over even bins of 1/``rate_hz`` s: (first bin's time,
+    (m, k) means). Bins with no sample take the nearest value."""
+    start = float(times[0])
+    bins = np.floor((times - start) * rate_hz).astype(np.int64)
+    count = int(bins[-1]) + 1
+    sums = np.zeros((count, values.shape[1]))
+    np.add.at(sums, bins, values)
+    hits = np.bincount(bins, minlength=count).astype(np.float64)
+    out = sums / np.maximum(hits, 1.0)[:, None]
+    empty = hits == 0
+    if empty.any():
+        filled = np.flatnonzero(~empty)
+        nearest = filled[
+            np.clip(np.searchsorted(filled, np.flatnonzero(empty)), 0, len(filled) - 1)
+        ]
+        out[empty] = out[nearest]
+    return start, out
+
+
+# From a gyro log ------------------------------------------------------------------------
+
+
+def still_offset(rates: FloatArray, rate_hz: float, config: TrackConfig) -> FloatArray:
+    """The gyro's resting offset (deg/s): its mean rate over still stretches, 0 if none."""
+    slow = np.linalg.norm(rates - np.median(rates, axis=0), axis=1) < config.still_rate
+    need = max(1, int(config.still_s * rate_hz))
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], slow.astype(np.int8), [0]])))
+    picked = np.zeros(len(rates), dtype=bool)
+    for a, b in zip(edges[::2], edges[1::2], strict=True):
+        if b - a >= need:
+            picked[a:b] = True
+    if not picked.any():
+        return np.zeros(3)
+    return np.asarray(rates[picked].mean(axis=0), dtype=np.float64)
+
+
+def uptilt_from_push(push: FloatArray, config: TrackConfig | None = None) -> float | None:
+    """The camera's up-tilt (deg) from accelerometer readings in camera axes (g): the
+    props push along the quad's own up axis, so the push's typical direction is that axis.
+    None when the quad never pushed steadily."""
+    config = config or TrackConfig()
+    size = np.linalg.norm(push, axis=1)
+    low, high = config.tilt_push
+    steady = (size >= low) & (size <= high)
+    if steady.sum() < 50:
+        return None
+    direction = push[steady] / size[steady, None]
+    up = np.median(direction, axis=0)
+    # Body up in camera axes is (0, -cos t, sin t).
+    return math.degrees(math.atan2(float(up[2]), float(-up[1])))
+
+
+def uptilt_from_turns(rates: FloatArray, rate_hz: float) -> float | None:
+    """The camera's up-tilt (deg) from its turning (camera axes, deg/s): rolls turn about
+    the quad's nose and yaw spins about its up axis, 90 degrees apart about the camera's x
+    axis, so folding each fast sample's axis angle by 90 degrees (a four-fold circular
+    mean, weighted by rate) puts both at the tilt. None without enough rolls and spins."""
+    size = np.linalg.norm(rates, axis=1)
+    fast = (size > 150.0) & (np.abs(rates[:, 0]) < 0.35 * size)
+    if fast.sum() < 0.5 * rate_hz:  # half a second of fast rolls and spins
+        return None
+    angles = np.arctan2(rates[fast, 1], rates[fast, 2])
+    mean = complex(np.sum(size[fast] * np.exp(4j * angles)) / np.sum(size[fast]))
+    if abs(mean) < 0.5:
+        return None
+    return math.degrees(math.atan2(mean.imag, mean.real) / 4) % 90
+
+
+def oriented_push(accel: FloatArray) -> FloatArray:
+    """Accelerometer readings put in g and pointing the push's way: a camera may log in
+    m/s^2 or with the opposite sign, and the push must read about +1 g along up on
+    average."""
+    size = float(np.median(np.linalg.norm(accel, axis=1)))
+    if size > 4.0:  # m/s^2
+        accel = accel / 9.80665
+    return accel
+
+
+def from_gyro(
+    times: FloatArray,
+    gyro: FloatArray,
+    accel: FloatArray | None,
+    *,
+    start: float = 0.0,
+    uptilt: float | None = None,
+    config: TrackConfig | None = None,
+) -> Track:
+    """The track of a gyro log: ``times`` (s on the recording's clock), ``gyro`` (n, 3)
+    deg/s and ``accel`` (n, 3) in the camera's axes (x right, y down, z forward; pitch,
+    yaw, roll for the rates). ``uptilt`` (deg) is found from the push when not given."""
+    config = config or TrackConfig()
+    rate = config.rate_hz
+    columns = [gyro] if accel is None else [gyro, oriented_push(accel)]
+    first, values = resample(times, np.hstack(columns), rate)
+    cam_rates = values[:, :3]
+    cam_rates = cam_rates - still_offset(cam_rates, rate, config)
+    cam_push = values[:, 3:6] if accel is not None else None
+    if uptilt is None:
+        found = uptilt_from_turns(cam_rates, rate)
+        if found is None and cam_push is not None:
+            found = uptilt_from_push(cam_push, config)
+        uptilt = found or 0.0
+    rates = body_from_camera(cam_rates, uptilt)
+    count = len(rates)
+    if cam_push is None:
+        nan = np.full(count, np.nan)
+        return Track(
+            rate,
+            start + first,
+            rates,
+            np.full((count, 3), np.nan),
+            nan,
+            np.ones(count),
+            "gyro",
+            uptilt,
+        )
+    push = body_from_camera(cam_push, uptilt)
+    if float(np.median(push @ UP_BODY)) < 0:
+        push = -push  # the log's sign is the other way round
+    matrices = _matrices(_orientations(rates, rate))
+    world = np.einsum("nij,nj->ni", matrices, push)
+    size = np.linalg.norm(push, axis=1)
+    weights = np.where(size >= config.clipped_g, config.clipped_weight, 1.0)
+    mean_up = _gaussian(world, weights, config.up_sigma_s * rate)
+    mean_up /= np.maximum(np.linalg.norm(mean_up, axis=1), 1e-9)[:, None]
+    up = np.einsum("nji,nj->ni", matrices, mean_up)  # world to body: transpose
+    strength = _gaussian(size, np.ones(count), max(1.0, config.push_smooth_s * rate))
+    return Track(rate, start + first, rates, up, strength, np.ones(count), "gyro", uptilt)
+
+
+# From the picture -----------------------------------------------------------------------
+
+
+def carry_up(
+    rates: FloatArray, rate_hz: float, index: int, up: FloatArray, reach: int
+) -> tuple[FloatArray, FloatArray]:
+    """``up`` (body axes) at sample ``index`` carried forward and back ``reach`` samples by
+    the body ``rates``: (indices, (k, 3) up vectors)."""
+    low, high = max(0, index - reach), min(len(rates), index + reach + 1)
+    piece = _matrices(_orientations(rates[low:high], rate_hz))
+    anchor = piece[index - low]
+    world = anchor @ up
+    carried = np.einsum("nji,j->ni", piece, world)
+    return np.arange(low, high).astype(np.float64), carried
+
+
+def from_picture(
+    rotation: FloatArray,
+    fps: float,
+    *,
+    confidence: FloatArray | None = None,
+    gravity: Sequence[tuple[float, tuple[float, float, float], float]] = (),
+    throttle: FloatArray | None = None,
+    uptilt: float = 0.0,
+    config: TrackConfig | None = None,
+) -> Track:
+    """The track of a recording without a gyro log: the flow's per-frame ``rotation``
+    (deg/s, camera pitch, yaw, roll, in the flow's own scale), ``gravity`` readings
+    (seconds, unit up in camera axes, uncertainty deg), and the OSD's ``throttle`` per
+    frame (percent; NaN unread). Samples are the frames."""
+    config = config or TrackConfig()
+    count = len(rotation)
+    rates = body_from_camera(np.nan_to_num(rotation) / config.flow_reads, uptilt)
+    up = np.full((count, 3), np.nan)
+    best = np.full(count, np.inf)  # distance to the reading each sample took up from
+    reach = max(1, int(config.carry_s * fps))
+    for seconds, vector, uncertainty in gravity:
+        if uncertainty > config.max_uncertainty:
+            continue
+        index = round(seconds * fps)
+        if not 0 <= index < count:
+            continue
+        body = body_from_camera(np.asarray(vector, dtype=np.float64), uptilt)
+        body /= max(float(np.linalg.norm(body)), 1e-9)
+        indices, carried = carry_up(rates, fps, index, body, reach)
+        distance = np.abs(indices - index)
+        rows = indices.astype(np.int64)
+        closer = distance < best[rows]
+        up[rows[closer]] = carried[closer]
+        best[rows[closer]] = distance[closer]
+    push = np.full(count, np.nan)
+    if throttle is not None and len(throttle) == count and np.isfinite(throttle).any():
+        hover = float(np.nanmedian(throttle))
+        if hover > 0:
+            push = throttle / hover
+    sure = np.ones(count) if confidence is None else np.clip(np.nan_to_num(confidence), 0, 1)
+    return Track(fps, 0.0, rates, up, push, sure, "picture", uptilt)
