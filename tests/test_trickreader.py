@@ -173,6 +173,13 @@ def test_a_yaw_through_upright_is_not_a_makita() -> None:
     assert "makita flip" not in [r.name for r in decode(flown).tricks]
 
 
+def test_a_trippy_spin_looks_clearly_up() -> None:
+    spin = _stroke((0, 231, -235), 330, 0.0, seconds=2.0, look=12.0)
+    up = _stroke((0, 231, -235), 330, 0.0, seconds=2.0, look=32.0)
+    assert decode([spin]).tricks == ()
+    assert [r.name for r in decode([up]).tricks] == ["trippy spin"]
+
+
 def test_a_punched_flip_is_not_a_power_loop() -> None:
     # As flown on 2026-12-06: 4 g just before, then snapped round at 830 deg/s.
     snapped = _stroke((1, 0, 0), 382, 0.0, seconds=0.65, push=2.0)

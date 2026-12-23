@@ -71,7 +71,9 @@ class DecodeConfig:
     side_cos: float = 0.55  # |cosine from level| at the ends of a spin on its side
     level_deg: float = 40.0  # axis elevation of a spin on its side
     # By where the camera faced: fast flight alone pitches the nose 40-60 degrees down.
-    look_up_deg: float = 10.0
+    # Up must clear the gravity estimate's own error (about 14 degrees): a spin read at 12
+    # up on 2026-12-08 was looking down in the picture.
+    look_up_deg: float = 20.0
     look_down_deg: float = -40.0
     look_level_up_deg: float = 25.0
     pause_upright: float = 0.5  # |cosine from level| through a held pause
