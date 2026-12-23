@@ -58,6 +58,11 @@ class TrackConfig:
     blur_reach_s: float = 0.08
     blur_rate: float = 120.0
     blur_share: float = 80.0  # percentile of the neighbours' turning about the axis
+    # Gravity read from the picture steers the push's: each reading counts as much as this
+    # many seconds of push. The lens sits a few degrees off the camera's own sensors, so the
+    # readings' usual lean against the push's up is taken out first, given this many.
+    reading_s: float = 20.0
+    reading_least: int = 5
     # Height from the push: what it lifts beyond gravity, summed twice. Each sum drifts, so
     # each is kept about zero over this long (s, Gaussian sigma).
     climb_sigma_s: float = 4.0
@@ -221,6 +226,34 @@ def resample(times: FloatArray, values: FloatArray, rate_hz: float) -> tuple[flo
     return start, out
 
 
+def _steered(
+    world: FloatArray,
+    weights: FloatArray,
+    mean_up: FloatArray,
+    matrices: FloatArray,
+    readings: Sequence[tuple[int, FloatArray]],
+    config: TrackConfig,
+) -> FloatArray:
+    """``mean_up`` averaged again with the picture's ``readings`` (sample, unit up in body
+    axes) beside the push."""
+    if len(readings) < config.reading_least:
+        return mean_up
+    leans = []
+    for index, seen in readings:
+        felt = matrices[index].T @ mean_up[index]
+        leans.append(math.atan2(seen[2], -seen[1]) - math.atan2(felt[2], -felt[1]))
+    lean = float(np.median(np.angle(np.exp(1j * np.asarray(leans)))))
+    c, s = math.cos(lean), math.sin(lean)
+    values, trust = world * weights[:, None], weights.copy()
+    for index, seen in readings:
+        # Turned about the pitch axis, back to the sensors' own up.
+        level = np.array([seen[0], seen[1] * c - seen[2] * s, seen[2] * c + seen[1] * s])
+        weight = config.reading_s * config.rate_hz
+        values[index] += weight * (matrices[index] @ level)
+        trust[index] += weight
+    return _gaussian(values / trust[:, None], trust, config.up_sigma_s * config.rate_hz)
+
+
 # From a gyro log ------------------------------------------------------------------------
 
 
@@ -293,12 +326,14 @@ def from_gyro(
     start: float = 0.0,
     uptilt: float | None = None,
     accel_signs: tuple[float, float, float] | None = None,
+    gravity: Sequence[tuple[float, tuple[float, float, float], float]] = (),
     config: TrackConfig | None = None,
 ) -> Track:
     """The track of a gyro log: ``times`` (s on the recording's clock), ``gyro`` (n, 3)
     deg/s and ``accel`` (n, 3) in the camera's axes (x right, y down, z forward; pitch,
     yaw, roll for the rates). ``uptilt`` (deg) is found from the turning when not given,
-    and ``accel_signs`` (its axes against the gyro's) from which fit the gyro best."""
+    and ``accel_signs`` (its axes against the gyro's) from which fit the gyro best.
+    ``gravity`` readings from the picture (as `from_picture` takes them) correct "up"."""
     config = config or TrackConfig()
     rate = config.rate_hz
     columns = [gyro] if accel is None else [gyro, oriented_push(accel)]
@@ -334,6 +369,13 @@ def from_gyro(
     size = np.linalg.norm(push, axis=1)
     weights = np.where(size >= config.clipped_g, config.clipped_weight, 1.0)
     mean_up = _gaussian(world, weights, config.up_sigma_s * rate)
+    readings = []
+    for seconds, vector, uncertainty in gravity:
+        index = round((seconds - start - first) * rate)
+        if uncertainty <= config.max_uncertainty and 0 <= index < count:
+            seen = body_from_camera(np.asarray(vector, dtype=np.float64), uptilt)
+            readings.append((index, seen / max(float(np.linalg.norm(seen)), 1e-9)))
+    mean_up = _steered(world, weights, mean_up, matrices, readings, config)
     mean_up /= np.maximum(np.linalg.norm(mean_up, axis=1), 1e-9)[:, None]
     up = np.einsum("nji,nj->ni", matrices, mean_up)  # world to body: transpose
     strength = _gaussian(size, np.ones(count), max(1.0, config.push_smooth_s * rate))
