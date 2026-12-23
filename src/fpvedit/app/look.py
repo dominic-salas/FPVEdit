@@ -1,5 +1,5 @@
-"""Things drawn in code, so no image has to ship: the app icon, the names of the
-app and its modules, and the status dot."""
+"""Things drawn in code, so no image has to ship: the app icon, the dot-matrix
+names of the app and its modules, and the status dot."""
 
 from __future__ import annotations
 
@@ -8,8 +8,6 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
-    QFont,
-    QFontMetricsF,
     QIcon,
     QPainter,
     QPainterPath,
@@ -19,8 +17,10 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from fpvedit.app.theme import DARK, load_fonts
+from fpvedit.app.theme import DARK
 
+# The app's own colour, in its name and icon: on the dark and the light theme.
+BRAND = ("#f2a93b", "#b45309")
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 
@@ -58,7 +58,7 @@ def icon_pixmap(size: int) -> QPixmap:
     )
     centre = QPointF(s / 2, 0.5 * s)
     for angle, alpha, width in (*trails, (10, 255, 0.08 if small else 0.05)):
-        colour = QColor(DARK.accent)
+        colour = QColor(BRAND[0])
         colour.setAlpha(alpha)
         painter.setPen(QPen(colour, width * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
         dx, dy = math.cos(math.radians(angle)) * s, math.sin(math.radians(angle)) * s
@@ -78,38 +78,58 @@ def app_icon() -> QIcon:
     return icon
 
 
-class Wordmark(QWidget):
-    """A name in heavy condensed letters, in a second colour from ``accent_from`` on. As wide
-    as its letters and as high as they reach, so it can be centred beside an icon."""
+# A 5-dot-wide dot-matrix face, kept for the names of the app and its modules only; all
+# other text is in the theme's fonts. Drawn as dots, so it needs no font file. Rows 0-1 hold
+# ascenders, rows 2-6 the x-height (the baseline is row 6) and rows 7-8 descenders, so every
+# lowercase letter lines up. Letters not listed are left blank.
+X_TOP, BASELINE, ROWS = 2, 6, 9
+GLYPHS: dict[str, tuple[str, ...]] = {
+    "a": (".....", ".....", ".###.", "....#", ".####", "#...#", ".####", ".....", "....."),
+    "d": ("....#", "....#", ".####", "#...#", "#...#", "#...#", ".####", ".....", "....."),
+    "e": (".....", ".....", ".###.", "#...#", "#####", "#....", ".###.", ".....", "....."),
+    "f": ("..##.", ".#...", "####.", ".#...", ".#...", ".#...", ".#...", ".....", "....."),
+    "g": (".....", ".....", ".####", "#...#", "#...#", "#...#", ".####", "....#", ".###."),
+    "h": ("#....", "#....", "####.", "#...#", "#...#", "#...#", "#...#", ".....", "....."),
+    "i": ("..#..", ".....", ".##..", "..#..", "..#..", "..#..", ".###.", ".....", "....."),
+    "k": ("#....", "#....", "#..#.", "#.#..", "##...", "#.#..", "#..#.", ".....", "....."),
+    "l": (".##..", "..#..", "..#..", "..#..", "..#..", "..#..", ".###.", ".....", "....."),
+    "n": (".....", ".....", "####.", "#...#", "#...#", "#...#", "#...#", ".....", "....."),
+    "o": (".....", ".....", ".###.", "#...#", "#...#", "#...#", ".###.", ".....", "....."),
+    "p": (".....", ".....", "####.", "#...#", "#...#", "#...#", "####.", "#....", "#...."),
+    "r": (".....", ".....", "#.##.", "##..#", "#....", "#....", "#....", ".....", "....."),
+    "t": (".#...", ".#...", "####.", ".#...", ".#...", ".#..#", "..##.", ".....", "....."),
+    "v": (".....", ".....", "#...#", "#...#", "#...#", ".#.#.", "..#..", ".....", "....."),
+    "w": (".....", ".....", "#...#", "#...#", "#.#.#", "#.#.#", ".#.#.", ".....", "....."),
+}
+
+
+SOLID_CELL = 4
+
+
+class DotTitle(QWidget):
+    """Lowercase text drawn as a grid of dots, in the accent colour from ``accent_from`` on."""
 
     def __init__(
         self,
         text: str,
-        size: int,
+        cell: int = 7,
         parent: QWidget | None = None,
         accent_from: int | None = None,
     ) -> None:
         super().__init__(parent)
-        self._text = text
-        self._accent_from = len(text) if accent_from is None else accent_from
-        self._colour = self._accent = QColor(DARK.text)
-        self.setAccessibleName(text)
-        self._family = load_fonts().display
-        self.set_size(size)
+        self._text = text.lower()
+        self._cell = cell
+        self._colour = QColor(DARK.text)
+        self._accent = self._colour
+        self._accent_from = len(self._text) if accent_from is None else accent_from
+        columns = sum(6 for _ in self._text) - 1
+        self.setFixedSize(columns * cell, ROWS * cell)
 
-    def set_size(self, size: int) -> None:
-        """``size``: the letters' em in px."""
-        font = QFont(self._family)
-        font.setPixelSize(size)
-        font.setWeight(QFont.Weight.ExtraBold)
-        self._font = font
-        metrics = QFontMetricsF(font)
-        self._baseline = math.ceil(metrics.capHeight()) + 1
-        tail = math.ceil(metrics.descent()) if set(self._text) & set("gjpqy") else 1
-        self.setFixedSize(
-            math.ceil(metrics.horizontalAdvance(self._text)) + 2, self._baseline + tail
-        )
-        self.update()
+    def set_cell(self, cell: int) -> None:
+        if cell != self._cell:
+            self._cell = cell
+            self.setFixedSize((sum(6 for _ in self._text) - 1) * cell, ROWS * cell)
+            self.update()
 
     def set_colour(self, colour: str, accent: str | None = None) -> None:
         self._colour = QColor(colour)
@@ -118,14 +138,23 @@ class Wordmark(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        painter.setFont(self._font)
-        head, tail = self._text[: self._accent_from], self._text[self._accent_from :]
-        painter.setPen(self._colour)
-        painter.drawText(QPointF(0, self._baseline), head)
-        painter.setPen(self._accent)
-        width = QFontMetricsF(self._font).horizontalAdvance(head)
-        painter.drawText(QPointF(width, self._baseline), tail)
+        solid = self._cell <= SOLID_CELL  # separate dots this small read as an optical illusion
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, not solid)
+        painter.setPen(Qt.PenStyle.NoPen)
+        radius = self._cell * 0.36
+        for index, letter in enumerate(self._text):
+            rows = GLYPHS.get(letter)
+            if rows is None:
+                continue
+            painter.setBrush(self._accent if index >= self._accent_from else self._colour)
+            for y, row in enumerate(rows):
+                for x, bit in enumerate(row):
+                    if bit == "#" and solid:
+                        left = (index * 6 + x) * self._cell
+                        painter.drawRect(left, y * self._cell, self._cell, self._cell)
+                    elif bit == "#":
+                        centre = QPointF((index * 6 + x + 0.5) * self._cell, (y + 0.5) * self._cell)
+                        painter.drawEllipse(centre, radius, radius)
         painter.end()
 
 

@@ -86,6 +86,12 @@ def test_fpvedit_alone_has_no_tabs(tmp_path: Path) -> None:
     assert not window._pilot_button.isHidden()
 
 
+def test_every_letter_of_both_names_can_be_drawn() -> None:
+    from fpvedit.app.look import GLYPHS
+
+    assert set("fpvedit" + "okfpv" + "flowflight" + "anahd") <= set(GLYPHS)
+
+
 def test_leaderboard_view_and_score_card_stay_on_this_computer(tmp_path: Path) -> None:
     from dataclasses import replace
 
@@ -113,37 +119,23 @@ def test_leaderboard_view_and_score_card_stay_on_this_computer(tmp_path: Path) -
     assert page._share.isVisible()
 
 
-def test_a_name_is_drawn_whole_in_two_colours_and_can_change_size() -> None:
-    from PySide6.QtCore import QPoint
-    from PySide6.QtGui import QColor, QImage, QRegion
-    from PySide6.QtWidgets import QApplication, QWidget
+def test_small_dot_text_is_drawn_solid_and_can_change_size() -> None:
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtWidgets import QApplication
 
-    from fpvedit.app.look import Wordmark
+    from fpvedit.app.look import DotTitle
 
     _ = QApplication.instance() or QApplication([])
-    name = Wordmark("FlowFlight", 40, accent_from=4)
-    name.set_colour("#ffffff", "#ff0000")
-
-    def drawn() -> QImage:
-        image = QImage(name.size(), QImage.Format.Format_RGB32)
-        image.fill(QColor(0, 0, 0))
-        name.render(image, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
-        return image
-
-    image = drawn()
-    lit = {
-        (x, y): image.pixelColor(x, y)
-        for x in range(image.width())
-        for y in range(image.height())
-        if image.pixelColor(x, y).red() > 200
-    }
-    assert max(y for _, y in lit) < image.height() - 1  # the g's tail is not cut
-    assert max(x for x, _ in lit) > image.width() - 8  # the last letter is there
-    greens = {x: colour.green() for (x, _), colour in lit.items()}
-    assert greens[min(greens)] > 200 and greens[max(greens)] < 50
-    before = name.width()
-    name.set_size(80)
-    assert name.width() > 1.8 * before
+    title = DotTitle("l", cell=4)
+    title.set_colour("#ffffff")
+    image = QImage(title.size(), QImage.Format.Format_RGB32)
+    image.fill(QColor(0, 0, 0))
+    title.render(image)
+    x = 2 * 4 + 2  # the middle of the letter's stem
+    column = [image.pixelColor(x, y).lightness() for y in range(4, 24)]
+    assert min(column) == 255  # no gaps between the dots of a stroke
+    title.set_cell(6)
+    assert title.height() == 9 * 6
 
 
 def _side_click(window, button) -> None:  # type: ignore[no-untyped-def]

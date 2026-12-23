@@ -73,7 +73,7 @@ from fpvedit.app.dialogs import ExportDialog, SettingsDialog, about_text, ask_fo
 from fpvedit.app.homepage import MODULES, HomePage, ModuleTab, SandwichButton
 from fpvedit.app.labelpage import LabelPage, turns_of
 from fpvedit.app.logs import start_logging
-from fpvedit.app.look import StatusDot, Wordmark, app_icon, icon_pixmap
+from fpvedit.app.look import BRAND, DotTitle, StatusDot, app_icon, icon_pixmap
 from fpvedit.app.model import ShotList, lines_montage
 from fpvedit.app.pilotpage import PilotPage
 from fpvedit.app.ratepage import RatePage
@@ -235,12 +235,13 @@ class Product:
     """What the window calls itself and whether it has the tabs of the combined app."""
 
     name: str
+    accent_from: int  # the letters of its name in the app's colour start here
     app_id: str
     modes: bool
 
 
-FPVEDIT = Product("FPVEdit", "FPVEdit.App", modes=False)
-OKFPV = Product("okFPV", "okFPV.App", modes=True)
+FPVEDIT = Product("FPVEdit", 3, "FPVEdit.App", modes=False)
+OKFPV = Product("okFPV", 2, "okFPV.App", modes=True)
 
 
 class Steps(QWidget):
@@ -340,7 +341,8 @@ class MainWindow(QMainWindow):
     # ----- layout -----
 
     def _build(self) -> None:
-        logo = Wordmark(self._product.name, 22 if self._product.modes else 26)
+        cell = 3 if self._product.modes else 4
+        logo = DotTitle(self._product.name, cell=cell, accent_from=self._product.accent_from)
         self._logo = logo
         self._steps = Steps()
         self._steps.chosen.connect(self._go_to_step)
@@ -428,7 +430,7 @@ class MainWindow(QMainWindow):
     def _build_clips_page(self) -> QWidget:
         # Empty: one big drop target that says what to do.
         self._drop_zone = QWidget()
-        self._title = Wordmark("FPVEdit", 96)
+        self._title = DotTitle("fpvedit", cell=10)
         intro = QLabel(
             "Drop your FPV recordings (.ts or .mp4) or a whole folder anywhere on this "
             "window. FPVEdit finds the best flips, spins and close passes and cuts them "
@@ -595,7 +597,8 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_done_page(self) -> QWidget:
-        self._done_title = Wordmark("Done", 96)
+        self._done_title = QLabel("Done")
+        self._done_title.setProperty("role", "big-number")
         self._done_text = QLabel()
         self._done_text.setProperty("role", "hero")
         self._done_text.setWordWrap(True)
@@ -782,7 +785,7 @@ class MainWindow(QMainWindow):
             self._navigating = False
         return self._pages.currentIndex() != before
 
-    def _home_link(self, mark: QLabel, logo: Wordmark) -> QPushButton:
+    def _home_link(self, mark: QLabel, logo: DotTitle) -> QPushButton:
         """The icon and name, which lead back to Home."""
         link = QPushButton()
         link.setProperty("flat", True)
@@ -1679,7 +1682,7 @@ class MainWindow(QMainWindow):
         for clips in (self._clips, self._work_clips):
             clips.card.set_theme(palette, self._fonts)
             clips.viewport().update()
-        self._logo.set_colour(palette.text)
+        self._logo.set_colour(palette.text, BRAND[0 if palette is theme.DARK else 1])
         self._home.set_palette(palette)
         for mode in self._modes.values():
             if isinstance(mode, ModuleTab):
@@ -1688,7 +1691,6 @@ class MainWindow(QMainWindow):
             self._menu_button.set_colour(palette.muted)
         self._theme_action.setText("Light mode" if palette is theme.DARK else "Dark mode")
         self._title.set_colour(palette.text)
-        self._done_title.set_colour(palette.text)
         self._dot.set_colours(palette.muted, palette.accent)
         self._review.set_theme(palette, self._fonts)
         if self._pilot is not None:

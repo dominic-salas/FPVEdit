@@ -45,7 +45,7 @@
 - **A new look, the same as dvsalas.com**, in dark and light: neutral greys, plain labels
   instead of small capitals, condensed headings, and red only for what is live (the playhead
   and running work). Ratings, recordings, scores, warnings and the module colours keep their
-  own colours. Moving with the keyboard puts a clear outline around the button you are on.
+  own colours, and the app and module names stay in dot-matrix letters. Moving with the keyboard puts a clear outline around the button you are on.
   The fonts Sofia Sans and Martian Mono (SIL Open Font License) are bundled.
 - **Blurred flips are found.** Where the picture smears so badly that motion tracking gives
   up, a turn of 110 degrees in a second now counts as a flip.

@@ -151,6 +151,18 @@ def test_dragging_the_playhead_scans_through_the_montage() -> None:
     assert len(seeked) == 1 and 19 < seeked[0] < 21  # play on from where it was let go
 
 
+def test_dot_letters_share_the_x_height_and_baseline() -> None:
+    from fpvedit.app.look import BASELINE, GLYPHS, ROWS, X_TOP
+
+    ascenders, descenders = set("bdfhiklt"), set("gjpqy")
+    for letter, rows in GLYPHS.items():
+        assert len(rows) == ROWS and all(len(row) == 5 for row in rows), letter
+        lit = [y for y, row in enumerate(rows) if "#" in row]
+        assert max(lit) == (ROWS - 1 if letter in descenders else BASELINE), letter
+        if letter not in ascenders:
+            assert min(lit) == X_TOP, letter
+
+
 def _contrast(one: str, other: str) -> float:
     """The WCAG contrast ratio of two colours."""
 
