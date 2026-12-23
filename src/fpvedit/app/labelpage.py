@@ -145,7 +145,7 @@ class LabelPage(QWidget):
         self._video = PreviewView(tools)
         self._progress = _label(role="hero")
         self._guess = _label(role="heading")
-        self._about = _label()
+        self._about = _label(role="data")
         self._about.setWordWrap(True)
         self._note = _label()
         self._names = QWidget()
@@ -153,11 +153,11 @@ class LabelPage(QWidget):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(8)
         for i, (key, name) in enumerate(NAMES):
-            pick = _button(f"{key}   {title(name).upper()}", functools.partial(self.answer, name))
+            pick = _button(f"{key}   {title(name)}", functools.partial(self.answer, name))
             pick.setMinimumHeight(40)
             grid.addWidget(pick, i // 4, i % 4)
         self._search = QLineEdit()
-        self._search.setPlaceholderText("/  ANY OTHER TRICK: TYPE ITS NAME")
+        self._search.setPlaceholderText("/  Any other trick: type its name")
         self._search.setMinimumWidth(300)
         completer = QCompleter(list(ALL_NAMES), self._search)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -166,22 +166,21 @@ class LabelPage(QWidget):
         self._search.setCompleter(completer)
         self._search.returnPressed.connect(lambda: self._searched(self._search.text()))
         controls = QHBoxLayout()
-        controls.addWidget(_button("←  BACK", self.back.emit))
+        controls.addWidget(_button("←  Back", self.back.emit))
         controls.addWidget(self._search)
         controls.addStretch(1)
         controls.addWidget(
-            _label("ENTER IF THE APP IS RIGHT   KEY OF THE RIGHT NAME   S SKIPS   BACKSPACE UNDOES")
+            _label("Enter if the app is right   Key of the right name   S skips   Backspace undoes")
         )
         controls.addStretch(1)
-        controls.addWidget(_button("↶  UNDO LAST", self.undo))
-        controls.addWidget(_button("SKIP  →", self.skip))
-        self._right = _button("✓  APP IS RIGHT", self.confirm)
+        controls.addWidget(_button("↶  Undo last", self.undo))
+        controls.addWidget(_button("Skip  →", self.skip))
+        self._right = _button("✓  App is right", self.confirm)
         controls.addWidget(self._right)
 
         column = QVBoxLayout(self)
         column.setContentsMargins(40, 28, 40, 24)
         column.setSpacing(10)
-        column.addWidget(_label("LABEL TRICKS"))
         column.addWidget(_label("Which trick is this?", "heading"))
         column.addWidget(self._progress)
         self._busy = BusyBar()  # moves while clips are analysed, so nothing looks stuck
@@ -279,7 +278,7 @@ class LabelPage(QWidget):
         try:
             self._mine.forget_name(info.path, trick.start)
         except OSError as exc:
-            self._about.setText(f"COULD NOT UNDO: {exc}")
+            self._about.setText(f"Could not undo: {exc}")
             return
         self._answered = max(0, self._answered - 1)
         if self._current is not None:
@@ -288,7 +287,7 @@ class LabelPage(QWidget):
         self._items.append(item)
         self._show_progress()
         self._play()
-        self._toast("ANSWER TAKEN BACK: NAME THIS TRICK AGAIN")
+        self._toast("Answer taken back: name this trick again")
 
     def skip(self) -> None:
         if self._current is not None:
@@ -332,7 +331,7 @@ class LabelPage(QWidget):
         try:
             self._mine.note_name(info.path, trick.start, shown, answer, trick.turn)
         except OSError as exc:
-            self._about.setText(f"COULD NOT SAVE YOUR ANSWER: {exc}")
+            self._about.setText(f"Could not save your answer: {exc}")
             return
         self._answered += 1
         self._last = (self._current, answer)
@@ -340,7 +339,7 @@ class LabelPage(QWidget):
         said = shown if answer == "yes" else answer
         self._reorder()  # what the app shows, and so what teaches most, may have changed
         self._next()
-        self._toast(f"SAVED: {title(said).upper()}   BACKSPACE UNDOES IT")
+        self._toast(f"Saved: {title(said)}   Backspace undoes it")
 
     def _shown(self, trick: Trick) -> str:
         return self._mine.learned().name(trick.name, trick.turn)
@@ -377,10 +376,10 @@ class LabelPage(QWidget):
             self._key(info, trick), (max(0.0, trick.start - LEAD_S), trick.end + AFTER_S)
         )
         self._video.play([Segment(info, start, end)], loop=True)
-        self._guess.setText(f"THE APP SAYS: {title(self._shown(trick)).upper()}")
+        self._guess.setText(f"The app says: {title(self._shown(trick))}")
         self._about.setText(
-            f"{info.path.name.upper()}   {start // 60:.0f}:{start % 60:04.1f}   "
-            f"{trick.end - trick.start:.1f} S"
+            f"{info.path.name}   {start // 60:.0f}:{start % 60:04.1f}   "
+            f"{trick.end - trick.start:.1f} s"
         )
 
     def _show_progress(self) -> None:

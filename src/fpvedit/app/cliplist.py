@@ -28,6 +28,7 @@ from PySide6.QtGui import (
     QDragEnterEvent,
     QDragMoveEvent,
     QDropEvent,
+    QFont,
     QIcon,
     QPainter,
     QPaintEvent,
@@ -180,10 +181,10 @@ class ClipList(QListWidget):
             return
         current = str(item.data(CHOICE) or AUTO)
         menu = QMenu(self)
-        heading = menu.addAction("RECORDING TYPE")
+        heading = menu.addAction("Recording type")
         heading.setEnabled(False)  # a label, not an option
         menu.addSeparator()
-        mark = check_icon(self.card.palette.accent)
+        mark = check_icon(self.card.palette.text)
         blank = check_icon(None)
         options = [(f"Auto ({found})", AUTO)] + [(k.label, k.value) for k in SourceKind]
         for text, value in options:
@@ -214,7 +215,7 @@ class ClipCard(QStyledItemDelegate):
         self.height = COMPACT_HEIGHT if compact else CARD_HEIGHT
         self.thumb = COMPACT_THUMB if compact else THUMB_SIZE
         self.palette = theme.DARK
-        self.fonts = theme.Fonts("Segoe UI", "Consolas", None)
+        self.fonts = theme.Fonts("Segoe UI", "Segoe UI", "Consolas")
 
     def set_theme(self, palette: theme.Palette, fonts: theme.Fonts) -> None:
         self.palette, self.fonts = palette, fonts
@@ -241,12 +242,12 @@ class ClipCard(QStyledItemDelegate):
         edge = p.border_strong if selected or hovered else p.border
         painter.setPen(QPen(QColor(edge), 1))
         painter.setBrush(QColor(fill))
-        painter.drawRoundedRect(rect, 8, 8)
+        painter.drawRoundedRect(rect, theme.PANEL_RADIUS, theme.PANEL_RADIUS)
 
         # Number in playing order.
-        mono = theme.mono_font(self.fonts, 8)
+        mono = theme.data_font(self.fonts)
         painter.setFont(mono)
-        painter.setPen(QColor(p.faint))
+        painter.setPen(QColor(p.muted))
         number = QRect(rect.left() + 14, rect.top(), 28, rect.height())
         painter.drawText(number, Qt.AlignmentFlag.AlignVCenter, f"{index.row() + 1:02d}")
 
@@ -260,7 +261,7 @@ class ClipCard(QStyledItemDelegate):
         pixmap = index.data(THUMB)
         painter.setPen(QPen(QColor(p.border), 1))
         painter.setBrush(QColor(p.surface_2))
-        painter.drawRoundedRect(box, 4, 4)
+        painter.drawRoundedRect(box, theme.MEDIA_RADIUS, theme.MEDIA_RADIUS)
         if isinstance(pixmap, QPixmap) and not pixmap.isNull():
             scaled = pixmap.scaled(
                 box.size(),
@@ -280,8 +281,11 @@ class ClipCard(QStyledItemDelegate):
         share = index.data(SHARE)
         status_width = 150 if self.compact else 190
         right = QRect(rect.right() - status_width - 16, rect.top(), status_width, rect.height())
-        painter.setFont(mono)
-        painter.setPen(QColor(p.accent if index.data(PROBLEM) else p.muted))
+        status_font = painter.font()
+        status_font.setFamily(self.fonts.sans)
+        status_font.setPointSizeF(10)
+        painter.setFont(status_font)
+        painter.setPen(QColor(p.error if index.data(PROBLEM) else p.muted))
         painter.drawText(right, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, status)
         if isinstance(share, float):
             below = 10 if self.compact else 13
@@ -297,8 +301,8 @@ class ClipCard(QStyledItemDelegate):
         text = QRect(text_left, rect.top(), right.left() - text_left - 12, rect.height())
         name_font = painter.font()
         name_font.setFamily(self.fonts.sans)
-        name_font.setPointSizeF(9.5 if self.compact else 10.5)
-        name_font.setLetterSpacing(name_font.letterSpacingType(), 0)
+        name_font.setPointSizeF(10.5 if self.compact else 12)
+        name_font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(name_font)
         painter.setPen(QColor(p.text))
         name = Path(str(index.data(PATH))).name
@@ -307,13 +311,13 @@ class ClipCard(QStyledItemDelegate):
         top = QRect(text.left(), text.top(), text.width(), text.height() // 2 - 2)
         painter.drawText(top, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft, name)
         painter.setFont(mono)
-        painter.setPen(QColor(p.faint))
+        painter.setPen(QColor(p.muted))
         bottom = QRect(text.left(), text.center().y() + 4, text.width(), text.height() // 2)
-        details = str(index.data(DETAILS) or "READING…")
+        details = str(index.data(DETAILS) or "Reading…")
         if self.compact:
             details = details.split("   ")[0]  # just the length
         elif index.data(SOURCE):
-            details = f"{details}   {str(index.data(SOURCE)).upper()}"
+            details = f"{details}   {index.data(SOURCE)}"
         painter.drawText(bottom, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, details)
         painter.restore()
 

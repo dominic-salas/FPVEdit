@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fpvedit.app.look import DotTitle
+from fpvedit.app.look import Wordmark
 from fpvedit.app.theme import DARK, Palette
 
 WIDE_PANEL = 620
@@ -197,7 +197,7 @@ class ModulePanel(QPushButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(f"{module.label}. {module.text}")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.title = DotTitle(module.name, cell=4, accent_from=module.accent_from)
+        self.title = Wordmark(module.label, 40, accent_from=module.accent_from)
         self._art = ModuleArt(module)
         heading = QLabel(module.heading)
         heading.setProperty("role", "heading")
@@ -225,7 +225,7 @@ class ModulePanel(QPushButton):
     def _set_room(self, wide: bool) -> None:
         margin = 72 if wide else 44
         self._column.setContentsMargins(margin, margin, margin, margin)
-        self.title.set_cell(6 if wide else 4)
+        self.title.set_size(64 if wide else 40)
 
     def set_palette(self, palette: Palette) -> None:
         self._palette = palette

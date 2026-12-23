@@ -42,8 +42,10 @@
   the impact, failed move included. Each recording gives its longest line and any other line
   at least 80% as long (3 at most); every line plays whole, in input order, with sound,
   vertical and music as in a normal montage.
-- **A new text font.** The app's text is set in Instrument Sans (SIL Open Font License,
-  bundled) instead of the previous face.
+- **A new look, the same as dvsalas.com**, in dark and light: neutral greys, plain labels
+  instead of small capitals, condensed headings, and red only for what is live (the playhead
+  and running work). Ratings, recordings, scores, warnings and the module colours keep their
+  own colours. The fonts Sofia Sans and Martian Mono (SIL Open Font License) are bundled.
 - **Blurred flips are found.** Where the picture smears so badly that motion tracking gives
   up, a turn of 110 degrees in a second now counts as a flip.
 - **A clearer review page.** One preview instead of two, a shorter shot title, timeline
@@ -52,8 +54,7 @@
 - **Fewer flips left out.** Without a target length, the shots are chosen to show as many
   flips as possible; before, a flip beside a stronger shot could be dropped. On 12 test
   recordings every turn of 180 degrees or more now has a shot (6 of 49 did not).
-- **The header logo is the dot-matrix title**, and the app has its own taskbar icon when run
-  from source.
+- **The app has its own taskbar icon** when run from source.
 - **Vertical exports are 1080x1920**, the size Reels, Shorts and TikTok expect, instead of
   the recording's own height (404x720 from 720p). The Export window says when a vertical
   montage is longer than 3 minutes.

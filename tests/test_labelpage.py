@@ -76,7 +76,7 @@ def test_the_label_screen_teaches_the_names(
     info = _info(tmp_path / "a.mp4")
     page.add_tricks(info, [_trick(1, "roll", ROLL), _trick(5, "roll", ROLL)])
     assert page._current is not None and played
-    assert page._guess.text() == "THE APP SAYS: ROLL"
+    assert page._guess.text() == "The app says: Roll"
     page.answer("double roll")
     page.answer("double roll")
     names = tmp_path / "my-names.jsonl"
@@ -102,7 +102,7 @@ def test_the_label_screen_shows_analysis_moving(tmp_path: Path) -> None:
     assert page._busy.isVisible() and page._busy.bar.maximum() == 0  # a moving busy bar
     page.set_waiting(True, 0.4, "Analysed 3 of 12 clips   40%")
     assert page._busy.bar.value() == 400
-    assert page._busy.line.text() == "ANALYSED 3 OF 12 CLIPS   40%"
+    assert page._busy.line.text() == "Analysed 3 of 12 clips   40%"
     assert "Finding the tricks" in page._progress.text()
     page.set_waiting(False)
     assert not page._busy.isVisible()
@@ -120,7 +120,7 @@ def test_a_video_that_is_slow_to_start_says_it_is_loading(
     view = PreviewView(Tools("ffmpeg", "ffprobe", 7))
     view.play([Segment(_info(tmp_path / "a.mp4"), 0.0, 2.0)])
     view._start_loading(view._generation)
-    assert view.text().startswith("LOADING THE VIDEO")
+    assert view.text().startswith("Loading the video")
     view._show(view._generation, QImage(16, 9, QImage.Format.Format_RGB32), 0, 0.0)
     assert not view._loading.isActive()
     view.stop()

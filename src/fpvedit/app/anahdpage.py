@@ -336,8 +336,8 @@ class AnaHDPage(QWidget):
         self._bar.hide()
         self._status = QLabel()
         self._status.setProperty("role", "status")
-        self._action = button("DOWNLOAD ANAHD", self._act, primary=True)
-        self._cancel = button("CANCEL", self._cancel_download)
+        self._action = button("Download AnaHD", self._act, primary=True)
+        self._cancel = button("Cancel", self._cancel_download)
         self._cancel.hide()
         column = QVBoxLayout()
         column.setSpacing(16)
@@ -374,10 +374,10 @@ class AnaHDPage(QWidget):
     def status_text(self) -> str:
         """Where AnaHD stands, for the Home page."""
         if self._session.running:
-            return "OPEN"
+            return "Open"
         if self._find() is None:
-            return "NOT INSTALLED"
-        return "UPDATE AVAILABLE" if self._outdated() else "INSTALLED"
+            return "Not installed"
+        return "Update available" if self._outdated() else "Installed"
 
     def refresh(self) -> None:
         """Show AnaHD, starting it if needed, or say what it takes to get it."""
@@ -389,13 +389,13 @@ class AnaHDPage(QWidget):
                 "AnaHD is not installed",
                 "AnaHD repairs analog breakup and upscales your goggle footage to HD. It is a "
                 "free optional download of about 2 GB and needs an NVIDIA graphics card.",
-                "DOWNLOAD ANAHD",
+                "Download AnaHD",
             )
         elif self._outdated():
             self._offer(
                 "AnaHD needs an update",
                 "This version of AnaHD cannot open inside okFPV yet. Your settings are kept.",
-                "UPDATE ANAHD",
+                "Update AnaHD",
             )
         else:
             self._start(program)
@@ -411,7 +411,7 @@ class AnaHDPage(QWidget):
         self._bar.hide()
         self._cancel.hide()
         self._status.setText("")
-        self._action.setText(action if self._can_install else "OPEN ANAHD WEBSITE")
+        self._action.setText(action if self._can_install else "Open AnaHD website")
         self._action.show()
 
     def _waiting(self, heading: str) -> None:
@@ -438,9 +438,9 @@ class AnaHDPage(QWidget):
             self._stack.removeWidget(widget)
             widget.deleteLater()
         self._offer(
-            "AnaHD stopped", "AnaHD closed. Your recordings were not changed.", "OPEN ANAHD"
+            "AnaHD stopped", "AnaHD closed. Your recordings were not changed.", "Open AnaHD"
         )
-        self._action.setText("OPEN ANAHD")
+        self._action.setText("Open AnaHD")
 
     def _act(self) -> None:
         program = self._find()

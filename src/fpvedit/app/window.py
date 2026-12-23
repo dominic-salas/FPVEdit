@@ -19,19 +19,16 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QStandardPaths, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QStandardPaths, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
-    QColor,
     QDesktopServices,
     QDragEnterEvent,
     QDropEvent,
     QKeyEvent,
     QKeySequence,
     QMouseEvent,
-    QPainter,
-    QPaintEvent,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -76,7 +73,7 @@ from fpvedit.app.dialogs import ExportDialog, SettingsDialog, about_text, ask_fo
 from fpvedit.app.homepage import MODULES, HomePage, ModuleTab, SandwichButton
 from fpvedit.app.labelpage import LabelPage, turns_of
 from fpvedit.app.logs import start_logging
-from fpvedit.app.look import DotTitle, StatusDot, app_icon, icon_pixmap
+from fpvedit.app.look import StatusDot, Wordmark, app_icon, icon_pixmap
 from fpvedit.app.model import ShotList, lines_montage
 from fpvedit.app.pilotpage import PilotPage
 from fpvedit.app.ratepage import RatePage
@@ -219,9 +216,9 @@ def heading(text: str) -> QLabel:
     return label
 
 
-def eyebrow(text: str = "") -> QLabel:
+def eyebrow(text: str = "", role: str = "eyebrow") -> QLabel:
     label = QLabel(text)
-    label.setProperty("role", "eyebrow")
+    label.setProperty("role", role)
     return label
 
 
@@ -233,48 +230,24 @@ def restyle(widget: QWidget, name: str, value: object) -> None:
         widget.style().polish(widget)
 
 
-class DotGrid(QWidget):
-    """A plain area with the site's faint dot grid behind its children."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._dot = QColor(theme.DARK.dot)
-
-    def set_palette(self, palette: theme.Palette) -> None:
-        self._dot = QColor(palette.dot)
-        self.update()
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(self._dot)
-        step = 16
-        for y in range(step // 2, self.height(), step):
-            for x in range(step // 2, self.width(), step):
-                painter.drawEllipse(QPointF(x, y), 1.0, 1.0)
-        painter.end()
-
-
 @dataclass(frozen=True)
 class Product:
     """What the window calls itself and whether it has the tabs of the combined app."""
 
     name: str
-    logo: str
-    accent_from: int
     app_id: str
     modes: bool
 
 
-FPVEDIT = Product("FPVEdit", "fpvedit", 3, "FPVEdit.App", modes=False)
-OKFPV = Product("okFPV", "okfpv", 2, "okFPV.App", modes=True)
+FPVEDIT = Product("FPVEdit", "FPVEdit.App", modes=False)
+OKFPV = Product("okFPV", "okFPV.App", modes=True)
 
 
 class Steps(QWidget):
     """The four steps in the header; the current one is lit, reachable ones are clickable."""
 
     chosen = Signal(int)
-    NAMES = ("ADD CLIPS", "FIND SHOTS", "REVIEW", "EXPORT")
+    NAMES = ("Add clips", "Find shots", "Review", "Export")
 
     def __init__(self) -> None:
         super().__init__()
@@ -284,8 +257,7 @@ class Steps(QWidget):
         self._buttons: list[QPushButton] = []
         for index, name in enumerate(self.NAMES):
             if index:
-                line = eyebrow("——")
-                row.addWidget(line)
+                row.addSpacing(8)
             step = QPushButton(f"{index + 1}  {name}")
             step.setProperty("role", "step")
             step.clicked.connect(lambda _=False, i=index: self.chosen.emit(i))
@@ -368,8 +340,7 @@ class MainWindow(QMainWindow):
     # ----- layout -----
 
     def _build(self) -> None:
-        cell = 3 if self._product.modes else 4
-        logo = DotTitle(self._product.logo, cell=cell, accent_from=self._product.accent_from)
+        logo = Wordmark(self._product.name, 22 if self._product.modes else 26)
         self._logo = logo
         self._steps = Steps()
         self._steps.chosen.connect(self._go_to_step)
@@ -377,7 +348,7 @@ class MainWindow(QMainWindow):
         self._theme_button.setProperty("flat", True)
         self._theme_button.clicked.connect(self._toggle_theme)
         self._menu_button: QPushButton = (
-            SandwichButton() if self._product.modes else QPushButton("MENU")
+            SandwichButton() if self._product.modes else QPushButton("Menu")
         )
         self._menu_button.setProperty("flat", True)
         self._theme_action = QAction(self)
@@ -403,7 +374,7 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         row.addWidget(self._steps)
         row.addStretch(1)
-        self._pilot_button = QPushButton("PILOT")
+        self._pilot_button = QPushButton("Pilot")
         self._pilot_button.setProperty("flat", True)
         self._pilot_button.clicked.connect(self._open_pilot)
         self._pilot_button.setVisible(not self._product.modes)
@@ -456,8 +427,8 @@ class MainWindow(QMainWindow):
 
     def _build_clips_page(self) -> QWidget:
         # Empty: one big drop target that says what to do.
-        self._drop_zone = DotGrid()
-        self._title = DotTitle("fpvedit", cell=10)
+        self._drop_zone = QWidget()
+        self._title = Wordmark("FPVEdit", 96)
         intro = QLabel(
             "Drop your FPV recordings (.ts or .mp4) or a whole folder anywhere on this "
             "window. FPVEdit finds the best flips, spins and close passes and cuts them "
@@ -469,12 +440,12 @@ class MainWindow(QMainWindow):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         buttons.addWidget(button("Add clips", self._choose_clips, primary=True))
-        buttons.addWidget(button("ADD A FOLDER", self._choose_folder))
+        buttons.addWidget(button("Add a folder", self._choose_folder))
         buttons.addSpacing(24)
-        self._quick_rate = button("★  RATE SHOTS", self._rate_folder)
+        self._quick_rate = button("★  Rate shots", self._rate_folder)
         self._quick_rate.setToolTip("Pick a folder of recordings and rate their shots, no montage")
         buttons.addWidget(self._quick_rate)
-        self._quick_label = button("LABEL TRICKS", lambda: self.open_labeling())
+        self._quick_label = button("Label tricks", lambda: self.open_labeling())
         self._quick_label.setToolTip(
             "Name the tricks in your latest recordings, so the app learns your names"
         )
@@ -483,7 +454,7 @@ class MainWindow(QMainWindow):
         zone = QVBoxLayout(self._drop_zone)
         zone.setContentsMargins(72, 48, 72, 48)
         zone.addStretch(2)
-        zone.addWidget(eyebrow("● STEP 1 OF 4   RUNS ON THIS PC. NOTHING IS UPLOADED"))
+        zone.addWidget(eyebrow("Runs on this PC. Nothing is uploaded."))
         zone.addSpacing(18)
         zone.addWidget(self._title)
         zone.addSpacing(24)
@@ -500,21 +471,20 @@ class MainWindow(QMainWindow):
         self._clips_summary = eyebrow()
         tools = QHBoxLayout()
         tools.setSpacing(8)
-        tools.addWidget(button("ADD MORE", self._choose_clips))
-        tools.addWidget(button("ADD A FOLDER", self._choose_folder))
-        self._remove_clips_button = button("REMOVE SELECTED", self._remove_clips)
+        tools.addWidget(button("Add more", self._choose_clips))
+        tools.addWidget(button("Add a folder", self._choose_folder))
+        self._remove_clips_button = button("Remove selected", self._remove_clips)
         tools.addWidget(self._remove_clips_button)
         tools.addStretch(1)
         tools.addWidget(self._clips_summary)
         self._find = button("Find shots  →", self._find_shots, primary=True)
-        self._rate_button = button("RATE SHOTS", self._open_rating)
-        self._label_button = button("LABEL TRICKS", lambda: self.open_labeling())
-        list_page = DotGrid()
+        self._rate_button = button("Rate shots", self._open_rating)
+        self._label_button = button("Label tricks", lambda: self.open_labeling())
+        list_page = QWidget()
         self._list_page = list_page
         column = QVBoxLayout(list_page)
         column.setContentsMargins(72, 40, 72, 0)
         column.setSpacing(10)
-        column.addWidget(eyebrow("STEP 1 OF 4"))
         column.addWidget(heading("Your clips"))
         hint = QLabel(
             "Shots from these clips play in this order. Drag to reorder; drop more "
@@ -538,7 +508,7 @@ class MainWindow(QMainWindow):
         self._clips_bar = self._action_bar(
             [
                 eyebrow(
-                    "EVERY FLIP, SPIN AND CLOSE PASS FROM EVERY CLIP. REMOVE ANY YOU DON'T WANT."
+                    "Every flip, spin and close pass from every clip. Remove any you don't want."
                 )
             ],
             [self._label_button, self._rate_button, self._find],
@@ -552,7 +522,6 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_work_page(self) -> QWidget:
-        self._work_step = eyebrow()
         self._work_title = heading("")
         self._percent = QLabel()
         self._percent.setProperty("role", "big-number")
@@ -564,17 +533,16 @@ class MainWindow(QMainWindow):
         self._progress.setTextVisible(False)
         self._progress.setFixedWidth(520)
         self._dot = StatusDot()
-        self._cancel = button("CANCEL", self._cancel_task)
+        self._cancel = button("Cancel", self._cancel_task)
         status_row = QHBoxLayout()
         status_row.setSpacing(10)
         status_row.addWidget(self._dot)
         status_row.addWidget(self._work_status, 1)
-        page = DotGrid()
+        page = QWidget()
         self._work_page = page
         left = QWidget()
         column = QVBoxLayout(left)
         column.setContentsMargins(0, 0, 0, 0)
-        column.addWidget(self._work_step)
         column.addWidget(self._work_title)
         column.addSpacing(8)
         column.addWidget(self._percent)
@@ -593,7 +561,7 @@ class MainWindow(QMainWindow):
         self._work_clips_box = QWidget()
         clips_column = QVBoxLayout(self._work_clips_box)
         clips_column.setContentsMargins(0, 0, 0, 0)
-        clips_column.addWidget(eyebrow("CLIPS"))
+        clips_column.addWidget(eyebrow("Clips", "section"))
         clips_column.addWidget(self._work_clips)
         row = QHBoxLayout(page)
         row.setContentsMargins(72, 48, 72, 48)
@@ -611,9 +579,9 @@ class MainWindow(QMainWindow):
 
         self._notes_button = button("", self._show_notes)
         self._notes_button.setProperty("flat", True)
-        self._output_label = eyebrow()
+        self._output_label = eyebrow(role="data")
         self._export = button("Export montage  →", self._start_render, primary=True)
-        back = button("←  CLIPS", lambda: self._show_page(self.CLIPS))
+        back = button("←  Clips", lambda: self._show_page(self.CLIPS))
         bar = self._action_bar(
             [back, self._notes_button],
             [self._output_label, self._export],
@@ -627,26 +595,24 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_done_page(self) -> QWidget:
-        self._done_title = DotTitle("done", cell=12)
+        self._done_title = Wordmark("Done", 96)
         self._done_text = QLabel()
         self._done_text.setProperty("role", "hero")
         self._done_text.setWordWrap(True)
-        self._done_path = eyebrow()
+        self._done_path = eyebrow(role="data")
         self._done_path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         buttons.addWidget(button("Open video", self._open_output, primary=True))
-        buttons.addWidget(button("SHOW IN FOLDER", self._show_output))
-        buttons.addWidget(button("←  BACK TO REVIEW", lambda: self._show_page(self.REVIEW)))
-        buttons.addWidget(button("NEW MONTAGE", self._new_montage))
+        buttons.addWidget(button("Show in folder", self._show_output))
+        buttons.addWidget(button("←  Back to review", lambda: self._show_page(self.REVIEW)))
+        buttons.addWidget(button("New montage", self._new_montage))
         buttons.addStretch(1)
-        page = DotGrid()
+        page = QWidget()
         self._done_page = page
         column = QVBoxLayout(page)
         column.setContentsMargins(72, 48, 72, 48)
         column.addStretch(2)
-        column.addWidget(eyebrow("STEP 4 OF 4"))
-        column.addSpacing(16)
         column.addWidget(self._done_title)
         column.addSpacing(24)
         column.addWidget(self._done_text)
@@ -816,7 +782,7 @@ class MainWindow(QMainWindow):
             self._navigating = False
         return self._pages.currentIndex() != before
 
-    def _home_link(self, mark: QLabel, logo: DotTitle) -> QPushButton:
+    def _home_link(self, mark: QLabel, logo: Wordmark) -> QPushButton:
         """The icon and name, which lead back to Home."""
         link = QPushButton()
         link.setProperty("flat", True)
@@ -872,16 +838,14 @@ class MainWindow(QMainWindow):
             return
         self._home.set_status("flowflight", self._flight_status())
         count = len(self.clip_paths())
-        self._home.set_status(
-            "fpvedit", plural(count, "clip").upper() if count else "ADD CLIPS TO START"
-        )
+        self._home.set_status("fpvedit", plural(count, "clip") if count else "Add clips to start")
         self._home.set_status("anahd", self._anahd.status_text())
         self._show_page(self.HOME)
 
     def _flight_status(self) -> str:
         summary = summarise(self._history.flights()) if self._history else None
         if summary is None:
-            return "NO FLIGHTS YET"
+            return "No flights yet"
         return f"{summary.freestyle[-1]:.0f} / {summary.flow[-1]:.0f}"
 
     def _open_edit(self) -> None:
@@ -982,7 +946,7 @@ class MainWindow(QMainWindow):
             )
             return final
 
-        self._run(work, self._replay_saved, self.PILOT, "FLOWFLIGHT", f"Making the {what}")
+        self._run(work, self._replay_saved, self.PILOT, f"Making the {what}")
 
     def _replay_saved(self, result: object) -> None:
         if not isinstance(result, Path):
@@ -1048,7 +1012,7 @@ class MainWindow(QMainWindow):
         if isinstance(path, Path):
             self._unreadable[clip_key(path)] = why
             for item in self._clip_items(path):
-                item.setData(DETAILS, "NOT A READABLE RECORDING")
+                item.setData(DETAILS, "Not a readable recording")
                 item.setData(BASE_TIP, f"{path}\n{why}")
                 item.setToolTip(f"{path}\n{why}")
         self._analysis_changed()
@@ -1063,24 +1027,24 @@ class MainWindow(QMainWindow):
         """What a clip's card says on the right: (text, progress share or None, problem)."""
         key = clip_key(path)
         if key in self._unreadable:
-            return "CAN'T READ", None, True
+            return "Can't read", None, True
         if key not in self._infos:
-            return "READING", None, False
+            return "Reading", None, False
         state = self._analysis.state(key)
         if state is None:
-            return "NOT ANALYSED YET", None, False
+            return "Not analysed yet", None, False
         if state.error is not None:
-            return "ANALYSIS FAILED", None, True
+            return "Analysis failed", None, True
         if state.result is not None:
             if key in self._clip_notes:
                 return self._clip_notes[key], None, False
             clip = state.result.clip
             if clip is None:
-                return "NOTHING USABLE", None, True
-            return f"READY   {clock_short(clip.analysed_duration)} FLYING", None, False
+                return "Nothing usable", None, True
+            return f"Ready   {clock_short(clip.analysed_duration)} flying", None, False
         if not state.started:
-            return "QUEUED", None, False
-        return f"ANALYSING {state.share:.0%}", state.share, False
+            return "Queued", None, False
+        return f"Analysing {state.share:.0%}", state.share, False
 
     def _refresh_clips(self) -> None:
         """Update every clip card and the summary under the list."""
@@ -1103,7 +1067,7 @@ class MainWindow(QMainWindow):
         parts = [plural(count, "clip"), f"{clock_short(footage)} of footage"]
         if count:
             parts.append("all analysed" if ready == count else f"{ready} of {count} analysed")
-        self._clips_summary.setText("   ".join(parts).upper())
+        self._clips_summary.setText("   ".join(parts))
 
     def add_paths(self, paths: list[Path]) -> None:
         if self._busy():
@@ -1319,9 +1283,9 @@ class MainWindow(QMainWindow):
             notes = [n for n in plan.warnings if n.startswith(info.path.name)]
             if index in used:
                 usable = clock_short(used[index].analysed_duration)
-                note = f"{usable} FLYING   {plural(shots[index], 'shot').upper()}"
+                note = f"{usable} flying   {plural(shots[index], 'shot')}"
             else:
-                note = "NOTHING USABLE"
+                note = "Nothing usable"
             self._clip_notes[clip_key(info.path)] = note
             for item in self._clip_items(info.path):
                 item.setData(BASE_TIP, "\n".join([str(info.path), *notes]))
@@ -1329,7 +1293,7 @@ class MainWindow(QMainWindow):
 
     def _set_notes(self, notes: Sequence[str]) -> None:
         self._notes = tuple(notes)
-        self._notes_button.setText(f"NOTES ({len(self._notes)})")
+        self._notes_button.setText(f"Notes ({len(self._notes)})")
         self._notes_button.setVisible(bool(self._notes))
 
     def _show_notes(self) -> None:
@@ -1358,7 +1322,7 @@ class MainWindow(QMainWindow):
         log.info("finding shots in %d clips", self._clips.count())
         self._task_page = self.CLIPS
         self._finding = (time.monotonic(), self._analysed_share()[0])
-        self._show_work("STEP 2 OF 4", "Finding the best shots")
+        self._show_work("Finding the best shots")
         self._analysis_changed()
 
     def _open_rating(self) -> None:
@@ -1480,7 +1444,7 @@ class MainWindow(QMainWindow):
                 progress=progress,
             )
 
-        self._run(work, self._plan_ready, self.CLIPS, "STEP 2 OF 4", "Finding the best shots")
+        self._run(work, self._plan_ready, self.CLIPS, "Finding the best shots")
 
     def _end_finding(self) -> None:
         self._finding = None
@@ -1602,7 +1566,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_output(self) -> None:
         output = self._output or self._default_output()
-        text = f"SAVES TO  {output}" if output else ""
+        text = f"Saves to  {output}" if output else ""
         metrics = self._output_label.fontMetrics()
         self._output_label.setText(metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, 560))
         tip = f"{output}\nYou can change it when you click Export." if output else ""
@@ -1679,7 +1643,7 @@ class MainWindow(QMainWindow):
                 where += " (GPU encoding failed, so the CPU was used)"
             return final, length, time.monotonic() - started, where
 
-        self._run(work, self._rendered, self.REVIEW, "STEP 4 OF 4", "Exporting your montage")
+        self._run(work, self._rendered, self.REVIEW, "Exporting your montage")
 
     def _rendered(self, result: object) -> None:
         if not isinstance(result, tuple):
@@ -1693,7 +1657,7 @@ class MainWindow(QMainWindow):
             f"{plural(len(self._current_shots()), 'line' if self._lines_mode else 'shot')}. "
             f"Made on {where} in {elapsed:.0f} s and checked frame by frame."
         )
-        self._done_path.setText(f"SAVED TO  {final}")
+        self._done_path.setText(f"Saved to  {final}")
         self._refresh()
         self._show_page(self.DONE)
         if self._open_after:
@@ -1712,12 +1676,10 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if isinstance(app, QApplication):
             theme.apply(app, palette, self._fonts)
-        for grid in (self._drop_zone, self._list_page, self._work_page, self._done_page):
-            grid.set_palette(palette)
         for clips in (self._clips, self._work_clips):
             clips.card.set_theme(palette, self._fonts)
             clips.viewport().update()
-        self._logo.set_colour(palette.text, palette.accent)
+        self._logo.set_colour(palette.text)
         self._home.set_palette(palette)
         for mode in self._modes.values():
             if isinstance(mode, ModuleTab):
@@ -1727,9 +1689,11 @@ class MainWindow(QMainWindow):
         self._theme_action.setText("Light mode" if palette is theme.DARK else "Dark mode")
         self._title.set_colour(palette.text)
         self._done_title.set_colour(palette.text)
-        self._dot.set_colours(palette.faint, palette.accent)
+        self._dot.set_colours(palette.muted, palette.accent)
         self._review.set_theme(palette, self._fonts)
-        self._theme_button.setText("LIGHT" if palette is theme.DARK else "DARK")
+        if self._pilot is not None:
+            self._pilot.set_palette(palette)
+        self._theme_button.setText("Light" if palette is theme.DARK else "Dark")
         self._settings.theme = palette.name
 
     def _toggle_theme(self) -> None:
@@ -1745,7 +1709,6 @@ class MainWindow(QMainWindow):
         work: Callable[[Progress], object],
         done: Callable[[object], None],
         back_to: int,
-        step: str,
         title: str,
     ) -> None:
         task = Task(work, self)
@@ -1755,13 +1718,12 @@ class MainWindow(QMainWindow):
         task.finished.connect(self._task_finished)
         self._task = task
         self._task_page = back_to
-        self._show_work(step, title)
+        self._show_work(title)
         task.start()
 
-    def _show_work(self, step: str, title: str) -> None:
+    def _show_work(self, title: str) -> None:
         finding = self._finding is not None
         self._work_clips_box.setVisible(finding)
-        self._work_step.setText(step)
         self._work_title.setText(title)
         self._show_progress("Starting…", 0.0, "")
         self._dot.set_busy(True)
@@ -1775,7 +1737,7 @@ class MainWindow(QMainWindow):
         self._progress.setValue(round(1000 * share))
         self._percent.setText(f"{share:.0%}")
         self._work_status.setText(text)
-        self._work_left.setText(left.upper())
+        self._work_left.setText(left)
 
     def _progressed(self, text: str, share: float) -> None:
         left = time_left(time.monotonic() - self._task.started_at, share) if self._task else ""
