@@ -52,13 +52,12 @@ class TrackConfig:
     clipped_g: float = 3.9
     clipped_weight: float = 0.3
     push_smooth_s: float = 0.03
+    steady_g: float = 0.4  # pushes this near 1 g settle the accelerometer's signs
     # A gyro's offset is the mean rate over still stretches: under `still_rate` deg/s for
     # at least `still_s`.
     still_rate: float = 4.0
     still_s: float = 1.0
-    # Up-tilt from the push: the push is along the quad's own up axis, so its typical
-    # direction in the camera's axes gives the tilt. Only pushes between these (g) count.
-    tilt_push: tuple[float, float] = (0.7, 3.5)
+    uptilt_prior: float = 20.0  # deg, when the turning cannot tell the camera's tilt
     # Picture tracks: a gravity reading is carried this far (s) by the flow's rates, and
     # only readings this sure (deg) are used.
     carry_s: float = 1.5
@@ -216,22 +215,6 @@ def still_offset(rates: FloatArray, rate_hz: float, config: TrackConfig) -> Floa
     return np.asarray(rates[picked].mean(axis=0), dtype=np.float64)
 
 
-def uptilt_from_push(push: FloatArray, config: TrackConfig | None = None) -> float | None:
-    """The camera's up-tilt (deg) from accelerometer readings in camera axes (g): the
-    props push along the quad's own up axis, so the push's typical direction is that axis.
-    None when the quad never pushed steadily."""
-    config = config or TrackConfig()
-    size = np.linalg.norm(push, axis=1)
-    low, high = config.tilt_push
-    steady = (size >= low) & (size <= high)
-    if steady.sum() < 50:
-        return None
-    direction = push[steady] / size[steady, None]
-    up = np.median(direction, axis=0)
-    # Body up in camera axes is (0, -cos t, sin t).
-    return math.degrees(math.atan2(float(up[2]), float(-up[1])))
-
-
 def uptilt_from_turns(rates: FloatArray, rate_hz: float) -> float | None:
     """The camera's up-tilt (deg) from its turning (camera axes, deg/s): rolls turn about
     the quad's nose and yaw spins about its up axis, 90 degrees apart about the camera's x
@@ -243,9 +226,11 @@ def uptilt_from_turns(rates: FloatArray, rate_hz: float) -> float | None:
         return None
     angles = np.arctan2(rates[fast, 1], rates[fast, 2])
     mean = complex(np.sum(size[fast] * np.exp(4j * angles)) / np.sum(size[fast]))
-    if abs(mean) < 0.5:
+    if abs(mean) < 0.35:
         return None
-    return math.degrees(math.atan2(mean.imag, mean.real) / 4) % 90
+    tilt = math.degrees(math.atan2(mean.imag, mean.real) / 4) % 90
+    # The fold leaves a quarter turn open: cameras sit between 20 degrees down and 70 up.
+    return tilt - 90 if tilt > 70 else tilt
 
 
 def oriented_push(accel: FloatArray) -> FloatArray:
@@ -256,6 +241,25 @@ def oriented_push(accel: FloatArray) -> FloatArray:
     if size > 4.0:  # m/s^2
         accel = accel / 9.80665
     return accel
+
+
+def _signed_push(
+    cam_push: FloatArray, matrices: FloatArray, uptilt: float, config: TrackConfig
+) -> FloatArray:
+    """The push in body axes, with the accelerometer's x and z turned round when that fits
+    the gyro better. A RunCam Thumb 2 logs them opposite to its gyro's. Gravity stands
+    still in the world, so with the right signs the push, turned into the world by the
+    gyro, keeps its direction and averages longer than with the wrong ones."""
+    tried = []
+    for signs in ((1.0, 1.0, 1.0), (-1.0, 1.0, -1.0)):
+        push = body_from_camera(cam_push * np.array(signs), uptilt)
+        size = np.linalg.norm(push, axis=1)
+        steady = (np.abs(size - 1.0) < config.steady_g).astype(np.float64)
+        world = np.einsum("nij,nj->ni", matrices, push) / np.maximum(size, 1e-9)[:, None]
+        mean = _gaussian(world, steady + 1e-6, config.up_sigma_s * config.rate_hz)
+        straight = np.einsum("ni,ni->n", world, mean)
+        tried.append((float(np.sum(straight * steady)), push))
+    return max(tried, key=lambda item: item[0])[1]
 
 
 def from_gyro(
@@ -269,7 +273,7 @@ def from_gyro(
 ) -> Track:
     """The track of a gyro log: ``times`` (s on the recording's clock), ``gyro`` (n, 3)
     deg/s and ``accel`` (n, 3) in the camera's axes (x right, y down, z forward; pitch,
-    yaw, roll for the rates). ``uptilt`` (deg) is found from the push when not given."""
+    yaw, roll for the rates). ``uptilt`` (deg) is found from the turning when not given."""
     config = config or TrackConfig()
     rate = config.rate_hz
     columns = [gyro] if accel is None else [gyro, oriented_push(accel)]
@@ -279,9 +283,7 @@ def from_gyro(
     cam_push = values[:, 3:6] if accel is not None else None
     if uptilt is None:
         found = uptilt_from_turns(cam_rates, rate)
-        if found is None and cam_push is not None:
-            found = uptilt_from_push(cam_push, config)
-        uptilt = found or 0.0
+        uptilt = config.uptilt_prior if found is None else found
     rates = body_from_camera(cam_rates, uptilt)
     count = len(rates)
     if cam_push is None:
@@ -296,10 +298,10 @@ def from_gyro(
             "gyro",
             uptilt,
         )
-    push = body_from_camera(cam_push, uptilt)
+    matrices = _matrices(_orientations(rates, rate))
+    push = _signed_push(cam_push, matrices, uptilt, config)
     if float(np.median(push @ UP_BODY)) < 0:
         push = -push  # the log's sign is the other way round
-    matrices = _matrices(_orientations(rates, rate))
     world = np.einsum("nij,nj->ni", matrices, push)
     size = np.linalg.norm(push, axis=1)
     weights = np.where(size >= config.clipped_g, config.clipped_weight, 1.0)

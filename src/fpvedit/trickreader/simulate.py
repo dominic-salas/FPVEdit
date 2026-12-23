@@ -69,6 +69,8 @@ class Simulator:
         self.rate = rate_hz
         self.dt = 1.0 / rate_hz
         self.uptilt = uptilt
+        # Some cameras log the accelerometer's x and z opposite to the gyro's.
+        self.accel_signs = np.array([-1.0, 1.0, -1.0]) if self.rng.random() < 0.5 else np.ones(3)
         # Body to world: start upright, nose along world +y.
         self.orientation = np.array([[1.0, 0, 0], [0, 0, 1.0], [0, -1.0, 0]])
         self.velocity = np.zeros(3)
@@ -110,7 +112,9 @@ class Simulator:
         axis = axis + np.cross(off, axis)
         axis /= np.linalg.norm(axis)
         count = max(2, int(step.seconds * self.rate))
-        shape = np.sin(np.linspace(0, math.pi, count)) ** 2 + 0.15
+        # Snapped turns peak sharply; ones flown round hold a steady rate.
+        sharp = 2.0 if step.seconds < 0.9 else 0.4
+        shape = np.sin(np.linspace(0, math.pi, count)) ** sharp + 0.15
         shape *= step.degrees / (shape.sum() * self.dt)
         for k in range(count):
             self._tick(axis * shape[k], step.push)
@@ -200,7 +204,7 @@ class Simulator:
         gyro = to_camera(rates) + bias + self.rng.normal(0, 1.5, (count, 3))
         gyro = np.clip(gyro, -1000, 1000)
         vibration = self.rng.normal(0, 0.25, (count, 3)) * (np.abs(pushes[:, 1:2]) + 0.2)
-        accel = np.clip(to_camera(pushes) + vibration, -4, 4)
+        accel = np.clip(to_camera(pushes) + vibration, -4, 4) * self.accel_signs
         times = np.arange(count, dtype=np.float64) * self.dt
         return Flight(times, gyro, accel, self.uptilt, list(self.tricks))
 
@@ -219,7 +223,21 @@ def _over(rng: np.random.Generator, degrees: float, spread: float = 0.07) -> flo
 
 
 def _flip(sign: float, turns: int = 1) -> Script:
-    return lambda r: [Turn((sign, 0, 0), _over(r, 360 * turns), r.uniform(0.45, 0.7) * turns, 0.35)]
+    """Half are punched into, as on the Dec 2026 flights: a slow pitch up at 4 g, the snap
+    with the throttle cut, and a slow finish."""
+
+    def script(r: np.random.Generator) -> list[Turn]:
+        if r.random() < 0.5:
+            return [Turn((sign, 0, 0), _over(r, 360 * turns), r.uniform(0.45, 0.7) * turns, 0.35)]
+        lead, tail = r.uniform(25, 70), r.uniform(20, 60)
+        snap = _over(r, 360 * turns) - lead - tail
+        return [
+            Turn((sign, 0, 0), lead, r.uniform(0.25, 0.4), r.uniform(3.0, 4.5)),
+            Turn((sign, 0, 0), snap, snap / r.uniform(500, 650), r.uniform(0.4, 1.5)),
+            Turn((sign, 0, 0), tail, r.uniform(0.3, 0.6), 0.5),
+        ]
+
+    return script
 
 
 def _roll(turns: int, push: float) -> Script:

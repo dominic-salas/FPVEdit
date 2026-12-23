@@ -51,15 +51,24 @@ class DecodeConfig:
     axis_tol: float = 30.0  # deg a pure axis may stray (before strictness)
     picture_axis_tol: float = 38.0  # the same, on the picture's noisier turning
     mix_min: float = 0.4  # each axis of a two-axis step carries at least this share
-    push_low: float = 1.15  # a low push is at most this (relative to a hover)
+    # A flip is punched into and then snapped round with the throttle cut: real ones peaked
+    # at 750-1170 deg/s with 4 g just before and 0.2-1 g over the top. A loop is pushed
+    # round: slower, with the props still pulling. So the peak rate tells them apart first.
+    snap_rate: float = 480.0  # deg/s: faster than this is snapped whatever the push
+    push_low: float = 1.15  # a low push is at most this (g; 1 is a hover)
     push_high: float = 1.3  # a high push is at least this
-    clean_upright: float = 0.3  # cosine from level at a clean trick's start and end
+    push_over: float = 0.9  # ... and over the top, for a turn that goes upside down
+    # Cosine from level at a clean trick's start and end. Fast flight leans 60 degrees and
+    # the gravity estimate strays another 15.
+    clean_upright: float = 0.0
     max_strokes: int = 14  # longest run of strokes one trick may explain
     max_seconds: float = 8.0
     vertical_deg: float = 50.0  # axis elevation of a flat spin
     level_deg: float = 40.0  # axis elevation of a spin on its side
-    nose_up_deg: float = 25.0
-    nose_down_deg: float = -35.0
+    # By where the camera faced: fast flight alone pitches the nose 40-60 degrees down.
+    look_up_deg: float = 10.0
+    look_down_deg: float = -35.0
+    look_level_up_deg: float = 40.0
     pause_upright: float = 0.5  # |cosine from level| through a held pause
     step_weight: float = 0.5  # cost of a step at its tolerance limits is up to 1
 
@@ -107,8 +116,10 @@ class _Group:
     end: float
     push: float
     elevation: float
-    nose: float
+    look: float
     rate: float
+    peak: float
+    push_over: float
 
 
 def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
@@ -135,8 +146,10 @@ def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
         chosen[-1].end,
         push,
         middle([s.axis_elevation for s in big]),
-        middle([s.nose for s in big]),
+        middle([s.look for s in big]),
         float(np.linalg.norm(vector)) / max(duration, 1e-6),
+        max(s.peak for s in chosen),
+        middle([s.push_over for s in chosen]),
     )
 
 
@@ -158,21 +171,26 @@ def _push_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     duration = group.end - group.start
     if not math.isfinite(group.push):
         return duration >= step.slow if step.push == "high" else duration < step.slow
-    return group.push >= config.push_high if step.push == "high" else group.push <= config.push_low
+    snapped = group.peak >= config.snap_rate
+    if step.push == "low":
+        eased = group.push_over < config.push_over if math.isfinite(group.push_over) else False
+        return snapped or eased or group.push <= config.push_low
+    pulled = not math.isfinite(group.push_over) or group.push_over >= config.push_over
+    return not snapped and pulled and group.push >= config.push_high
 
 
 def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     if step.where == "any":
         return True
-    value = group.nose if step.where.startswith("nose") else group.elevation
+    value = group.look if step.where.startswith("nose") else group.elevation
     if not math.isfinite(value):
         return step.soft
     checks = {
         "vertical": value >= config.vertical_deg,
         "level": value <= config.level_deg,
-        "nose-up": value >= config.nose_up_deg,
-        "nose-down": value <= config.nose_down_deg,
-        "nose-level": config.nose_down_deg < value < config.nose_up_deg,
+        "nose-up": value >= config.look_up_deg,
+        "nose-down": value <= config.look_down_deg,
+        "nose-level": config.look_down_deg < value < config.look_level_up_deg,
     }
     return bool(checks[step.where])
 
@@ -292,7 +310,8 @@ class _Fitter:
                 abs(angle_err) <= 1.0
                 and axis_err <= 1.0
                 and step.seconds[0] <= duration <= step.seconds[1]
-                and step.min_rate <= group.rate <= step.max_rate
+                and step.min_rate <= group.rate
+                and group.peak <= step.max_rate
                 and _sign_ok(step, group.vector, done)
                 and _push_ok(step, group, config)
                 and _where_ok(step, group, config)

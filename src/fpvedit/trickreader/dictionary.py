@@ -31,11 +31,12 @@ class Step:
     "roll+yaw"), or "pause" (no turn: a held moment, its length in ``seconds``).
     ``sign``: "back"/"front" for a pitch; "same N"/"opposite N" to match the direction
     of step N (from 1) about the same axis; "alt" the opposite of the step before.
-    ``push``: "low" (throttle cut, as in a flip) or "high" (punched, as in a loop); when
+    ``push``: "low" (snapped round, or with the throttle cut: a flip) or "high" (pushed
+    round steadily: a loop); when
     the push is unknown, a "high" step counts as punched if it took at least ``slow`` s.
     ``where``: "vertical" (the turn's axis near vertical: a flat spin), "level" (axis near
     level: a loop in a vertical plane, or a yaw on its side), "nose-up"/"nose-down" (the
-    nose well above/below the horizon), "nose-level" (neither); for a pause, "inverted"
+    camera well above/below the horizon), "nose-level" (neither); for a pause, "inverted"
     or "upright". Needs gravity unless ``soft`` (then an
     unknown attitude passes).
     """
@@ -51,7 +52,7 @@ class Step:
     seconds: tuple[float, float] = (0.0, INF)
     more: bool = False  # any angle past ``degrees`` fits too (several turns of a spin)
     min_rate: float = 0.0  # deg/s over the step: slower turning is cruising, not a trick
-    max_rate: float = INF
+    max_rate: float = INF  # deg/s at its fastest
 
 
 @dataclass(frozen=True)
@@ -82,18 +83,18 @@ PAUSE_INVERTED = Step("pause", where="inverted", seconds=(0.25, 2.5))
 
 TRICKS: tuple[TrickDef, ...] = (
     # Single turns.
-    TrickDef("back flip", (Step("pitch", 360, 75, sign="back", push="low", min_rate=200),)),
-    TrickDef("front flip", (Step("pitch", 360, 75, sign="front", push="low", min_rate=200),)),
-    TrickDef("double back flip", (Step("pitch", 720, 90, sign="back", push="low", min_rate=250),)),
+    TrickDef("back flip", (Step("pitch", 360, 75, sign="back", push="low", min_rate=100),)),
+    TrickDef("front flip", (Step("pitch", 360, 75, sign="front", push="low", min_rate=100),)),
+    TrickDef("double back flip", (Step("pitch", 720, 90, sign="back", push="low", min_rate=150),)),
     TrickDef(
-        "double front flip", (Step("pitch", 720, 90, sign="front", push="low", min_rate=250),)
+        "double front flip", (Step("pitch", 720, 90, sign="front", push="low", min_rate=150),)
     ),
     TrickDef(
-        "roll", (Step("roll", 360, 75, push="low", min_rate=200, where="nose-level", soft=True),)
+        "roll", (Step("roll", 360, 75, push="low", min_rate=100, where="nose-level", soft=True),)
     ),
     TrickDef(
         "double roll",
-        (Step("roll", 720, 90, push="low", min_rate=250, where="nose-level", soft=True),),
+        (Step("roll", 720, 90, push="low", min_rate=150, where="nose-level", soft=True),),
     ),
     TrickDef(
         "barrel roll",
@@ -115,12 +116,12 @@ TRICKS: tuple[TrickDef, ...] = (
     TrickDef("makita flip", (Step("yaw", 360, 80, where="level", min_rate=150),), clean=False),
     TrickDef(
         "trippy spin",
-        (Step("roll", 360, 90, more=True, where="nose-up", seconds=(1.0, INF), max_rate=360),),
+        (Step("roll", 360, 90, more=True, where="nose-up", seconds=(1.0, INF), max_rate=480),),
         clean=False,
     ),
     TrickDef(
         "tornado dive",
-        (Step("roll", 360, 90, more=True, where="nose-down", seconds=(0.8, INF)),),
+        (Step("roll", 360, 90, more=True, where="nose-down", seconds=(1.2, INF), max_rate=480),),
         clean=False,
     ),
     # Loops: a full pitch with the props pushing.
@@ -178,8 +179,16 @@ TRICKS: tuple[TrickDef, ...] = (
         "inverted yaw spin",
         (
             Step("pitch", 180, 50, sign="back"),
-            Step("yaw", 360, 80),
+            Step("yaw", 360, 80, more=True),
             Step("pitch", 180, 50, sign="same 1"),
+        ),
+    ),
+    TrickDef(  # rolled out of instead of pitched
+        "inverted yaw spin",
+        (
+            Step("pitch", 180, 55, sign="back"),
+            Step("yaw", 360, 80, more=True),
+            Step("roll", 180, 55),
         ),
     ),
     TrickDef(

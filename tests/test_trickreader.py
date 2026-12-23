@@ -95,11 +95,13 @@ def _stroke(axis: tuple[float, float, float], degrees: float, start: float, **kw
     seconds = kw.pop("seconds", 0.5)
     values = {
         "push": 0.5,
+        "push_over": math.nan,
         "up_start": 1.0,
         "up_end": 1.0,
         "up_mid": 1.0,
         "side": 0.0,
         "nose": 0.0,
+        "look": 0.0,
         "axis_elevation": 0.0,
         "sure": 1.0,
     }
@@ -147,6 +149,25 @@ def test_a_power_loop_needs_the_push() -> None:
     punched = _stroke((1, 0, 0), 360, 0.0, seconds=1.4, push=2.2)
     cut = _stroke((1, 0, 0), 360, 3.0, seconds=0.55, push=0.4)
     assert [r.name for r in decode([punched, cut]).tricks] == ["power loop", "back flip"]
+
+
+def test_a_punched_flip_is_not_a_power_loop() -> None:
+    # As flown on 2026-12-06: 4 g just before, then snapped round at 830 deg/s.
+    snapped = _stroke((1, 0, 0), 382, 0.0, seconds=0.65, push=2.0, push_over=1.1)
+    assert [r.name for r in decode([snapped]).tricks] == ["back flip"]
+
+
+def test_a_roll_in_fast_flight_is_not_a_tornado_dive() -> None:
+    # The nose is 50 degrees down in fast flight; the up-tilted camera still looks ahead.
+    roll = _stroke((0, 0, 1), 360, 0.0, seconds=0.5, nose=-50.0, look=-25.0, push=2.2)
+    assert [r.name for r in decode([roll]).tricks] == ["roll"]
+
+
+def test_an_accelerometer_logged_the_other_way_round_is_put_right() -> None:
+    flight = simulate.flight(["back flip", "roll", "power loop"], seed=9)
+    usual = from_gyro(flight.times, flight.gyro, flight.accel)
+    turned = from_gyro(flight.times, flight.gyro, flight.accel * np.array([-1.0, 1.0, -1.0]))
+    assert np.allclose(usual.up, turned.up)
 
 
 def test_dictionary_steps_are_well_formed() -> None:

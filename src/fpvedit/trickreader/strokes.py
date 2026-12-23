@@ -37,6 +37,9 @@ class StrokeConfig:
     step_deg: float = 6.0  # resampling step along the turn
     split_cost: float = 2.2  # in steps' worth of stray: a new piece must save this much
     max_steps: int = 600  # a burst longer than this many steps is cut in even parts first
+    # Turning that slows to under this share of the peaks on both sides may be two moves:
+    # it is cut there, and the decoder joins the parts again where one step needs both.
+    dip_share: float = 0.4
 
 
 @dataclass(frozen=True)
@@ -48,11 +51,13 @@ class Stroke:
     rate: float  # mean deg/s
     peak: float  # deg/s
     push: float  # mean push relative to a hover; NaN unknown
+    push_over: float  # mean push while upside down; NaN never or unknown
     up_start: float  # cosine of the tilt from level at its start (1 upright); NaN unknown
     up_end: float
     up_mid: float  # the middle value through the stroke
     side: float  # share of the stroke with the quad on its side (|upright| < 0.6)
     nose: float  # median nose elevation, deg; NaN unknown
+    look: float  # median elevation the camera faced, deg; NaN unknown
     axis_elevation: float  # deg the rotation axis stood from level, 0-90; NaN unknown
     sure: float  # mean trust in the rates
 
@@ -150,6 +155,24 @@ def _cut(directions: FloatArray, cost: float) -> list[tuple[int, int]]:
     return pieces[::-1]
 
 
+def _dips(track: Track, first: int, last: int, config: StrokeConfig) -> list[tuple[int, int]]:
+    """[first, last) cut wherever the turning slowed between two faster parts."""
+    rate = np.linalg.norm(track.rates[first:last], axis=1)
+    if len(rate) < 8:
+        return [(first, last)]
+    before = np.maximum.accumulate(rate)
+    after = np.maximum.accumulate(rate[::-1])[::-1]
+    turned = np.cumsum(rate) / track.rate_hz
+    least = config.min_burst_deg
+    room = (turned >= least) & (turned[-1] - turned >= least)
+    depth = np.where(room, rate / np.maximum(np.minimum(before, after), 1e-9), np.inf)
+    cut = int(np.argmin(depth))
+    if not depth[cut] < config.dip_share:
+        return [(first, last)]
+    middle = first + max(cut, 1)
+    return _dips(track, first, middle, config) + _dips(track, middle, last, config)
+
+
 def _stroke(track: Track, a: int, b: int, vector: FloatArray) -> Stroke:
     degrees = float(np.linalg.norm(vector))
     axis = vector / max(degrees, 1e-9)
@@ -167,13 +190,17 @@ def _stroke(track: Track, a: int, b: int, vector: FloatArray) -> Stroke:
         mid = float(np.median(upright[known]))
         side = float(np.mean(np.abs(upright[known]) < 0.6))
         nose = float(np.degrees(np.arcsin(np.clip(np.median(up[known][:, 2]), -1, 1))))
+        tilt = math.radians(track.uptilt)
+        facing = up[known] @ np.array([0.0, -math.sin(tilt), math.cos(tilt)])
+        look = float(np.degrees(np.arcsin(np.clip(np.median(facing), -1, 1))))
         along = np.abs(up[known] @ axis)
         elevation = float(np.degrees(np.arcsin(np.clip(np.median(along), 0, 1))))
     else:
-        mid = side = nose = elevation = nan
+        mid = side = nose = look = elevation = nan
     # The push while it turned hard: a pilot punches out once a flip is round.
     hard = rate >= 0.5 * float(rate.max()) if b > a else np.zeros(0, dtype=bool)
     push = track.push[a:b][hard] if hard.any() else track.push[a:b]
+    over = track.push[a:b][known & (upright < -0.2)]
     return Stroke(
         start=track.seconds(a),
         end=track.seconds(b),
@@ -182,11 +209,13 @@ def _stroke(track: Track, a: int, b: int, vector: FloatArray) -> Stroke:
         rate=float(rate.mean()) if b > a else 0.0,
         peak=float(rate.max()) if b > a else 0.0,
         push=float(np.nanmean(push)) if np.isfinite(push).any() else nan,
+        push_over=float(np.nanmean(over)) if np.isfinite(over).any() else nan,
         up_start=at(a),
         up_end=at(b - 1),
         up_mid=mid,
         side=side,
         nose=nose,
+        look=look,
         axis_elevation=elevation,
         sure=float(np.mean(track.sure[a:b])) if b > a else 0.0,
     )
@@ -209,8 +238,8 @@ def strokes(track: Track, config: StrokeConfig | None = None) -> list[Stroke]:
         for p, q in pieces:
             first = a if p == 0 else a + int(ends[p - 1])
             last = a + int(ends[q - 1])
-            vector = steps[p:q].sum(axis=0)
-            if float(np.linalg.norm(vector)) <= 0:
-                continue
-            found.append(_stroke(track, first, max(last, first + 1), vector))
+            for low, high in _dips(track, first, max(last, first + 1), config):
+                vector = track.rates[low:high].sum(axis=0) / track.rate_hz
+                if float(np.linalg.norm(vector)) > 0:
+                    found.append(_stroke(track, low, high, vector))
     return found
