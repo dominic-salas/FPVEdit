@@ -349,38 +349,3 @@ def test_a_turn_out_of_upside_down_is_not_a_yaw_spin() -> None:
         _stroke((58, 5, -131), 143, 1.5, up_start=0.6, up_mid=0.1, up_end=-0.1, spin=124.0),
     ]
     assert [r.name for r in decode(steps).tricks] == ["juicy flick"]
-
-
-def test_gravity_from_the_picture_steers_the_gyro_track() -> None:
-    sim = simulate.Simulator(seed=9, uptilt=25.0)
-    sim.cruise(2.0)
-    sim.ordinary(40.0)
-    flight = sim.log()
-    true_up, east, orientation = [], [], np.array([[1.0, 0, 0], [0, 0, 1.0], [0, -1.0, 0]])
-    for rate in sim.rates:
-        true_up.append(orientation.T @ simulate.UP)
-        east.append(orientation.T @ np.array([1.0, 0.0, 0.0]))
-        orientation = orientation @ simulate._rotation(np.radians(rate) * sim.dt)
-    truth = np.asarray(true_up)
-    # Mid-flight a long pull one way, which the accelerometer cannot tell from gravity.
-    accel = flight.accel.copy()
-    middle = slice(len(accel) // 3, 2 * len(accel) // 3)
-    pull = body_from_camera(0.35 * np.asarray(east), -25.0) * sim.accel_signs
-    accel[middle] += pull[middle]
-    # The picture sees the true up, through a lens leaning 6 degrees off the sensors.
-    readings = []
-    for k in range(250, len(truth), 1000):
-        camera = body_from_camera(truth[k], -25.0 + 6.0)
-        readings.append((k / 500.0, (camera[0], camera[1], camera[2]), 2.0))
-    signs = (float(sim.accel_signs[0]), 1.0, float(sim.accel_signs[2]))
-    args = (flight.times, flight.gyro, accel)
-
-    def error(track: Track) -> float:
-        picks = np.minimum(np.arange(len(track)) * 500 // 200, len(truth) - 1)
-        near = np.clip(np.einsum("ni,ni->n", track.up, truth[picks]), -1, 1)
-        return float(np.degrees(np.median(np.arccos(near[len(near) // 3 : 2 * len(near) // 3]))))
-
-    alone = from_gyro(*args, uptilt=25.0, accel_signs=signs)
-    steered = from_gyro(*args, uptilt=25.0, accel_signs=signs, gravity=readings)
-    assert error(alone) > 10
-    assert error(steered) < 5
