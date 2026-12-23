@@ -164,6 +164,15 @@ def test_a_half_turn_counts_by_where_it_took_the_quad() -> None:
     assert "inverted yaw spin" not in [r.name for r in decode(level).tricks]
 
 
+def test_a_yaw_through_upright_is_not_a_makita() -> None:
+    # As read on 2026-12-08's goggles: on its side at both ends, upright in between.
+    flown = [
+        _stroke((-61, -99, 0), 116, 0.0, seconds=0.27, up_start=-0.51, up_end=0.84),
+        _stroke((0, -1, 0), 273, 0.27, seconds=0.35, up_start=0.84, up_end=0.2),
+    ]
+    assert "makita flip" not in [r.name for r in decode(flown).tricks]
+
+
 def test_a_punched_flip_is_not_a_power_loop() -> None:
     # As flown on 2026-12-06: 4 g just before, then snapped round at 830 deg/s.
     snapped = _stroke((1, 0, 0), 382, 0.0, seconds=0.65, push=2.0)

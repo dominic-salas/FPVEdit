@@ -126,6 +126,7 @@ class _Group:
     peak: float
     up_start: float
     up_end: float
+    up_most: float  # largest |cosine from level| where its strokes meet and end
 
 
 def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
@@ -157,6 +158,10 @@ def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
         max(s.peak for s in chosen),
         chosen[0].up_start,
         chosen[-1].up_end,
+        max(
+            (abs(v) for s in chosen for v in (s.up_start, s.up_end) if math.isfinite(v)),
+            default=math.nan,
+        ),
     )
 
 
@@ -212,9 +217,8 @@ def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     value = group.look if step.where.startswith("nose") else group.elevation
     if not math.isfinite(value):
         return step.soft
-    ends = [v for v in (group.up_start, group.up_end) if math.isfinite(v)]
     checks = {
-        "side": value <= config.level_deg and all(abs(v) <= config.side_cos for v in ends),
+        "side": value <= config.level_deg and not group.up_most > config.side_cos,
         "vertical": value >= config.vertical_deg,
         "level": value <= config.level_deg,
         "nose-up": value >= config.look_up_deg,
