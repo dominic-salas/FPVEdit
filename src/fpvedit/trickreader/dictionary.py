@@ -57,6 +57,7 @@ class Step:
     more: bool = False  # any angle past ``degrees`` fits too (several turns of a spin)
     min_rate: float = 0.0  # deg/s over the step: slower turning is cruising, not a trick
     max_rate: float = INF  # deg/s at its fastest
+    min_peak: float = 0.0  # deg/s: its fastest is at least this
 
 
 @dataclass(frozen=True)
@@ -149,7 +150,8 @@ TRICKS: tuple[TrickDef, ...] = (
     # Without gravity, slow yaw may be an orbit or a carve: only a quick one is a spin.
     TrickDef("yaw spin", (Step("yaw", 360, 80, where="vertical", soft=True, min_rate=250),)),
     # Looking down at the ground, a spin is mostly roll stick. It never takes the quad over.
-    TrickDef("yaw spin", (Step("spin", 360, 80, min_rate=165),)),
+    # A steady slow one is a tornado dive.
+    TrickDef("yaw spin", (Step("spin", 360, 80, min_rate=165, min_peak=360),)),
     # A roll with yaw in it, the camera's horizon going right round.
     TrickDef(
         "roll",
@@ -167,7 +169,7 @@ TRICKS: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "tornado dive",
-        (Step("lens", 360, 90, more=True, where="nose-down", seconds=(1.2, INF), max_rate=350),),
+        (Step("lens", 360, 90, more=True, where="nose-down", seconds=(1.2, INF), max_rate=550),),
         clean=False,
     ),
     # Loops: a full pitch with the props pushing.
@@ -282,7 +284,7 @@ TRICKS: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "Vanny roll",
-        (Step("yaw", 180, 55), Step("roll", 360, 75, more=True, where="nose-level", soft=True)),
+        (Step("yaw", 180, 70), Step("lens", 360, 75, more=True, where="nose-level", soft=True)),
     ),
     TrickDef(
         "knife edge front flip",

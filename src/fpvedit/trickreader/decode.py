@@ -64,7 +64,7 @@ class DecodeConfig:
     push_high: float = 1.2  # a high push is at least this
     # Cosine from level at a clean trick's start and end. Fast flight leans 60 degrees and
     # the gravity estimate strays another 15.
-    clean_upright: float = 0.0
+    clean_upright: float = -0.25
     clean_reach_s: float = 0.3  # ... or this close before and after it
     max_strokes: int = 14  # longest run of strokes one trick may explain
     max_seconds: float = 8.0
@@ -83,7 +83,7 @@ class DecodeConfig:
     spin_share: float = 0.65
     spin_upright: float = -0.2  # a spin more upside down than this is an inverted one
     rolled_low: float = -0.3  # a roll about the lens must at least get this far over
-    over_tol: float = 1.5  # a half turn that turned the quad over may stray this much more
+    over_tol: float = 1.8  # a half turn that turned the quad over may stray this much more
     drop_m: float = 0.5  # a trick that drops loses at least this much height
     pause_upright: float = 0.5  # |cosine from level| through a held pause
     step_weight: float = 0.5  # cost of a step at its tolerance limits is up to 1
@@ -396,7 +396,7 @@ class _Fitter:
                 and axis_err <= 1.0
                 and step.seconds[0] <= duration <= step.seconds[1]
                 and step.min_rate <= (size / max(duration, 1e-6))
-                and group.peak <= step.max_rate
+                and step.min_peak <= group.peak <= step.max_rate
                 and _sign_ok(step, group.vector, done)
                 and _push_ok(step, group, config)
                 and _where_ok(step, group, config)

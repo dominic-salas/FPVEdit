@@ -281,3 +281,10 @@ def test_body_axes_take_out_the_camera_tilt() -> None:
     roll_in_camera = np.array([[0.0, math.sin(math.radians(30)), math.cos(math.radians(30))]])
     body = body_from_camera(roll_in_camera, 30.0)
     assert np.allclose(body, [[0.0, 0.0, 1.0]], atol=1e-9)
+
+
+def test_a_slow_steady_spin_down_is_a_tornado_dive() -> None:
+    # 2026-12-08 at 170.5 s, against the snapped spins at the ground on the same flight.
+    down = {"up_start": 0.46, "up_mid": 0.1, "up_end": -0.2, "look": -49.0}
+    slow = _stroke((55, 13, 306), 311, 0.0, seconds=1.74, spin=-289.0, **down)
+    assert [r.name for r in decode([slow]).tricks] == ["tornado dive"]
