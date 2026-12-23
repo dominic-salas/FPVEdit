@@ -298,12 +298,15 @@ def test_a_slow_steady_spin_down_is_a_tornado_dive() -> None:
     assert [r.name for r in decode([slow]).tricks] == ["tornado dive"]
 
 
-def _sitting(touchdown: float, after: float = 200.0, shake: float = 0.001) -> Track:
+def _sitting(
+    touchdown: float, after: float = 200.0, shake: float = 0.001, punch: float = 2.5
+) -> Track:
     """Ten seconds: flying, a touchdown at 4 s, sitting until 7 s, then flying again."""
     rng = np.random.default_rng(3)
     rate, push = np.full(2000, 100.0), 1.0 + rng.normal(0, 0.2, 2000)
     rate[1400:] = after
     rate[800:1400], push[800:1400] = 0.3, 1.0 + rng.normal(0, shake, 600)
+    push[100:400] = punch
     push[780:800] = touchdown
     rates = np.column_stack([rate, 0 * rate, 0 * rate])
     up = np.tile([0.0, -1.0, 0.0], (2000, 1))
@@ -317,6 +320,7 @@ def test_sitting_still_mid_flight_is_a_perch() -> None:
     assert perches(_sitting(1.8, shake=0.03)) == []  # hovering
     assert perches(_sitting(4.0)) == []  # a crash
     assert perches(_sitting(1.8, after=0.3)) == []  # landed for good
+    assert perches(_sitting(1.8, punch=1.0)) == []  # carried, not flown yet
 
 
 def test_a_simulated_flight_has_no_perches() -> None:

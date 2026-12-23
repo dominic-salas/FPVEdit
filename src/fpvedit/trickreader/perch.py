@@ -30,6 +30,9 @@ class PerchConfig:
     crash_g: float = 3.5  # a harder touchdown is a crash
     around_s: float = 5.0  # it flew within this long before and after ...
     flying_rate: float = 60.0  # ... turning at least this fast
+    # Carried to the take-off spot, the quad turns too, but only its props push this hard.
+    push_g: float = 1.8
+    pushed_s: float = 1.0  # ... for this long in all, before it can have perched
     named_s: float = 1.5  # a perch is landed once it has held this long
 
 
@@ -58,7 +61,8 @@ def perches(track: Track, config: PerchConfig | None = None) -> list[tuple[float
         lead, tail = rate[max(0, a - around) : a], rate[b : b + around]
         flew = [len(part) > 0 and part.max() >= config.flying_rate for part in (lead, tail)]
         landing = track.push[max(0, a - before) : a]
-        if all(flew) and landing.max() < config.crash_g:
+        pushed = float((track.push[:a] >= config.push_g).sum()) / track.rate_hz
+        if all(flew) and pushed >= config.pushed_s and landing.max() < config.crash_g:
             start = track.seconds(a)
             found.append((start, min(track.seconds(b), start + config.named_s)))
     return found
