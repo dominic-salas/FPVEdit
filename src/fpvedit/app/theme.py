@@ -20,7 +20,7 @@ from pathlib import Path
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
-from fpvedit.app import titlebar
+from fpvedit.app import focusring, titlebar
 
 FONTS = Path(__file__).parent / "fonts"
 
@@ -137,6 +137,7 @@ def apply(app: QApplication, palette: Palette, fonts: Fonts) -> None:
     sans.setPointSizeF(10.5)
     app.setFont(sans)
     app.setStyleSheet(stylesheet(palette, fonts))
+    focusring.install(app)
     titlebar.install(app, titlebar.TitleColours(palette.bg, palette.text, palette.border))
 
 
@@ -177,12 +178,10 @@ def stylesheet(p: Palette, fonts: Fonts) -> str:
         font-weight: 600; }}
     QPushButton:hover {{ border-color: {p.border_input}; background: {p.surface}; }}
     QPushButton:pressed {{ background: {p.surface_2}; }}
-    QPushButton:focus {{ border-color: {p.text}; }}
     QPushButton:disabled {{ color: {p.faint}; border-color: {p.border}; background: transparent; }}
     QPushButton[primary="true"] {{ background: {p.text}; color: {p.bg}; border-color: {p.text};
         padding: 8px 16px; font-size: 11pt; }}
     QPushButton[primary="true"]:hover {{ background: {p.body}; border-color: {p.body}; }}
-    QPushButton[primary="true"]:focus {{ border: 2px solid {p.border_input}; padding: 7px 15px; }}
     QPushButton[primary="true"]:disabled {{ background: {p.surface_2}; color: {p.faint};
         border-color: {p.border}; }}
     QPushButton[flat="true"] {{ border-color: transparent; }}
@@ -198,7 +197,7 @@ def stylesheet(p: Palette, fonts: Fonts) -> str:
 
     QComboBox, QDoubleSpinBox, QLineEdit {{ background: {p.surface}; color: {p.text};
         border: 1px solid {p.border_input}; border-radius: {control}; padding: 6px 8px; }}
-    QComboBox:focus, QDoubleSpinBox:focus, QLineEdit:focus {{ border-color: {p.text}; }}
+    QDoubleSpinBox:focus, QLineEdit:focus {{ border: 2px solid {p.text}; padding: 5px 7px; }}
     QComboBox:disabled {{ color: {p.faint}; background: transparent; border-color: {p.border}; }}
     QComboBox QAbstractItemView {{ background: {p.surface}; border: 1px solid {p.border_strong};
         selection-background-color: {p.surface_2}; color: {p.text}; }}

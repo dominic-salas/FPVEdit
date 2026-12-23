@@ -186,6 +186,58 @@ def test_module_and_line_end_colours_can_be_read_and_told_from_the_live_red() ->
             assert colour.lower() != p.accent
 
 
+def test_the_keyboard_outlines_every_button_and_a_click_does_not() -> None:
+    from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+
+    from fpvedit.app import theme
+    from fpvedit.app.focusring import FocusRing
+    from fpvedit.app.homepage import FPVEDIT, ModuleTab
+    from fpvedit.app.review import tint
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    theme.apply(app, theme.DARK, theme.load_fonts())
+    window = QWidget()
+    row = QHBoxLayout(window)
+    plain, primary, tinted, tab = (
+        QPushButton("Clips"),
+        QPushButton("Export"),
+        QPushButton("Play"),
+        ModuleTab(FPVEDIT),
+    )
+    primary.setProperty("primary", "true")
+    tint(tinted, "#2ee6a8")
+    for one in (plain, primary, tinted, tab):
+        row.addWidget(one)
+    window.show()
+    window.activateWindow()
+    app.processEvents()
+
+    def rings() -> list[FocusRing]:
+        return [ring for ring in window.findChildren(FocusRing) if ring.isVisible()]
+
+    QTest.mouseClick(plain, Qt.MouseButton.LeftButton)
+    assert plain.hasFocus() and rings() == []
+    seen = set()
+    focused: QWidget = plain
+    for _ in range(4):
+        QTest.keyClick(focused, Qt.Key.Key_Tab)
+        moved_to = app.focusWidget()
+        assert moved_to is not None
+        focused = moved_to
+        seen.add(focused)
+        (ring,) = rings()
+        assert ring.geometry().contains(focused.geometry())
+        image = window.grab().toImage()
+        edge = image.pixelColor(ring.geometry().left() + 1, ring.geometry().center().y())
+        assert edge.name() == theme.DARK.text
+    assert seen == {plain, primary, tinted, tab}
+    window.resize(window.width() + 80, window.height() + 40)
+    app.processEvents()
+    assert rings()[0].geometry().contains(focused.geometry())
+    window.close()
+
+
 def test_the_bundled_fonts_are_the_ones_used() -> None:
     from PySide6.QtWidgets import QApplication
 
