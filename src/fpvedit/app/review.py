@@ -263,9 +263,9 @@ class FullScreen(QWidget):
 
     closing = Signal()
 
-    def __init__(self) -> None:
+    def __init__(self, title: str) -> None:
         super().__init__(None, Qt.WindowType.Window)
-        self.setWindowTitle("FPVEdit")
+        self.setWindowTitle(title)
         self.layout_ = QVBoxLayout(self)
         self.layout_.setContentsMargins(32, 24, 32, 20)
 
@@ -325,6 +325,7 @@ class ReviewPage(QWidget):
         self._loader = ThumbnailLoader(tools, self)
         self._loader.ready.connect(self._thumbnail_ready)
         self._loader.start()
+        self.app_name = "FPVEdit"  # the title of the full-screen window
         # Whether these shots have sound; the window knows which are shown from a camera file.
         self.has_sound: Callable[[Sequence[Shot]], bool] = self._recorded_sound
         self._build(tools)
@@ -521,11 +522,16 @@ class ReviewPage(QWidget):
         column.addWidget(self._shot_number)
         column.addWidget(self._shot_title)
         self._name_row = QWidget()
-        naming = QHBoxLayout(self._name_row)
-        naming.setContentsMargins(0, 0, 0, 0)
+        teaching = QVBoxLayout(self._name_row)
+        teaching.setContentsMargins(0, 0, 0, 0)
+        teaching.setSpacing(6)
+        naming = QHBoxLayout()
         naming.setSpacing(6)
-        self._name_question = label("Right name?")
-        naming.addWidget(self._name_question)
+        self._name_question = label("Teach the app: right name?")
+        self._name_question.setWordWrap(True)
+        self._name_question.setToolTip("Counts like your answers in Label tricks")
+        teaching.addWidget(self._name_question)
+        teaching.addLayout(naming)
         yes = button("Yes", lambda: self._answer_name("yes"))
         yes.setToolTip("The trick's name is right")
         naming.addWidget(yes)
@@ -730,7 +736,7 @@ class ReviewPage(QWidget):
     def enter_full_screen(self) -> None:
         if self._full_screen is not None or not self._current():
             return
-        window = FullScreen()
+        window = FullScreen(self.app_name)
         self._add_shortcuts(window)
         self._body.removeWidget(self._stage)
         window.layout_.addWidget(self._stage)
@@ -1015,7 +1021,7 @@ class ReviewPage(QWidget):
         if asked is not None:
             answer = self._mine.answer(path, asked.time)
             self._name_question.setText(
-                f"Right name? ({asked.name})"
+                f"Teach the app: right name? ({asked.name})"
                 if answer is None
                 else f"You said: {'right' if answer == 'yes' else answer}"
             )

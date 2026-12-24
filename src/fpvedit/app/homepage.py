@@ -31,6 +31,8 @@ from fpvedit.app.theme import DARK, Palette
 WIDE_PANEL = 620
 TAB_SIZE = (52, 44)
 TAB_ICON = 22
+TAB_PAD = 14
+TAB_GAP = 8  # between the icon and the name
 
 
 @dataclass(frozen=True)
@@ -258,17 +260,28 @@ class ModulePanel(QPushButton):
 
 
 class ModuleTab(QPushButton):
-    """A module once it has shrunk into the top strip: its icon and colour."""
+    """A module once it has shrunk into the top strip: its icon and colour, and its name
+    when there is room."""
 
     def __init__(self, module: Module) -> None:
         super().__init__()
         self.module = module
         self._palette = DARK
         self._hovered = False
+        self.shows_name = False
         self.setFixedSize(*TAB_SIZE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(module.label)
         self.setAccessibleName(module.label)
+
+    def show_name(self, shown: bool) -> None:
+        self.shows_name = shown
+        width, height = TAB_SIZE
+        if shown:
+            name = self.fontMetrics().horizontalAdvance(self.module.label)
+            width = TAB_PAD + TAB_ICON + TAB_GAP + name + TAB_PAD
+        self.setFixedSize(width, height)
+        self.update()
 
     def set_palette(self, palette: Palette) -> None:
         self._palette = palette
@@ -291,14 +304,18 @@ class ModuleTab(QPushButton):
             painter.fillRect(self.rect(), _tinted(colour, 0.16 if on else 0.09))
         if on:
             painter.fillRect(0, 0, self.width(), 3, QColor(colour))
-        area = QRectF(
-            (self.width() - TAB_ICON) / 2, (self.height() - TAB_ICON) / 2, TAB_ICON, TAB_ICON
-        )
+        left = TAB_PAD if self.shows_name else (self.width() - TAB_ICON) / 2
+        area = QRectF(left, (self.height() - TAB_ICON) / 2, TAB_ICON, TAB_ICON)
         if not self.isEnabled():
             painter.setOpacity(0.35)
         elif not on:
             painter.setOpacity(0.85)
         draw_module_art(painter, self.module, area, self._palette, small=True)
+        if self.shows_name:
+            painter.setPen(QColor(self._palette.text if on else self._palette.muted))
+            words = self.rect().adjusted(TAB_PAD + TAB_ICON + TAB_GAP, 0, 0, 0)
+            align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            painter.drawText(words, align, self.module.label)
         painter.end()
 
 

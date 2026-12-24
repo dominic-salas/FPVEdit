@@ -184,7 +184,7 @@ class LabelPage(QWidget):
         column.setSpacing(10)
         self._added = _label()  # the recordings opening this page put on the clip list
         top = QHBoxLayout()
-        top.addWidget(_label("Which trick is this?", "heading"))
+        top.addWidget(_label("Teach the app: which trick is this?", "heading"))
         top.addStretch(1)
         top.addWidget(self._added)
         column.addLayout(top)

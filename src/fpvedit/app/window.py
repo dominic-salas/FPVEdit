@@ -29,6 +29,7 @@ from PySide6.QtGui import (
     QKeyEvent,
     QKeySequence,
     QMouseEvent,
+    QResizeEvent,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -71,6 +72,8 @@ from fpvedit.app.cliplist import (
 from fpvedit.app.clips import clip_key, default_output_folder, describe_clip, is_removable
 from fpvedit.app.clips import clock as clock_short
 from fpvedit.app.dialogs import (
+    ABOUT_ALL,
+    ABOUT_MONTAGE,
     ExportDialog,
     SettingsDialog,
     about_text,
@@ -282,6 +285,7 @@ def fitted(wanted: QRect, screen: QRect) -> QRect:
 
 
 CLOSE_WAIT_MS = 60_000
+NAMED_TABS_WIDTH = 1280  # the tabs' names and the steps both fit from here
 
 
 @dataclass(frozen=True)
@@ -411,7 +415,7 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         row.addWidget(self._steps)
         row.addStretch(1)
-        self._pilot_button = QPushButton("Pilot")
+        self._pilot_button = QPushButton(FLOWFLIGHT.label)
         self._pilot_button.setProperty("flat", True)
         self._pilot_button.clicked.connect(self._open_pilot)
         self._pilot_button.setVisible(not self._product.modes)
@@ -627,6 +631,7 @@ class MainWindow(QMainWindow):
         self._review.changed.connect(self._review_changed)
         self._review.modeChosen.connect(self._choose_mode)
         self._review.has_sound = self._has_sound
+        self._review.app_name = self._product.name
 
         self._notes_button = button("", self._show_notes)
         self._notes_button.setProperty("flat", True)
@@ -751,13 +756,18 @@ class MainWindow(QMainWindow):
         menu.addAction(action("Undo", self._undo, undo_key, idle=True))
         menu.addSeparator()
         menu.addAction(action("Settings…", self._open_settings, "Ctrl+,"))
-        menu.addAction(action("Show the log file", self._show_log))
         self._rate_action = action("Rate shots…", self._open_rating, "Ctrl+R", idle=True)
-        menu.addAction(self._rate_action)
-        menu.addAction(action("Label tricks…", lambda: self.open_labeling(), "Ctrl+L", idle=True))
-        menu.addAction(action("Show my shot ratings", self._show_my_ratings))
-        menu.addAction(action("Pilot: my scores", self._open_pilot, idle=True))
-        menu.addAction(action("About FPVEdit", self._about))
+        teach = menu.addMenu("Teach the app")
+        teach.setToolTipsVisible(True)
+        teach.addAction(self._rate_action)
+        teach.addAction(action("Label tricks…", lambda: self.open_labeling(), "Ctrl+L", idle=True))
+        if not self._product.modes:
+            scores = f"{FLOWFLIGHT.label}: my scores"
+            menu.addAction(action(scores, self._open_pilot, idle=True))
+        menu.addSeparator()
+        menu.addAction(action("Open the data folder", self._open_data))
+        menu.addAction(action("Open the log folder", self._open_log))
+        menu.addAction(action(f"About {self._product.name}", self._about))
         menu.addSeparator()
         menu.addAction(action("Quit", self.close, QKeySequence.StandardKey.Quit))
 
@@ -930,11 +940,11 @@ class MainWindow(QMainWindow):
         link.setFixedSize(26 + 10 + logo.width(), 34)  # leaves room for its focus outline
         return link
 
-    def _build_modes(self) -> dict[int, QPushButton]:
+    def _build_modes(self) -> dict[int, ModuleTab]:
         """FlowFlight, FPVEdit and AnaHD shrunk into the top strip; none in FPVEdit alone."""
         if not self._product.modes:
             return {}
-        modes: dict[int, QPushButton] = {}
+        modes: dict[int, ModuleTab] = {}
         pages = (
             (self.PILOT, self._open_pilot),
             (self.CLIPS, self._open_edit),
@@ -977,7 +987,7 @@ class MainWindow(QMainWindow):
         summary = summarise(self._history.flights()) if self._history else None
         if summary is None:
             return "No flights yet"
-        return f"{summary.freestyle[-1]:.0f} / {summary.flow[-1]:.0f}"
+        return f"Freestyle {summary.freestyle[-1]:.0f}, Flow {summary.flow[-1]:.0f}"
 
     def _open_edit(self) -> None:
         if self._busy():
@@ -1188,6 +1198,11 @@ class MainWindow(QMainWindow):
         if self._montage_done is not None:
             reachable.add(3)
         self._steps.show_state(current, set() if self._busy() else reachable)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        for mode in self._modes.values():
+            mode.show_name(self.width() >= NAMED_TABS_WIDTH)
 
     # ----- clips -----
 
@@ -2118,17 +2133,17 @@ class MainWindow(QMainWindow):
         self._score_import()  # scoring may have been turned on or off
         self._review.refresh()  # the timeline colours may have changed
 
-    def _show_my_ratings(self) -> None:
+    def _open_data(self) -> None:
         base = data_folder()
         if base is not None:
             base.mkdir(parents=True, exist_ok=True)
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(base)))
 
-    def _show_log(self) -> None:
+    def _open_log(self) -> None:
         if self._log_file is not None:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._log_file.parent)))
         else:
-            QMessageBox.information(self, "Log file", "The log file could not be created.")
+            QMessageBox.information(self, "Log folder", "The log could not be created.")
 
     def _about(self) -> None:
         try:
@@ -2136,7 +2151,9 @@ class MainWindow(QMainWindow):
             first = version.stdout.splitlines()[0] if version.stdout else ""
         except FPVEditError:
             first = ""
-        QMessageBox.about(self, "About FPVEdit", about_text(first))
+        name = self._product.name
+        what = ABOUT_ALL if self._product.modes else ABOUT_MONTAGE
+        QMessageBox.about(self, f"About {name}", about_text(first, name, what))
 
 
 def videos_folder() -> Path:
@@ -2187,7 +2204,7 @@ def use_folders_first(folders: Sequence[Path]) -> None:
         os.environ["PATH"] = os.pathsep.join([*(str(f) for f in folders), rest])
 
 
-def locate_tools(settings: AppSettings) -> Tools | None:
+def locate_tools(settings: AppSettings, name: str) -> Tools | None:
     """FFmpeg, asking the user where it is until it is found or they give up."""
     use_folders_first(ffmpeg_folders(settings))
     while True:
@@ -2195,7 +2212,7 @@ def locate_tools(settings: AppSettings) -> Tools | None:
             return find_tools()
         except FPVEditError as exc:
             log.warning("FFmpeg not found: %s", exc)
-            folder = ask_for_ffmpeg(None)
+            folder = ask_for_ffmpeg(None, name)
             if folder is None:
                 return None
             settings.ffmpeg_folder = folder
@@ -2222,7 +2239,7 @@ def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
     log.info("%s %s starting", product.name, __version__)
     settings = AppSettings()
     theme.apply(app, theme.THEMES.get(settings.theme, theme.DARK), theme.load_fonts())
-    tools = locate_tools(settings)
+    tools = locate_tools(settings, product.name)
     if tools is None:
         return 1
     window = MainWindow(tools, cache_folder(), settings, log_file, product)

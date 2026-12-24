@@ -98,7 +98,7 @@ class RatePage(QWidget):
         column = QVBoxLayout(self)
         column.setContentsMargins(40, 28, 40, 24)
         column.setSpacing(10)
-        column.addWidget(_label("How good is this shot?", "heading"))
+        column.addWidget(_label("Teach the app: how good is this shot?", "heading"))
         column.addWidget(self._progress)
         self._busy = BusyBar()  # moves while clips are analysed, so nothing looks stuck
         column.addWidget(self._busy)

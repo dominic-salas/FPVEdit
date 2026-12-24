@@ -990,3 +990,109 @@ def test_a_folder_without_recordings_says_so_and_asks_once(
     assert window._pages.currentIndex() == window.CLIPS
     assert window._empty_message.isVisible()
     assert window._empty_message.text() == "No recordings (.ts or .mp4) in holiday."
+
+
+# ----- step 9: names and the menu -----
+
+
+def _texts(widget: Any) -> str:
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+
+    found = [widget.windowTitle()]
+    found += [label.text() for label in widget.findChildren(QLabel)]
+    found += [button.text() for button in widget.findChildren(QAbstractButton)]
+    return "\n".join(found)
+
+
+def _menu(menu: Any) -> list[str]:
+    names = []
+    for action in menu.actions():
+        names.append(action.text())
+        if action.menu() is not None:
+            names += _menu(action.menu())
+    return [name for name in names if name]
+
+
+@pytest.mark.parametrize("combined", [True, False])
+def test_each_app_uses_its_own_name(
+    make_window: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, combined: bool
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from fpvedit.app.dialogs import SettingsDialog, ask_for_ffmpeg
+
+    name, other = ("okFPV", "FPVEdit") if combined else ("FPVEdit", "okFPV")
+    window = make_window(combined)
+    about: list[str] = []
+    monkeypatch.setattr(QMessageBox, "about", lambda _, title, text: about.extend((title, text)))
+    window._about()
+    assert about[0] == f"About {name}" and f"<h3>{name} " in about[1]
+    assert other not in "\n".join(about)
+
+    menu = _menu(window._menu_button.menu())
+    assert f"About {name}" in menu and other not in "\n".join(menu)
+    assert {"Open the data folder", "Open the log folder", "Teach the app"} <= set(menu)
+    assert menu.index("Teach the app") + 1 == menu.index("Rate shots…")
+    assert "Label tricks…" in menu
+    assert ("FlowFlight: my scores" in menu) != combined  # okFPV has a tab for it
+
+    settings = _texts(SettingsDialog(window._settings, None, window))
+    assert "FlowFlight" in settings
+    assert "Pilot" not in "\n".join([settings, *menu, window._pilot_button.text()])
+
+    said: list[str] = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: said.append(box.text()))
+    assert ask_for_ffmpeg(None, name) is None
+    assert said == [f"{name} needs FFmpeg to read and write video, and could not find it."]
+    assert window._review.app_name == name
+
+
+def test_home_says_which_score_is_which(make_window: Callable[..., Any]) -> None:
+    window = make_window()
+    save_flights(window, 1)
+    window._history.count_anyway(1, True)
+    window._open_home()
+    assert "Freestyle 40, Flow 50" in _texts(window._home)
+
+
+@pytest.mark.parametrize("width", [1280, 1100, 1900])
+def test_the_tabs_have_names_when_there_is_room(
+    make_window: Callable[..., Any], width: int
+) -> None:
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication
+
+    window = make_window()
+    window._show_page(window.CLIPS)
+    window.resize(width, 700)
+    window.show()
+    QApplication.processEvents()
+    tabs = list(window._modes.values())
+    assert [tab.shows_name for tab in tabs] == [width >= 1280] * 3
+    ends = [tab.mapTo(window, QPoint(tab.width(), 0)).x() for tab in tabs]
+    first_step = window._steps.mapTo(window, QPoint(0, 0)).x()
+    assert ends == sorted(ends) and first_step - ends[-1] >= 16
+    if width >= 1280:
+        for tab in tabs:
+            text = tab.fontMetrics().horizontalAdvance(tab.module.label)
+            assert tab.width() >= text + 22 + 8 + 2 * 12
+
+
+def test_the_shot_panel_is_no_wider_than_its_place(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    from PySide6.QtWidgets import QApplication, QScrollArea
+
+    window = reviewing(make_window(), plan)
+    window._show_page(window.REVIEW)
+    window.show()
+    review = window._review
+    review._picked(0, 0.1)
+    review._name_row.show()
+    review._name_question.setText("Teach the app: right name? (inverted yaw spin)")
+    QApplication.processEvents()
+    area = review._side.currentWidget()
+    assert isinstance(area, QScrollArea)
+    inside = area.widget()
+    assert inside is not None
+    assert inside.minimumSizeHint().width() <= area.viewport().width()

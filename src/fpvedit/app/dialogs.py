@@ -97,9 +97,9 @@ class SettingsDialog(QDialog):
         self._rating = QCheckBox("Colour shots on the timeline by rating (1-5) instead of by clip")
         self._rating.setChecked(settings.colour_by_rating)
         form.addRow("Review", self._rating)
-        self._score = QCheckBox("Score my flights and keep my history on the Pilot page")
+        self._score = QCheckBox("Score my flights and keep my history in FlowFlight")
         self._score.setChecked(settings.score_flights)
-        form.addRow("Pilot", self._score)
+        form.addRow("FlowFlight", self._score)
         self._learn = QCheckBox(
             "Leave out shots I'd likely dislike, as learned from my ratings and edits "
             "(from the next montage on)"
@@ -180,10 +180,14 @@ class SettingsDialog(QDialog):
         self.accept()
 
 
-def about_text(ffmpeg_version: str) -> str:
+ABOUT_MONTAGE = "Turns FPV recordings into a montage of their best shots."
+ABOUT_ALL = "Scores your FPV flights, cuts their best shots and cleans analog footage."
+
+
+def about_text(ffmpeg_version: str, name: str, what: str) -> str:
     return (
-        f"<h3>FPVEdit {__version__}</h3>"
-        "<p>Turns FPV recordings into a montage of their best shots. Everything runs on "
+        f"<h3>{name} {__version__}</h3>"
+        f"<p>{what} Everything runs on "
         "this computer; footage is never uploaded.</p>"
         "<p>MIT License. Uses Qt for Python (PySide6, LGPL-3.0), NumPy (BSD), OpenCV "
         "(Apache-2.0) and FFmpeg"
@@ -208,13 +212,13 @@ def keep_montage(parent: QWidget | None) -> bool:
     return box.clickedButton() is not again
 
 
-def ask_for_ffmpeg(parent: QWidget | None) -> Path | None:
+def ask_for_ffmpeg(parent: QWidget | None, name: str) -> Path | None:
     """Explain that FFmpeg is missing and let the user point to it; None if they cancel."""
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Warning)
     box.setWindowTitle("FFmpeg not found")
     box.setTextFormat(Qt.TextFormat.PlainText)
-    box.setText("FPVEdit needs FFmpeg to read and write video, and could not find it.")
+    box.setText(f"{name} needs FFmpeg to read and write video, and could not find it.")
     box.setInformativeText(
         f"{INSTALL_HINT}\n\nIf FFmpeg is already installed somewhere else, choose the folder "
         "that contains ffmpeg and ffprobe."
@@ -224,8 +228,8 @@ def ask_for_ffmpeg(parent: QWidget | None) -> Path | None:
     box.exec()
     if box.clickedButton() is not choose:
         return None
-    name = QFileDialog.getExistingDirectory(parent, "Folder with ffmpeg and ffprobe")
-    return Path(name) if name else None
+    folder = QFileDialog.getExistingDirectory(parent, "Folder with ffmpeg and ffprobe")
+    return Path(folder) if folder else None
 
 
 @dataclass(frozen=True)
