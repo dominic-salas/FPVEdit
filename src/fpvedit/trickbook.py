@@ -47,7 +47,8 @@ ENTRIES = (
     Entry("split-S", "Half roll, then half back flip, coming back the way it went.", False),
     Entry("Matty flip", "Over an object, then pitching forward to reverse back through it.", False),
     Entry("juicy flick", "A flick over an object, then a half roll and a half yaw.", False),
-    Entry("orbit", "Circles a pole or tree that stays in the middle.", False),
+    Entry("orbit", "Circles a pole or tree that stays in the middle."),
+    Entry("figure 8", "An orbit one way, then straight into one the other way."),
     Entry("dive", "Drops straight down a face.", False),
 )
 BY_NAME = {entry.name: entry for entry in ENTRIES}

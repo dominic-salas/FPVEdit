@@ -219,9 +219,10 @@ def _push_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     return not snapped and group.push >= config.push_high
 
 
-def _turned_over(group: _Group) -> bool:
-    """Whether it went from upright to upside down, or back."""
-    return group.up_start * group.up_end < 0 and abs(group.up_start - group.up_end) >= 1.3
+def _turned_over(step: Step, group: _Group) -> bool:
+    """Whether it went from upright to upside down, or back, as far as ``step`` asks."""
+    change = abs(group.up_start - group.up_end)
+    return group.up_start * group.up_end < 0 and change >= step.over_by
 
 
 def _angle_tolerance(step: Step, group: _Group, over: float, picture: bool, tol: float) -> float:
@@ -230,8 +231,8 @@ def _angle_tolerance(step: Step, group: _Group, over: float, picture: bool, tol:
     them to go from upright to upside down."""
     if not (math.isfinite(group.up_start) and math.isfinite(group.up_end)):
         return tol
-    if _turned_over(group) and step.degrees == 180 and step.axis in ("pitch", "roll"):
-        return max(tol, 90.0)
+    if _turned_over(step, group) and step.degrees == 180 and step.axis in ("pitch", "roll"):
+        return max(tol, step.stray)
     # The flow loses degrees in a snapped turn; upright before and after, it went round.
     round_again = min(group.up_start, group.up_end) >= 0.5 and group.peak >= 550.0
     if picture and step.degrees == 360 and over < 0 and round_again:
@@ -386,7 +387,7 @@ class _Fitter:
                 if misfit is None:
                     continue
                 half = step.degrees == 180 and step.axis in ("pitch", "roll")
-                loose = config.over_tol if half and _turned_over(group) else 1.0
+                loose = config.over_tol if half and _turned_over(step, group) else 1.0
                 axis_err = misfit / (self.axis_tol * scale * loose)
             over = size - step.degrees
             tol = _angle_tolerance(step, group, over, self.picture, step.tol * scale * self.slack)

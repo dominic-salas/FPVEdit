@@ -19,6 +19,7 @@ from fpvedit.trickreader import (
     decode,
     from_gyro,
     from_picture,
+    orbits,
     perches,
     read_track,
     simulate,
@@ -349,3 +350,77 @@ def test_a_turn_out_of_upside_down_is_not_a_yaw_spin() -> None:
         _stroke((58, 5, -131), 143, 1.5, up_start=0.6, up_mid=0.1, up_end=-0.1, spin=124.0),
     ]
     assert [r.name for r in decode(steps).tricks] == ["juicy flick"]
+
+
+def _circling(ahead_deg: float, bank_deg: float, degrees: float, seconds: float) -> Track:
+    """A steady right turn between straight flying, leaning ``ahead_deg`` towards the nose
+    and ``bank_deg`` into the turn."""
+    lean = np.array([math.tan(math.radians(bank_deg)), 0.0, math.tan(math.radians(ahead_deg))])
+    up = np.array([0.0, -1.0, 0.0]) - lean  # the quad's top tips the way it leans
+    up /= np.linalg.norm(up)
+    count, edge = round(seconds * 200), 400
+    rates = np.zeros((count + 2 * edge, 3))
+    rates[edge:-edge] = -up * degrees / seconds
+    size = len(rates)
+    ups = np.tile(up, (size, 1))
+    return Track(200.0, 0.0, rates, ups, np.ones(size), np.ones(size), "gyro")
+
+
+def test_sliding_round_what_the_nose_faces_is_an_orbit() -> None:
+    # As the flagpole orbit of 2026-12-08: 295 degrees in 4.3 s.
+    found = orbits(_circling(40, 5, 295, 4.3))
+    assert [name for name, _, _ in found] == ["orbit"]
+    assert found[0][1] == pytest.approx(2.0, abs=0.3)
+    assert orbits(_circling(40, 5, 230, 4.3)) == []  # not far enough round
+    assert orbits(_circling(2, 2, 400, 4.3)) == []  # turning on the spot
+
+
+def test_a_banked_turn_is_not_an_orbit() -> None:
+    # As the weave between poles later on the same flight.
+    assert orbits(_circling(32, 38, 320, 3.1)) == []
+
+
+def test_two_circles_opposite_ways_are_a_figure_8() -> None:
+    one = _circling(40, 5, 260, 4.0)
+    up, rates = one.up.copy(), one.rates.copy()
+    mirrored = up * np.array([-1.0, 1.0, 1.0])
+    back = np.where(rates.any(axis=1)[:, None], mirrored * 65.0, 0.0)
+    keep = slice(0, len(rates) - 300)
+    both = replace(
+        one,
+        rates=np.concatenate([rates[keep], back[300:]]),
+        up=np.concatenate([up[keep], mirrored[300:]]),
+        push=np.ones(2 * len(rates) - 600),
+        sure=np.ones(2 * len(rates) - 600),
+    )
+    assert [name for name, _, _ in orbits(both)] == ["figure 8"]
+
+
+def test_ordinary_carves_are_not_orbits() -> None:
+    sim = simulate.Simulator(seed=11, uptilt=28.0)
+    sim.cruise(2.0)
+    for _ in range(12):
+        sim.carve()
+        sim.cruise(1.5)
+    flight = sim.log()
+    assert orbits(from_gyro(flight.times, flight.gyro, flight.accel)) == []
+
+
+def test_an_orbit_reaches_the_score() -> None:
+    track = _circling(40, 5, 295, 4.3)
+    found = read_tricks(track, np.ones(round(track.stop * 60) + 1, dtype=bool), 60.0)
+    assert [trick[2] for trick in found] == ["orbit"]
+
+
+def test_a_loose_split_s_is_judged_by_where_it_went() -> None:
+    # 2026-12-08 at 201 s: the half roll stops on its side, the pull finishes it.
+    side = _stroke((-24, 4, 148), 150, 0.0, seconds=1.29, up_start=0.74, up_end=-0.13)
+    pull = _stroke((118, 33, 89), 151, 1.29, seconds=1.67, up_start=-0.13, up_end=0.82)
+    # ... and at 150 s: over with pitch in the roll, then only 102 degrees of pull.
+    over = _stroke((119, 53, 147), 196, 0.0, seconds=1.12, up_start=0.73, up_end=-0.60)
+    short = _stroke((102, 11, 3), 103, 1.12, seconds=1.29, up_start=-0.60, up_end=0.86)
+    for steps in ([side, pull], [over, short]):
+        assert [r.name for r in decode(steps).tricks] == ["split-S"]
+    # A half roll and back out of it is none.
+    out = _stroke((0, 0, -1), 150, 1.29, seconds=0.8, up_start=-0.13, up_end=0.82)
+    assert "split-S" not in [r.name for r in decode([side, out]).tricks]

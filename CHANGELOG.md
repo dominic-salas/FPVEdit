@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Orbits and figure 8s.** With an action camera's gyro log, circling something with the nose
+  kept on it is now named. The app works out from how the quad leans whether it slid round
+  sideways (an orbit) or flew round nose first (an ordinary banked turn). Two orbits, one each
+  way, are a figure 8.
+- **Loose split-S.** A half roll that stops on its side, or a short pull out, still makes a
+  split-S when the quad came out upright and lower.
 - **Mouse side buttons.** The Back and Forward buttons on the side of the mouse (and the Back and
   Forward keys) now work in FPVEdit and okFPV. Back does what the page's own back control does:
   Review goes to Clips (first closing an open shot editor, chooser or finder panel), Done to

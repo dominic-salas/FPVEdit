@@ -8,8 +8,8 @@ axes (or two at once, for a laser flip), with how far it turns, which way, how h
 props push and where its axis points; a pause step is a held moment between turns.
 
 Tricks defined by where the quad goes rather than how it turns (wall rides, taps,
-skids, rewinds, gaps, dives, hucks, orbits) are not here: a turning record cannot see
-them.
+skids, rewinds, gaps, dives, hucks) are not here: a turning record cannot see them. Orbits
+are read apart (`circles`).
 
 Tolerances are the loosest a trick allows; the reader tightens them for tricks worth more
 points (`decode.strictness`), so an elaborate trick needs every step to fit.
@@ -58,6 +58,11 @@ class Step:
     min_rate: float = 0.0  # deg/s over the step: slower turning is cruising, not a trick
     max_rate: float = INF  # deg/s at its fastest
     min_peak: float = 0.0  # deg/s: its fastest is at least this
+    # A half turn that took the quad over is judged by where it went more than by its
+    # degrees: it went over if the cosine of its tilt changed sign and by this much, and
+    # then its degrees may be off by ``stray``.
+    over_by: float = 1.3
+    stray: float = 90.0
 
 
 @dataclass(frozen=True)
@@ -263,7 +268,12 @@ TRICKS: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "split-S",
-        (Step("roll", 180, 50), Step("pitch", 180, 55, sign="back")),
+        # Flown loosely, the half roll may stop on its side and the pull start there, and a
+        # quad already nose down needs only a short pull. Losing height settles it.
+        (
+            Step("roll", 180, 50, over_by=0.8),
+            Step("pitch", 180, 55, sign="back", over_by=0.8, stray=130.0),
+        ),
         drops=True,
     ),
     TrickDef(

@@ -167,6 +167,7 @@ TRICK_FACTORS: dict[str, tuple[int, int, int]] = {
     "trippy spin regular roll": (5, 4, 4),
     "trippy spin switch roll": (5, 4, 4),
     "trippy spin figure 8": (4, 5, 4),
+    "figure 8": (3, 2, 2),  # not in the Tricktionary: two orbits, one each way
 }  # the dictionary's "trippy spin hurricane flip" was dropped by a pilot
 TRICK_ORDER = tuple(TRICK_FACTORS)
 # The names the app gives, as the Tricktionary entry they stand for.
@@ -504,6 +505,9 @@ def read_tricks(
             stroke = reading.strokes[index]
             net += np.asarray(stroke.axis) * stroke.degrees
         turned = (float(net[0]), float(net[1]), float(net[2]))
+        if not trick.strokes:  # an orbit: steady turning, not strokes
+            found.append((trick.start, trick.end, trick.name, 1.0, True, None))
+            continue
         clean = trick.fit >= clean_fit
         found.append((trick.start, trick.end, trick.name, name_turns(trick.name), clean, turned))
     return found

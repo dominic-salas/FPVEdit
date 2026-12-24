@@ -97,8 +97,8 @@ on these same clips, so expect less on other footage.
 | 55 | Knife edge roll | A roll timed so the quad is on its side as it passes through a narrow gap | roll |
 | 56 | Knife edge front flip | Knife edge through a gap, then a 360 pitch forward | front flip (often "flip") |
 | 57 | Knife edge back flip | Knife edge through a gap, then a 360 pitch backwards | back flip |
-| 58 | Regular orbit | Circles a pole or tree that stays in the middle | not named |
-| 59 | Switch orbit | The same the other way | not named |
+| 58 | Regular orbit | Circles a pole or tree that stays in the middle | orbit (with a gyro log) |
+| 59 | Switch orbit | The same the other way | orbit (with a gyro log) |
 | 60 | Matty flip | A front power loop: over the object, pitching forward to reverse back through it | front flip |
 | 61 | Vanny roll | A half yaw to face backwards, then a reverse corkscrew | double roll |
 | 62 | Juicy flick | Flicks over an object on pitch until upside down looking back, then a half roll and a half yaw to face forwards | roll, laser flip |
@@ -142,7 +142,14 @@ accelerometer its throttle and its height over a few seconds. On top of the name
 - **Yaw spin looking at the ground.** Flown mostly on the roll stick, but the quad turns
   about the vertical and never goes over, so it is a yaw spin and not a roll. A slow steady
   one is a tornado dive.
-- **Split-S.** The half roll and half flip must also lose height.
+- **Split-S.** The half roll and half flip must also lose height. Where the quad went counts
+  for more than its degrees: a half roll that stops on its side and a short pull still make
+  one.
+- **Orbit.** The nose goes round at least 270 degrees one way, without a trick in it, while
+  the quad slides sideways with its nose towards the middle. The log shows the slide from how
+  the quad leans: a banked turn leans into the turn, an orbit towards the nose. An orbit one
+  way and then the other is a figure 8. What it circled is not seen, so sliding round an
+  empty middle reads the same, and regular and switch orbits are not told apart.
 - **Perch.** The quad sits dead still in the middle of a flight after a soft touchdown. A
   landing with a new take-off soon after reads the same.
 - **Huck.** The log cannot see the object, so a huck is a roll.
@@ -151,8 +158,8 @@ accelerometer its throttle and its height over a few seconds. On top of the name
 
 - **Position tricks.** Wall rides, taps, perches, skids, gaps, knife edges and orbits are
   about where the quad is, not how it turns. The turn signals cannot see the wall or the
-  pole, so these stay unnamed. Orbits look like a long, slow yaw turn, which ordinary
-  flying around a corner also does.
+  pole, so these stay unnamed. On the picture alone an orbit looks like a long, slow yaw
+  turn, which ordinary flying around a corner also does.
 - **Combos over several turns.** A flip and a roll in one turn is a laser flip. A slow
   rubix cube (half flip, a roll, half flip) and a hurricane flip (a roll, then a roll with
   a yaw spin) are made of several turns, so the app names their parts or calls the whole

@@ -144,8 +144,9 @@ class Simulator:
         self.turn(Turn((0, 0, float(np.sign(bank))), abs(bank), 0.35, 1.2), 3)
         sweep = self.rng.uniform(60, 300)
         seconds = sweep / self.rng.uniform(70, 140)
-        vertical = self.orientation.T @ UP  # world up in body axes
-        axis = vertical * float(np.sign(bank))
+        # Banked right it turns right: about the world's down.
+        down = -(self.orientation.T @ UP)
+        axis = down * float(np.sign(bank))
         self.turn(Turn((float(axis[0]), float(axis[1]), float(axis[2])), sweep, seconds, 1.3), 4)
         self.level()
 
@@ -324,6 +325,18 @@ def _split_s(r: np.random.Generator) -> list[Turn]:
     ]
 
 
+def _orbit(r: np.random.Generator) -> list[Turn]:
+    """Nose down towards the middle and round it, sliding sideways."""
+    lean = r.uniform(33, 42)
+    way = _sign(r)
+    down = (0.0, way * math.cos(math.radians(lean)), way * math.sin(math.radians(lean)))
+    push = 1.0 / math.cos(math.radians(lean))
+    return [
+        Turn((-1, 0, 0), lean - 25, 0.4, 1.1),
+        Turn(down, r.uniform(330, 500), r.uniform(4.0, 6.0), push),
+    ]
+
+
 def _rodeo(r: np.random.Generator) -> list[Turn]:
     y = _sign(r)
     return [
@@ -355,6 +368,7 @@ SCRIPTS: dict[str, Script] = {
     "tic-toc": _tic_toc,
     "split-S": _split_s,
     "rodeo flip": _rodeo,
+    "orbit": _orbit,
 }
 
 
