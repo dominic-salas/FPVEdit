@@ -28,7 +28,7 @@ from fpvedit.trickreader import (
 from fpvedit.trickreader.decode import strictness
 from fpvedit.trickreader.dictionary import TRICKS, Step, TrickDef
 from fpvedit.trickreader.strokes import Stroke
-from fpvedit.trickreader.track import Track, body_from_camera, uptilt_from_turns
+from fpvedit.trickreader.track import FLOW_READS, Track, body_from_camera, uptilt_from_turns
 
 
 def _read(names: list[str], seed: int) -> tuple[simulate.Flight, list[tuple[str, float, float]]]:
@@ -448,6 +448,30 @@ def test_an_orbit_is_told_from_a_spin_at_the_ground() -> None:
     assert [name for name, _, _ in orbits(_circling(40, 5, 420, 3.6))] == ["orbit"]
     # Nosed down as far but spinning: the circle would be under a metre wide.
     assert orbits(_circling(25, 5, 900, 3.6)) == []
+
+
+def _watching(track: Track, stayed: float) -> Track:
+    """``track`` with the picture's middle moving as turning alone would move it, less the
+    share ``stayed``."""
+    camera = body_from_camera(track.rates, -track.uptilt)
+    swung = FLOW_READS * np.stack([-camera[:, 1], camera[:, 0]], axis=1)
+    return track.seeing(track.rate_hz, np.zeros(len(track)), (1.0 - stayed) * swung)
+
+
+def test_what_stays_in_the_middle_of_the_picture_was_circled() -> None:
+    # 2026-11-30 at 20.5 s: 334 degrees in 1.95 s round a parked car. Its turning is a spin
+    # at the ground's; only the picture shows the car staying where it was.
+    spin = _circling(50, 5, 334, 1.95)
+    assert orbits(spin) == []
+    seen = _watching(spin, 0.9)
+    assert seen.held(1.9, 3.9) == pytest.approx(0.9, abs=0.02)
+    assert [name for name, _, _ in orbits(seen)] == ["orbit"]
+    assert [t.name for t in read_track(seen).tricks] == ["orbit"]
+    # Turning on the spot, however much it leans like an orbit.
+    assert orbits(_watching(_circling(40, 5, 420, 3.6), 0.3)) == []
+    # Turning about the way the camera faces moves the middle either way: not known.
+    roll = replace(spin, rates=np.tile([0.0, 0.0, 300.0], (len(spin), 1)))
+    assert math.isnan(_watching(roll, 0.9).held(1.0, 2.0))
 
 
 def test_a_banked_turn_is_not_an_orbit() -> None:

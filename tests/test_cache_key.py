@@ -21,7 +21,8 @@ from fpvedit.media import MediaInfo, Tools, VideoStream
 # that say 180) took the average: those recordings were refused before, so none is cached.
 # And again when picture.py gained osd_items for the trick overlay's placement: it is not
 # called while measuring, so cached measurements are unchanged.
-PINNED = {1: "0113e0308f75f2710b7c163f604eef24891287c5d5c8d8e7da688c1b513839de"}
+# Version 2 also keeps how the middle of the picture moves, which shows an orbit.
+PINNED = {2: "6556e2da394265678c34343364bc24a59022db55cc2d8f75c55fda047e9f7871"}
 
 
 def test_measuring_code_matches_its_measurement_version() -> None:

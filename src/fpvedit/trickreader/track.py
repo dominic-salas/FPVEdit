@@ -45,6 +45,13 @@ GravityReading = tuple[float, tuple[float, float, float], float]  # s, up (camer
 UP_BODY = np.array([0.0, -1.0, 0.0])  # the quad's own up (y points down)
 NOSE_BODY = np.array([0.0, 0.0, 1.0])
 
+# What the flow reads of a true turn above 100 deg/s, its blurred frames filled in:
+# measured against the gyro on 11 recordings (2026-12-23).
+FLOW_READS = 0.8
+# deg/s: turning that swings the middle of the picture less than this cannot show whether
+# something stayed there (`Track.held`).
+LEAST_SWING = 15.0
+
 
 @dataclass(frozen=True)
 class TrackConfig:
@@ -107,9 +114,7 @@ class TrackConfig:
     fast_s: float = 0.1
     passes: int = 3  # of settling the readings and correcting the turning by them
     known_deg: float = 25.0  # up is known where the readings together are this sure
-    # What the flow reads of a true turn above 100 deg/s, its blurred frames filled in:
-    # measured against the gyro on 11 recordings (2026-12-23).
-    flow_reads: float = 0.8
+    flow_reads: float = FLOW_READS
 
 
 @dataclass(frozen=True)
@@ -126,6 +131,9 @@ class Track:
     # (n,) 1/s: how fast what the camera sees grows (closing in on it) or shrinks (drawing
     # away), from the picture; None unknown.
     closing: FloatArray | None = None
+    # (n, 2) deg/s: how the middle of the picture moves right and down, as the flow read it;
+    # None or NaN unknown.
+    middle: FloatArray | None = None
 
     def __len__(self) -> int:
         return len(self.rates)
@@ -151,6 +159,37 @@ class Track:
             return math.nan
         piece = self.closing[max(0, self.index(start)) : max(1, self.index(end))]
         return float(np.mean(piece)) if len(piece) else math.nan
+
+    def held(self, start: float, end: float) -> float:
+        """How much what was in the middle of the picture stayed there while the quad turned
+        between two moments: about 1 circling something with the nose on it, about 0 turning
+        on the spot. NaN unknown, or when the turn was about the way the camera faces."""
+        if self.middle is None:
+            return math.nan
+        a, b = max(0, self.index(start)), max(1, self.index(end))
+        seen = self.middle[a:b]
+        turned = body_from_camera(self.rates[a:b], -self.uptilt)[: len(seen)]
+        # What turning on the spot does to the middle: it runs against a yaw, with a pitch.
+        swung = FLOW_READS * np.stack([-turned[:, 1], turned[:, 0]], axis=1)
+        known = np.isfinite(seen).all(axis=1)
+        size = float((swung[known] ** 2).sum())
+        if known.mean() < 0.5 or size < known.sum() * LEAST_SWING**2:
+            return math.nan
+        return 1.0 - float((seen[known] * swung[known]).sum()) / size
+
+    def seeing(self, fps: float, closing: FloatArray, middle: FloatArray | None) -> Track:
+        """This track with what the picture's flow saw beside the turning, per frame:
+        how fast it was ``closing`` in (1/s) and how its ``middle`` moved (deg/s)."""
+        if len(closing) == 0:
+            return self
+        times = self.start + np.arange(len(self)) / self.rate_hz
+        frame = np.round(times * fps).astype(int)
+        inside = (frame >= 0) & (frame < len(closing))
+        near = np.clip(frame, 0, len(closing) - 1)
+        moved = None
+        if middle is not None:
+            moved = np.where(inside[:, None], middle[near], np.nan)
+        return replace(self, closing=np.where(inside, closing[near], 0.0), middle=moved)
 
     def index(self, seconds: float) -> int:
         return round((seconds - self.start) * self.rate_hz)
@@ -666,15 +705,13 @@ def from_picture(
     gravity: Sequence[GravityReading] = (),
     turned_gravity: Sequence[GravityReading] = (),
     throttle: FloatArray | None = None,
-    closing: FloatArray | None = None,
     uptilt: float = 0.0,
     config: TrackConfig | None = None,
 ) -> Track:
     """The track of a recording without a gyro log: the flow's per-frame ``rotation``
     (deg/s, camera pitch, yaw, roll, in the flow's own scale), ``gravity`` readings
-    (seconds, unit up in camera axes, uncertainty deg), the OSD's ``throttle`` per frame
-    (percent; NaN unread) and how fast the picture was ``closing`` in per frame (1/s).
-    Samples are the frames."""
+    (seconds, unit up in camera axes, uncertainty deg) and the OSD's ``throttle`` per
+    frame (percent; NaN unread). Samples are the frames."""
     config = config or TrackConfig()
     count = len(rotation)
     turning = np.nan_to_num(rotation)
@@ -732,4 +769,4 @@ def from_picture(
         hover = float(np.nanmedian(throttle))
         if hover > 0:
             push = throttle / hover
-    return Track(fps, 0.0, rates, up, push, sure, "picture", uptilt, closing=closing)
+    return Track(fps, 0.0, rates, up, push, sure, "picture", uptilt)

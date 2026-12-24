@@ -74,7 +74,7 @@ class Measurements:
     contrast: FloatArray  # luma standard deviation outside the OSD, 0..1
     noise: FloatArray  # mean |pixel - 3x3 median| at 240 px, 0..1 (static is high)
     change: FloatArray  # mean |pixel change| vs the previous frame at 240 px, 0..1
-    motion: FloatArray  # (frames, 6): see `motion.py`; row 0 is all NaN
+    motion: FloatArray  # (frames, 8): see `motion.py`; row 0 is all NaN
     layout: FloatArray  # share of the OSD layout's glyph pixels showing (NaN: no OSD)
     text: NDArray[np.float32]  # (frames, bands): glyph pixels outside the layout, share
     thumbnails: NDArray[np.uint8]  # (frames // thumbnail_every, h, w)

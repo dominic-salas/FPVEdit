@@ -123,6 +123,8 @@ class ClipSignals:
     crashes: tuple[float, ...]  # start times of crash cuts
     throttle: Throttle | None = None  # read from the OSD (`osd.py`), if shown
     attitude: Attitude | None = None  # turns measured with gravity (`attitude.py`)
+    # (frames, 2) deg/s: how the middle of the picture moves right and down, where it shows
+    middle: FloatArray | None = None
     track: Track | None = None  # the quad's attitude through the clip (`trickreader.track`)
 
 

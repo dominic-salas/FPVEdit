@@ -6,7 +6,8 @@ on a grid of textured points outside the OSD, the points are turned into viewing
 through an equidistant fisheye model, and a robust rotation-only fit (2-point RANSAC,
 then Kabsch) gives the camera's pitch, yaw and roll rates. An affine fit of the same
 points gives the expansion rate (divergence): positive while the camera closes in on
-something, which is what gap and obstacle passes look like.
+something, which is what gap and obstacle passes look like. How the middle of the picture
+moves is kept apart: in an orbit the thing circled stays there while the rest swings past.
 
 The lens field of view is unknown for most DVR footage; 120 degrees fits the analog
 flights tested. Degree values scale with it, so later stages compare rates within a
@@ -26,8 +27,8 @@ GrayFrame = NDArray[np.uint8]
 Mask = NDArray[np.bool_]
 
 # Per-pair result columns of `MotionEstimator.__call__`.
-PITCH, YAW, ROLL, CONFIDENCE, SPEED, DIVERGENCE = range(6)
-FIELDS = 6
+PITCH, YAW, ROLL, CONFIDENCE, SPEED, DIVERGENCE, MIDDLE_X, MIDDLE_Y = range(8)
+FIELDS = 8
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,10 @@ class MotionConfig:
     inlier_px: float = 2.5  # rotation-fit inlier threshold at 240 px wide
     ransac_iterations: int = 100
     min_points: int = 12
+    # The middle of the picture: this share of its width and of its height, and at least so
+    # many textured points in it.
+    middle: tuple[float, float] = (0.2, 0.34)
+    middle_points: int = 4
 
 
 class FisheyeCamera:
@@ -77,10 +82,14 @@ class MotionEstimator:
         keep = cell_ok[ys, xs] > 0
         self.xs, self.ys = xs[keep], ys[keep]
         self.grid = np.stack([self.xs, self.ys], axis=1).astype(np.float32)
+        self.in_middle = (np.abs(self.xs / width - 0.5) <= config.middle[0] / 2) & (
+            np.abs(self.ys / height - 0.5) <= config.middle[1] / 2
+        )
         self.rng = np.random.default_rng(0)
 
     def __call__(self, previous: GrayFrame, current: GrayFrame) -> FloatArray:
-        """pitch, yaw, roll (deg/s), confidence (0..1), speed (widths/s), divergence (1/s)."""
+        """pitch, yaw, roll (deg/s), confidence (0..1), speed (widths/s), divergence (1/s) and
+        how the middle of the picture moves right and down (deg/s; NaN where it is bare)."""
         result = np.full(FIELDS, np.nan)
         result[CONFIDENCE] = 0.0
         if len(self.grid) < self.config.min_points:
@@ -93,6 +102,10 @@ class MotionEstimator:
         textured = texture[self.ys, self.xs] > self.config.texture
         moved = flow[self.ys, self.xs]
         result[SPEED] = float(np.median(np.hypot(moved[:, 0], moved[:, 1]))) / self.width * self.fps
+        middle = moved[textured & self.in_middle]
+        if len(middle) >= self.config.middle_points:
+            pixels = np.median(middle, axis=0)
+            result[MIDDLE_X : MIDDLE_Y + 1] = np.degrees(pixels / self.camera.focal) * self.fps
         start = self.grid[textured]
         end = start + moved[textured]
         height, width = previous.shape

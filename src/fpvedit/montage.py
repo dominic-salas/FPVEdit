@@ -53,7 +53,7 @@ from fpvedit.highlights import (
     window_sum,
 )
 from fpvedit.measure import Measurements
-from fpvedit.motion import CONFIDENCE
+from fpvedit.motion import CONFIDENCE, MIDDLE_X, MIDDLE_Y
 from fpvedit.osd import Throttle
 from fpvedit.rating import ClipSignals, Quality, rate_shot
 from fpvedit.tricks import (
@@ -315,7 +315,7 @@ def cut_map(
     usable = usable_footage(measurements, selection, selection_config)
     motion = MotionSummary(measurements)
     # Frames whose motion could not be measured (blur in a fast flip) are not calm.
-    rate = np.where(np.isnan(measurements.motion).any(axis=1), np.inf, motion.rate)
+    rate = np.where(np.isnan(measurements.motion[:, :MIDDLE_X]).any(axis=1), np.inf, motion.rate)
     calm = rolling_median(rate, max(1, round(0.3 * fps)))
     # A cut inside a turn, or right next to a fast one, shows a flip cut short.
     fast = rolling_median(rate, max(1, round(0.1 * fps))) >= config.fast_turn_rate
@@ -327,6 +327,7 @@ def cut_map(
         rotation=motion.rotation,
         speed=motion.speed_smooth,
         approach=motion.divergence,
+        middle=measurements.motion[:, MIDDLE_X : MIDDLE_Y + 1],
         confidence=np.nan_to_num(measurements.motion[:, CONFIDENCE]),
         brightness=np.nan_to_num(measurements.brightness),
         crashes=tuple(c.start for c in selection.cuts if c.reason is CutReason.CRASH),

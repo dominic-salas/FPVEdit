@@ -2,6 +2,7 @@
 (`strokes`), the trick dictionary (`dictionary`), the whole-flight decoder (`decode`),
 perches (`perch`), and orbits and figure 8s (`circles`)."""
 
+import math
 from dataclasses import replace
 
 from fpvedit.trickreader.circles import orbits
@@ -12,6 +13,9 @@ from fpvedit.trickreader.track import Track, from_gyro, from_picture
 
 SPINS = ("tornado dive", "yaw spin")  # what a part of a long orbit looks like
 LONGER = 0.75  # ... and it takes at most this share of the orbit's time
+# What an orbit seen in the picture (`Track.held`) may turn like, all of it or a part.
+ROUND = (*SPINS, "roll", "barrel roll", "corkscrew", "trippy spin", "makita flip")
+WITHIN = 0.6  # a trick is a part of the orbit if this share of it is inside
 
 
 def read_track(track: Track) -> Reading:
@@ -25,7 +29,17 @@ def read_track(track: Track) -> Reading:
         inside = [t for t in chain if t.start < end and t.end > start]
         # A slow spin that is only a part of a longer steady circle is that circle; any
         # other turning the chain names already is not an orbit as well.
-        parts = all(t.name in SPINS and t.end - t.start < LONGER * (end - start) for t in inside)
+        if math.isfinite(track.held(start, end)):
+            shared = [min(t.end, end) - max(t.start, start) for t in inside]
+            apart = [
+                t for t, s in zip(inside, shared, strict=True) if s < WITHIN * (t.end - t.start)
+            ]
+            inside = [t for t in inside if t not in apart]
+            parts = all(t.name in ROUND for t in inside)
+        else:
+            parts = all(
+                t.name in SPINS and t.end - t.start < LONGER * (end - start) for t in inside
+            )
         if parts:
             chain = [t for t in chain if t not in inside]
             circled.append(Read(name, start, end, (), 1.0))

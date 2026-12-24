@@ -18,8 +18,13 @@ A quad nosed down and spinning flies a circle too, only a tiny one: how hard the
 pulled inwards and how fast it turned say how wide it was (`Circle.radius`), and that
 tells an orbit round something close from a spin at the ground.
 
-What it circled is not seen, so a steady slide round an empty middle reads the same.
-Without an accelerometer the quad is taken to have held its height.
+Where the picture was measured it settles the matter (`Track.held`): what an orbit goes
+round stays in the middle of the picture while everything behind it swings past, and in a
+spin on the spot the middle swings past with the rest. On two orbits of the Tricktionary
+the middle moved less than a fifth of what the turning alone would have moved it, on its
+spins and dives about half (the flow reads short). Without it, a steady slide round an
+empty middle reads the same as an orbit, and without an accelerometer the quad is taken to
+have held its height.
 """
 
 from __future__ import annotations
@@ -30,7 +35,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from fpvedit.trickreader.track import NOSE_BODY, UP_BODY, Track
+from fpvedit.trickreader.track import NOSE_BODY, UP_BODY, Track, body_from_camera
 
 FloatArray = NDArray[np.float64]
 
@@ -42,6 +47,7 @@ class CircleConfig:
     most_rate: float = 300.0  # ... and at most this: faster is a spin
     bridge_s: float = 1.5  # slowing down for this long is still the same circle
     over: float = -0.35  # cosine from level: tipped well past its side, it flies a trick
+    over_seen: float = -0.7  # ... unless the picture shows it kept looking at one thing
     level_nose: float = 0.3  # a nose nearer the vertical than this has no heading
     orbit_deg: float = 270.0
     orbit_s: float = 2.5
@@ -51,6 +57,9 @@ class CircleConfig:
     facing: float = 45.0  # deg between the nose and the way it flies, at least
     least_lean: float = 12.0  # deg: nearer level it turns on the spot
     falls: float = 1.5  # m/s: coming down faster it is a dive
+    held: float = 0.7  # of the middle's swing taken out: it circled what it looked at
+    held_deg: float = 250.0  # ... and then this far round is an orbit, however quick
+    most_look: float = 15.0  # deg above the horizon: looking up is a reverse orbit
     drag: float = 0.4  # 1/s: speed a quad loses to the air, per m/s (45 deg holds 25 m/s)
 
 
@@ -62,6 +71,8 @@ class Circle:
     facing: float  # deg between the nose and the way it flew; 90 is nose on the middle
     lean: float  # deg from level, on average
     radius: float = math.nan  # m, about how wide the circle was
+    held: float = math.nan  # how much the middle of the picture stayed there (`Track.held`)
+    look: float = 0.0  # deg the camera looked above the horizon, on average
 
 
 def _heading(track: Track, config: CircleConfig) -> tuple[FloatArray, FloatArray, FloatArray]:
@@ -93,8 +104,11 @@ def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
     width = max(1, round(config.smooth_s * hz))
     smooth = np.convolve(rate, np.ones(width) / width, "same")[: len(rate)]
     upright = np.nan_to_num(track.upright, nan=-1.0)
-    broken = (upright < config.over) | (np.abs(smooth) > config.most_rate)
+    over = config.over if track.middle is None else config.over_seen
+    broken = (upright < over) | (np.abs(smooth) > config.most_rate)
     breaks = np.concatenate([[0], np.cumsum(broken)])
+    ahead = body_from_camera(NOSE_BODY, track.uptilt)
+    looked = np.degrees(np.arcsin(np.clip(np.nan_to_num(track.up) @ ahead, -1.0, 1.0)))
     found = []
     for way in (1.0, -1.0):
         going = np.flatnonzero((way * smooth > config.least_rate) & ~broken)
@@ -114,28 +128,43 @@ def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
             pull = pushed * np.hypot(forward[a:b], sideways[a:b])
             turning = math.radians(abs(degrees) / seconds)
             radius = 9.80665 * float(np.nanmean(pull)) / turning**2
-            ahead, inward = float(forward[a:b].mean()), float(way * sideways[a:b].mean())
+            pull_ahead, inward = float(forward[a:b].mean()), float(way * sideways[a:b].mean())
             found.append(
                 Circle(
                     track.seconds(a),
                     track.seconds(b),
                     degrees,
-                    facing_angle(ahead, inward, abs(degrees) / seconds, config.drag),
+                    facing_angle(pull_ahead, inward, abs(degrees) / seconds, config.drag),
                     float(np.degrees(np.arccos(np.clip(upright[a:b], -1.0, 1.0))).mean()),
                     radius,
+                    track.held(track.seconds(a), track.seconds(b)),
+                    float(looked[a:b].mean()),
                 )
             )
     return sorted(found, key=lambda circle: circle.start)
 
 
+def _faced(circle: Circle, config: CircleConfig) -> bool:
+    """Whether the nose was on the middle of the circle: seen in the picture, or from how
+    the quad leaned."""
+    if math.isfinite(circle.held):
+        return circle.held >= config.held and circle.look <= config.most_look
+    return circle.facing >= config.facing and circle.lean >= config.least_lean
+
+
+def _round_something(track: Track, circle: Circle, config: CircleConfig) -> bool:
+    turned, seconds = abs(circle.degrees), circle.end - circle.start
+    if math.isfinite(circle.held):
+        return turned >= config.held_deg
+    falling = track.rise(circle.start, circle.end) < -config.falls * seconds
+    long = turned >= config.orbit_deg and seconds >= config.orbit_s
+    return long and circle.radius >= config.least_radius and not falling
+
+
 def orbits(track: Track, config: CircleConfig | None = None) -> list[tuple[str, float, float]]:
     """(name, start s, end s) of every orbit and figure 8."""
     config = config or CircleConfig()
-    faced = [
-        c
-        for c in circles(track, config)
-        if c.facing >= config.facing and c.lean >= config.least_lean
-    ]
+    faced = [c for c in circles(track, config) if _faced(c, config)]
     found = []
     k = 0
     while k < len(faced):
@@ -149,10 +178,7 @@ def orbits(track: Track, config: CircleConfig | None = None) -> list[tuple[str, 
             found.append(("figure 8", first.start, second.end))
             k += 2
             continue
-        turned, seconds = abs(first.degrees), first.end - first.start
-        long = turned >= config.orbit_deg and seconds >= config.orbit_s
-        falling = track.rise(first.start, first.end) < -config.falls * seconds
-        if long and first.radius >= config.least_radius and not falling:
+        if _round_something(track, first, config):
             found.append(("orbit", first.start, first.end))
         k += 1
     return found

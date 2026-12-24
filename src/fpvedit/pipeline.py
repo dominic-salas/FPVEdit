@@ -595,9 +595,8 @@ def picture_track(
         gravity=known(gravity),
         turned_gravity=known(turned),
         throttle=throttle,
-        closing=signals.approach,
         uptilt=found.uptilt,
-    )
+    ).seeing(cuts.fps, signals.approach, signals.middle)
 
 
 def with_camera_gyro(
@@ -1135,7 +1134,9 @@ def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
     warnings.extend(f"{name}: {note}" for note in notes)
     cuts = cut_map(measured, analysis.selection, job.montage, job.config.selection, throttle)
     if track is not None:
-        cuts = dataclasses.replace(cuts, signals=dataclasses.replace(cuts.signals, track=track))
+        seen = cuts.signals
+        track = track.seeing(cuts.fps, seen.approach, seen.middle)
+        cuts = dataclasses.replace(cuts, signals=dataclasses.replace(seen, track=track))
     moments = find_moments(measured, cuts.usable, job.montage)
     if covered is not None:
         found_turns = gyro.gyro_attitude(cuts.signals.rotation, cuts.fps, covered=covered)
