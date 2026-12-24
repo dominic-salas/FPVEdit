@@ -22,7 +22,10 @@
 | 3 | Review, Export | "No music. The montage is silent." It is not: without music, the recordings' own sound is kept. (With music that ends early, "the last 0:20 are silent" is right, because music replaces that sound.) | Checked: `dark-100/21-review`, `dlg-export`; `review.py:280` against `../render.py:3`, `573` | "No music. You will hear the recordings' own sound." |
 | 4 | Review, Longest lines | Switching tab stops on a black picture. The button still says Pause and the caption still names the last shot of the other tab. | Checked: `dark-100/28-lines`, player not playing; `review.py` `set_montage`, `window.py:1493` | Start playing the new list, as opening the page does. |
 | 5 | FlowFlight | A new pilot has nothing to press. "Find shots in some clips to score your flights" names a button in another module, and scores only appear after that whole job. | Checked: `dark-100/03-flowflight-new` | An Add flights button that analyses and scores here. |
-| 6 | Everywhere, while busy | During finding or exporting, Home, the module tabs, menu items, shortcuts and dropped files do nothing and say nothing. It looks frozen. | Checked for Home and tabs, code for the rest; `window.py:839`, `855`, `1076` | Show those controls as unavailable, with one line saying why. |
+| 6 | Everywhere, while busy | During finding or exporting, Home, the module tabs, Rate and Label do nothing and say nothing. Add clips is worse: it opens the file picker, then ignores what was picked. Dropped files get only the "no drop" pointer. | Checked for Home and tabs, code for the rest; `window.py:839`, `855`, `1075`, `1095` | Show those controls as unavailable, with one line saying why. |
+| 26 | Review | Removing the last shot says "Ctrl+Z brings it back", but the app jumps to Clips, closes the Review step, and Undo only works in Review. The edit is gone until Find shots runs again. | Code; `window.py:1514`, `1549`, `review.py:867` | Stay in Review with an empty timeline, Undo and Add a shot. |
+| 27 | Closing okFPV with AnaHD open | If you press close and then cancel in AnaHD, okFPV remembers the close. Shutting AnaHD later shuts okFPV too. Closing during Find shots does not ask at all. | Code; `window.py:1772` | Forget the close when it was cancelled; ask in both cases. |
+| 28 | Label tricks | With no clips, picking a folder without recordings opens the folder picker again, and again, until Cancel, with no reason given. | Code; `window.py:1114` | Say "No recordings in that folder" and stop. |
 
 ### B. Confusing or buried
 
@@ -31,7 +34,7 @@
 | 7 | FlowFlight, flight card | The video overlay (Save replay, Save score clip) is the module's best output and sits at the bottom of the card, under ten rows. On a card with a warning the last button is cut off, even in a 994-high window. | Checked: `dark-100/32-flowflight`; `pilotpage.py:311` | Move the save buttons under the score. |
 | 8 | Label tricks | Mouse Back does nothing, unlike every other page. | Checked: stayed on the page; `window.py:739` | Add the page to Back and Forward. |
 | 9 | Teaching the app | Three places ask similar questions with different words: Rate shots, Label tricks, and "Right name?" plus stars in Review. Nothing says they feed the same thing. | Checked: `16-rate`, `18-label`, `22-review-shot` | Keep all three, one name for the group ("Teach the app"), same wording. |
-| 10 | Rate and Label with no clips | The Rate button on the empty page asks for a folder; Ctrl+R only says "Add some clips first". Label adds the 12 newest recordings without saying so. | Checked and code; `window.py:1124` | One behaviour for button, menu and shortcut; say what was added. |
+| 10 | Rate and Label with no clips | The Rate button on the empty page asks for a folder; Ctrl+R only says "Add some clips first". Label adds up to 12 of the newest recordings from the last folder without saying so. | Checked and code; `window.py:1124` | One behaviour for button, menu and shortcut; say what was added. |
 | 11 | Names | Inside okFPV: "About FPVEdit", "FPVEdit needs FFmpeg", "Pilot: my scores" and "the Pilot page" for FlowFlight. | Checked: `menu-main`, `dlg-about`, `dlg-settings2`; `window.py:669`, `670`, `review.py:268` | The app is okFPV, the module is FlowFlight. FPVEdit alone keeps its name. |
 | 12 | Menu | "Show my shot ratings" opens a data folder, not ratings. "Show the log file" opens the log's folder. | Code; `window.py:1806` | "Open the data folder", "Open the log folder". |
 | 13 | Notes | Shows raw FFmpeg output and `uv sync --extra ml` to a pilot. | Checked: `dlg-notes` | A plain sentence per clip; details stay in the log. |
@@ -40,6 +43,8 @@
 | 16 | AnaHD | "Opening AnaHD" is a bare title for up to 60 s. If it never opens, the page says "AnaHD stopped", as if it had run. | Checked: `10-anahd-opening`; `anahdpage.py:42`, `424`, `441` | Show the running bar; separate text for "did not open", with the log folder. |
 | 17 | AnaHD | Nothing says a cleaned recording can go back into an edit. | Code | One line on the page and in the docs. |
 | 18 | FlowFlight list | Two real, full-speed recordings were disqualified as possibly "sped up". | Partly checked: seen with the models off, so it may differ in normal use; `../scoring.py:220` | Re-check with the models on before touching the limit. The trick branch changes scoring too. |
+| 29 | Review messages | Messages show only on the overview panel. With a shot open, a rating or name that could not be saved, or a swap that is not possible, looks like a dead button. | Code; `review.py:426`, `1074`, `1098`, `1479` | Show messages where every panel can see them. |
+| 30 | FlowFlight, Tricks | Changing the conditions filter updates the totals and chart but not the tricks below. | Code; `pilotpage.py:363` | Update the tricks too. |
 
 ### C. Small
 

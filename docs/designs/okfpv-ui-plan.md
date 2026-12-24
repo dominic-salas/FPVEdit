@@ -43,32 +43,32 @@ Each step is one commit, in this order. Tests run offscreen, and only the affect
 **Part 1: what hurts**
 
 1. **Make every page fit 1280 x 672** (finding 1). Put the FlowFlight page in a scroll area. Shorten the Review caption with an ellipsis and keep the full text as its tooltip. When the saved or default window is bigger than the screen, open at the screen's size.
-   Files: `pilotpage.py`, `review.py`, `window.py`.
+   Files: `pilotpage.py`, `review.py`, `window.py`. Watch for: the caption holds coloured text, so shorten the words before adding the colour; and the flight list needs a set height, or the page and the list fight over the mouse wheel.
    Done when: a test with long file names and seven flights finds no page needing more than 1280 x 628 (the header takes 44), in okFPV; and the 150% renders show every bottom button.
-2. **Ask before dropping edits** (2). One helper, used by add, drop, reorder, remove, recording type, Find shots again, Remove all clips and New montage. It asks only if the montage was edited since it was made or exported. Buttons: "Keep my montage" and "Start again". Keeping it after a drag puts the order back.
+2. **Stop losing edits** (2, 26, 27). One helper, used by add, drop, reorder, remove, recording type, Find shots again, Remove all clips and New montage. It asks only if the montage was edited since it was made or exported. Buttons: "Keep my montage" and "Start again". Keeping it after a drag puts the order back. An edit in either tab counts, and so does added music. Removing the last shot stays in Review, where Undo works. Closing okFPV asks during Find shots too, and a cancelled close is forgotten.
    Files: `window.py`, `model.py`.
-   Done when: a test for each of the eight actions shows the edits survive "Keep my montage", and an unedited montage is never asked about.
+   Done when: a test for each of the eight actions shows the edits survive "Keep my montage", an unedited montage is never asked about, Undo brings back the last shot, and closing AnaHD after a cancelled close leaves okFPV open.
 3. **Tell the truth about sound** (3, 25). "No music. You will hear the recordings' own sound." If none of the recordings has sound, keep "silent". Fix the small letter in Export.
    Files: `review.py`, `window.py`.
    Done when: tests cover no music with sound, no music without sound, and music that ends early.
-4. **Play when the tab changes** (4).
+4. **Play when the tab changes, and show messages everywhere** (4, 29). Reset the button and caption too, since a tab with no lines has nothing to play. Move the message line above the side panels.
    Files: `review.py`, `window.py`.
-   Done when: after switching either way, a test finds the player playing, the button and caption matching it, and a render shows a picture.
+   Done when: after switching either way, a test finds the player playing, the button and caption matching it, an empty tab says Play, and a message shows with a shot open.
 
 **Part 2: one app**
 
-5. **Add flights in FlowFlight** (5). A main button when empty, a normal one otherwise, plus drop. Clips go to the shared list; each is scored when its analysis ends, using the existing scoring call. The page shows "Reading 2 of 5" while it works, and names any file it could not read. If scoring is turned off in Settings, the page says so and offers to turn it on.
+5. **Add flights in FlowFlight** (5, 30). A main button when empty, a normal one otherwise, plus drop. Clips go to the shared list; each is scored when its analysis ends, using the existing scoring call. The page stays on FlowFlight, and step 2's question protects an edited montage. The Tricks view follows the filter and new flights. The page shows "Reading 2 of 5" while it works, and names any file it could not read. If scoring is turned off in Settings, the page says so and offers to turn it on.
    Files: `pilotpage.py`, `window.py`.
    Done when: a test adds two made-up flights from an empty FlowFlight and both get scores without Find shots; finding shots afterwards does not add them twice.
-6. **Bring the overlay buttons up** (7, 23). Order on the flight card: score, warning, save buttons, then the breakdown. A finished replay or score clip shows the Done page with Open video, Show in folder and Back to FlowFlight.
+6. **Bring the overlay buttons up** (7, 23). Order on the flight card: score, warning, save buttons, then the breakdown. The saved score card picture must not show a gap where the buttons were. A finished replay or score clip shows the Done page with Open video, Show in folder and Back to FlowFlight.
    Files: `pilotpage.py`, `window.py`.
    Done when: a render of a card with a warning shows all its buttons at 150% without scrolling the card, and a test lands on Done after a replay.
-7. **Say why things are unavailable while busy** (6). Grey out Home, the tabs and the menu items that cannot run, with "Finish or cancel the export first" as tooltip and, for a drop or a shortcut, as a line on the work page.
+7. **Say why things are unavailable while busy** (6). Grey out Home, the tabs and the menu items that cannot run, Add clips included, with "Finish or cancel the export first" as tooltip and, for a drop or a shortcut, as a line on the work page.
    Files: `window.py`, `homepage.py`.
    Done when: a test checks each control during finding and exporting, and that all come back after finish, cancel and failure.
-8. **Back, Forward and one way to start** (8, 10). Label tricks joins Back and Forward. Rate shots with no clips behaves the same from button, menu and Ctrl+R: it asks for a folder. Label tricks says "Added your 12 newest recordings".
+8. **Back, Forward and one way to start** (8, 10, 28). Label tricks joins Back and Forward. Rate shots with no clips behaves the same from button, menu and Ctrl+R: it asks for a folder. Label tricks says how many recordings it added. A folder with none says so, and does not ask again by itself.
    Files: `window.py`, `labelpage.py`.
-   Done when: tests cover Back and Forward on Label, and all three ways into Rate.
+   Done when: tests cover Back and Forward on Label, all three ways into Rate, and an empty folder asking only once.
 
 **Part 3: words and small things**
 
@@ -78,7 +78,7 @@ Each step is one commit, in this order. Tests run offscreen, and only the affect
 10. **Plain messages** (13, 19, 20, 22). Notes and clip cards give the reason in one sentence; the FFmpeg text goes to the log only. The recording type on a card can be clicked. Clear my ratings is off when there is nothing to clear.
     Files: `window.py`, `cliplist.py`, `dialogs.py`.
     Done when: a test with an unreadable file finds no path, exit code or `uv sync` in Notes, and finds them in the log.
-11. **AnaHD's waiting and failing** (16, 17). A moving bar while it opens. "AnaHD did not open" with Try again when it never appeared; "AnaHD closed" only when it had. One line saying a cleaned recording can be added to FPVEdit like any other.
+11. **AnaHD's waiting and failing** (16, 17). A moving bar while it opens. "AnaHD did not open" with Try again when it never appeared; "AnaHD closed" only when it had. Keep what AnaHD printed in the log, so the reason can be found. One line saying a cleaned recording can be added to FPVEdit like any other.
     Files: `anahdpage.py`.
     Done when: tests with the stand-in cover opened then closed, and never opened.
 12. **Look at everything once more.** Redraw all pages, read every picture, update the README, changelog and `docs/limitations.md`, and run all the checks.
