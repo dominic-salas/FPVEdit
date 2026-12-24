@@ -2,10 +2,20 @@
 
 ## Unreleased
 
-- **Orbits and figure 8s.** With an action camera's gyro log, circling something with the nose
-  kept on it is now named. The app works out from how the quad leans whether it slid round
-  sideways (an orbit) or flew round nose first (an ordinary banked turn). Two orbits, one each
-  way, are a figure 8.
+- **Orbits and figure 8s.** Circling something with the nose kept on it is now named. The app
+  works out from how the quad leans whether it slid round sideways (an orbit) or flew round
+  nose first (an ordinary banked turn), and from the picture whether one thing stayed in the
+  middle while the rest went by. Two orbits, one each way, are a figure 8.
+- **Goggles and action camera read together.** When a flight was recorded by both and there is
+  no gyro log, the turning comes from whichever camera saw it more clearly at each moment, and
+  both help to settle which way was up. One camera often blurs where the other does not.
+- **The altitude is read from the OSD.** Where the goggles' recording shows it, a split-S or a
+  tornado dive has to lose height to be called one.
+- **Fast turns are measured in full.** A snapped flip or roll used to read well short of what it
+  turned. It is now measured a second time with the picture turned back by the first answer.
+  Recordings are measured again once after this update.
+- **Moonwalks, Vanny rolls, juicy flicks, sick flips and Rubix cubes** are told apart from the
+  flips and rolls they are made of, by the pauses in them and by where the quad ended up.
 - **Which way is up, without a gyro log.** Recordings with no gyro log now get their "up"
   from many more pictures: four a second through the tricks and one a second between them.
   The gravity model takes every picture for an upright one, so one taken upside down came out

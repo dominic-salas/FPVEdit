@@ -59,3 +59,21 @@ def _no_real_anahd(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test starts the AnaHD installed on the machine."""
     if importlib.util.find_spec("PySide6") is not None:
         monkeypatch.setattr("fpvedit.app.anahdpage.find_anahd", lambda *_: None)
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Windows the tests left open go before Python does: taken down by the interpreter in
+    any order, Qt crashed after the last test."""
+    if "PySide6.QtWidgets" not in sys.modules:
+        return
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if not isinstance(app, QApplication):
+        return
+    for widget in app.topLevelWidgets():
+        widget.close()
+        widget.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()

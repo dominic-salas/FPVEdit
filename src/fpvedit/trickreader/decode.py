@@ -115,6 +115,7 @@ class DecodeConfig:
     over_low: float = -0.6
     short_flip: float = 90.0
     roll_pitch: float = 0.38  # share of pitch in a roll: with more it is a flick
+    rolls_pitch: float = 0.55  # ... and in any part of several rolls in a row
     # Two turns of at least ``whole`` degrees with a dip between are two tricks, unless they
     # keep up this share of their peak rate through it. A pilot's two rolls in a row kept 0.41.
     whole: float = 250.0
@@ -406,7 +407,12 @@ def _one_axis(
         return False
     if step.degrees >= 700 and not step.more and group.mean_rate < config.joined * group.peak:
         return sum(m.degrees >= config.whole for m in members) < 2
-    return step.axis != "roll" or not _flicked(step, members, axis, config)
+    if step.axis != "roll":
+        return True
+    # Rolls in a row with a pitch as big as a roll among them are another trick.
+    if step.degrees > 500 and any(abs(m.axis[0]) > config.rolls_pitch for m in members):
+        return False
+    return not _flicked(step, members, axis, config)
 
 
 def _flicked(step: Step, members: Sequence[Stroke], axis: np.ndarray, config: DecodeConfig) -> bool:

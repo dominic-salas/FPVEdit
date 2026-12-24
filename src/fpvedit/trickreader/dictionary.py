@@ -492,7 +492,9 @@ _WRITTEN: tuple[TrickDef, ...] = (
         clean=False,
     ),
     # Rocking back and forth.
-    *_rocking("tic-toc", Step("roll", 95, 55), 1, 6, edge=Step("roll", 60, 35), gap_s=1.5),
+    *_rocking(
+        "tic-toc", Step("roll", 95, 55, min_rate=100), 1, 6, edge=Step("roll", 60, 35), gap_s=1.5
+    ),
     *_rocking("tic-toc", Step("roll", 110, 50, min_rate=130), 4, 8, gap_s=1.5),  # already rocking
     *_rocking("flippy-floppy", Step("roll", 180, 50, min_rate=230), 2, 6, gap_s=0.6),
 )
