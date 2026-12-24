@@ -789,7 +789,8 @@ class ReviewPage(QWidget):
             try:
                 self._music.append(probe_audio(self._tools, Path(name)))
             except FPVEditError as exc:
-                problems.append(str(exc))
+                log.warning("could not add music: %s", exc)
+                problems.append(f"{Path(name).name} cannot be read as music")
         self._say("; ".join(problems) if problems else "")
         self._music_changed(len(self._music) - 1)
 

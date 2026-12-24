@@ -1096,3 +1096,164 @@ def test_the_shot_panel_is_no_wider_than_its_place(
     inside = area.widget()
     assert inside is not None
     assert inside.minimumSizeHint().width() <= area.viewport().width()
+
+
+# ----- step 10: plain messages -----
+
+
+@pytest.mark.parametrize(
+    ("note", "said"),
+    [
+        (
+            "a b.mp4: a b.mp4 is not a readable video file. ffprobe a b.mp4 failed "
+            "(exit code 1):\n[mov] moov atom not found\nD:\\clips\\a b.mp4: Invalid data",
+            "a b.mp4: it cannot be read as a video.",
+        ),
+        ("a.ts: could not be analysed (ffmpeg a.ts failed (exit code 8):\nx)", "a.ts: "),
+        ("a.ts has a variable frame rate and was left out; convert it first", "a.ts: "),
+        ("a.ts: nothing usable (no frames to analyse)", "a.ts: "),
+        ("the gravity model is not installed (uv sync --extra ml), so trick names come", ""),
+        ("the image model is not installed (uv sync --extra ml), so the ratings do", ""),
+        ("the image model could not run: C:\\Users\\me\\x.pt is missing", ""),
+        ("the tricks' turns could not be measured: ffmpeg a failed (exit code 1):\nx", ""),
+        ("rendering failed (exit code 1):\nC:\\x\\y.mp4: No space left on device", ""),
+    ],
+)
+def test_a_reason_is_one_plain_sentence(note: str, said: str) -> None:
+    from fpvedit.app.plain import plain
+
+    text = plain(note)
+    assert text.startswith(said) and text.endswith(".")
+    assert "\n" not in text and ". " not in text.removeprefix(said)
+    for technical in ("exit code", "uv sync", "ffmpeg", "ffprobe", ":\\", "model"):
+        assert technical not in text
+
+
+def test_a_plain_note_stays_as_it_is() -> None:
+    from fpvedit.app.plain import plain
+
+    note = "a.ts is shown from b.mp4, filmed on the same flight (+0.40 s)"
+    assert plain(note) == note
+
+
+def test_an_unreadable_recording_is_explained_plainly_and_logged(
+    make_window: Callable[..., Any],
+    plan: MontagePlan,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from fpvedit.app.cliplist import REASON
+    from fpvedit.pipeline import ClipResult
+
+    caplog.set_level("INFO", logger="fpvedit")
+    monkeypatch.setattr("fpvedit.scenery.available", lambda: False)
+    bad = tmp_path / "Copy of 0021.mp4"
+    bad.write_bytes(b"not a video")
+    window = make_window()
+    window.add_paths([*(info.path for info in plan.infos), bad])
+    wait(lambda: window._unreadable and len(window._infos) == len(plan.infos))
+    _analysed(window, plan, *range(len(plan.infos)))
+    state = window._analysis.state(plan.infos[0].path)
+    found = tuple(shot for shot in plan.candidates if shot.clip == 0)
+    state.result = ClipResult(0, plan.clips[0], found, ())
+    window._find_shots()
+    wait(lambda: window._plan is not None and not window._busy())
+
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: shown.append(args[2]))
+    window._show_notes()
+    assert "Copy of 0021.mp4: it cannot be read as a video." in shown[0]
+    card = window._clip_items(bad)[0]
+    assert card.data(REASON) == "It cannot be read as a video"
+    for text in (shown[0], card.data(REASON), card.toolTip().replace(str(bad), "")):
+        for technical in ("exit code", "uv sync", "ffprobe", str(tmp_path)):
+            assert technical not in text
+    assert "exit code" in caplog.text and "uv sync" in caplog.text
+
+
+def test_a_clip_with_nothing_usable_says_why_on_its_card(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    from fpvedit.app.cliplist import REASON
+    from fpvedit.pipeline import ClipResult
+
+    window = make_window()
+    info = plan.infos[0]
+    window.add_paths([info.path])
+    wait(lambda: window._infos)
+    _analysed(window, plan, 0)
+    state = window._analysis.state(info.path)
+    state.result = ClipResult(0, None, (), (f"{info.path.name}: nothing usable (x y)",))
+    window._analysis_changed()
+    assert window._clip_items(info.path)[0].data(REASON) == "No flying worth keeping was found"
+
+
+def test_a_failed_export_is_explained_plainly(
+    make_window: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: shown.append(args[2]))
+    make_window()._failed("rendering failed (exit code 1):\nC:\\x\\y.mp4: No space left")
+    assert "exit code" not in shown[0] and "Open the log folder" in shown[0]
+
+
+def test_the_recording_type_on_a_card_can_be_clicked(
+    make_window: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QListWidgetItem
+
+    from fpvedit.app.cliplist import DETAILS, FOUND, PATH, SOURCE, ClipList
+
+    make_window()  # the app and its theme
+    opened: list[str] = []
+    monkeypatch.setattr(
+        ClipList, "_choose_source", lambda _self, item, _at: opened.append(item.data(PATH))
+    )
+    clips = ClipList()
+    clips.resize(900, 300)
+    item = QListWidgetItem()
+    for role, value in ((PATH, "a.mp4"), (DETAILS, "2:46   60 fps"), (SOURCE, "Analog")):
+        item.setData(role, value)
+    clips.addItem(item)
+    clips.show()
+    place = clips.source_rect(item)
+    assert place.isNull()  # not analysed yet: nothing to choose
+    item.setData(FOUND, "Analog")
+    place = clips.source_rect(item)
+    left = Qt.MouseButton.LeftButton
+    QTest.mouseClick(clips.viewport(), left, pos=place.center())
+    assert opened == ["a.mp4"]
+    QTest.mouseClick(clips.viewport(), left, pos=place.topLeft() - QPoint(40, 0))
+    assert opened == ["a.mp4"]
+
+
+def test_clear_my_ratings_is_off_when_there_are_none(
+    make_window: Callable[..., Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from fpvedit.app.dialogs import SettingsDialog
+
+    window = make_window()
+    ratings = window._review.ratings
+    ratings.clear()
+    assert not SettingsDialog(window._settings, None, window, ratings)._forget.isEnabled()
+
+    class Some:
+        count, edit_count = 3, 0
+
+        def clear(self) -> None:
+            self.count = 0
+
+    dialog = SettingsDialog(window._settings, None, window, Some())  # type: ignore[arg-type]
+    assert dialog._forget.isEnabled()
+    monkeypatch.setattr(QMessageBox, "question", lambda *_, **__: QMessageBox.StandardButton.Yes)
+    dialog._forget.click()
+    assert not dialog._forget.isEnabled()

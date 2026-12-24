@@ -61,6 +61,7 @@ from fpvedit.app.cliplist import (
     FOUND,
     PATH,
     PROBLEM,
+    REASON,
     SHARE,
     SOURCE,
     STATUS,
@@ -86,6 +87,7 @@ from fpvedit.app.logs import start_logging
 from fpvedit.app.look import BRAND, DotTitle, StatusDot, app_icon, icon_pixmap
 from fpvedit.app.model import FlightImport, ShotList, lines_montage
 from fpvedit.app.pilotpage import PilotPage
+from fpvedit.app.plain import plain, reason
 from fpvedit.app.ratepage import RatePage
 from fpvedit.app.review import ReviewPage, describe_music
 from fpvedit.app.settings import AppSettings
@@ -1240,11 +1242,8 @@ class MainWindow(QMainWindow):
 
     def _clip_unreadable(self, path: object, why: str) -> None:
         if isinstance(path, Path):
+            log.warning("could not read %s: %s", path, why)
             self._unreadable[clip_key(path)] = why
-            for item in self._clip_items(path):
-                item.setData(DETAILS, "Not a readable recording")
-                item.setData(BASE_TIP, f"{path}\n{why}")
-                item.setToolTip(f"{path}\n{why}")
         self._analysis_changed()
 
     def _clip_thumbnail(self, path: object, png: bytes) -> None:
@@ -1276,6 +1275,21 @@ class MainWindow(QMainWindow):
             return "Queued", None, False
         return f"Analysing {state.share:.0%}", state.share, False
 
+    def _clip_problem(self, path: Path) -> str | None:
+        """Why a clip gives nothing, for the second line of its card."""
+        key = clip_key(path)
+        state = self._analysis.state(key)
+        if key in self._unreadable:
+            why = reason(self._unreadable[key]) or "it cannot be read"
+        elif state is not None and state.error is not None:
+            why = "it could not be analysed"
+        elif state is not None and state.result is not None and state.result.clip is None:
+            found = (reason(note) for note in state.result.warnings)
+            why = next((said for said in found if said), "no flying worth keeping was found")
+        else:
+            return None
+        return why[0].upper() + why[1:]
+
     def _refresh_clips(self) -> None:
         """Update every clip card and the summary under the list."""
         ready = 0
@@ -1287,6 +1301,7 @@ class MainWindow(QMainWindow):
             item.setData(STATUS, text)
             item.setData(SHARE, share)
             item.setData(PROBLEM, problem)
+            item.setData(REASON, self._clip_problem(path))
             state = self._analysis.state(path)
             self._show_source(item, path)
             ready += state is not None and state.finished
@@ -1542,6 +1557,8 @@ class MainWindow(QMainWindow):
         item.setData(FOUND, found.kind.label if found is not None else None)
         item.setData(CHOICE, self._analysis.choice(path))
         tip = str(item.data(BASE_TIP) or path)
+        if item.data(REASON) and item.data(REASON) not in tip:
+            tip = f"{tip}\n{item.data(REASON)}"
         if source is not None:
             tip = f"{tip}\n{source.kind.label}: {source.reason}"
         item.setToolTip(tip)
@@ -1571,7 +1588,7 @@ class MainWindow(QMainWindow):
                 target.addItem(QListWidgetItem())
         for i in range(self._clips.count()):
             source, mirror = self._clips.item(i), target.item(i)
-            for role in (PATH, DETAILS, STATUS, SHARE, PROBLEM, THUMB):
+            for role in (PATH, DETAILS, STATUS, SHARE, PROBLEM, THUMB, REASON):
                 mirror.setData(role, source.data(role))
         rows = min(max(1, target.count()), 9)  # taller lists scroll
         target.setFixedHeight(rows * target.card.height + 4)
@@ -1582,19 +1599,21 @@ class MainWindow(QMainWindow):
         shots = {index: sum(1 for s in plan.shots if s.clip == index) for index in used}
         self._clip_notes.clear()
         for index, info in enumerate(plan.infos):
-            notes = [n for n in plan.warnings if n.startswith(info.path.name)]
-            if index in used:
-                usable = clock_short(used[index].analysed_duration)
-                note = f"{usable} flying   {plural(shots[index], 'shot')}"
-            else:
-                note = "Nothing usable"
-            self._clip_notes[clip_key(info.path)] = note
+            if index not in used:
+                continue  # its card says why
+            notes = [plain(n) for n in plan.warnings if n.startswith(info.path.name)]
+            usable = clock_short(used[index].analysed_duration)
+            self._clip_notes[clip_key(info.path)] = (
+                f"{usable} flying   {plural(shots[index], 'shot')}"
+            )
             for item in self._clip_items(info.path):
                 item.setData(BASE_TIP, "\n".join([str(info.path), *notes]))
         self._refresh_clips()
 
     def _set_notes(self, notes: Sequence[str]) -> None:
-        self._notes = tuple(notes)
+        for note in notes:
+            log.info("note: %s", note)
+        self._notes = tuple(dict.fromkeys(plain(note) for note in notes))
         self._notes_button.setText(f"Notes ({len(self._notes)})")
         self._notes_button.setVisible(bool(self._notes))
 
@@ -1786,9 +1805,7 @@ class MainWindow(QMainWindow):
             self._show_page(self.REVIEW)
         else:
             self._show_page(self.CLIPS)
-            self._say_on_clips(
-                "No flip, spin or close pass was found in these clips.", result.warnings
-            )
+            self._say_on_clips("No flip, spin or close pass was found in these clips.", self._notes)
 
     # ----- shots -----
 
@@ -2069,6 +2086,8 @@ class MainWindow(QMainWindow):
     def _failed(self, message: str) -> None:
         self._show_page(self._task_page)
         if message != "Cancelled.":
+            if "exit code" in message:  # FFmpeg's own words, which are in the log
+                message = "The video could not be made. Menu, Open the log folder has the details."
             QMessageBox.warning(self, "Something went wrong", message)
 
     def _task_finished(self) -> None:

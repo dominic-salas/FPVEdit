@@ -114,12 +114,11 @@ class SettingsDialog(QDialog):
         form.addRow("My ratings", self._learn)
         form.addRow("Leave out shots", self._min_stars)
         self._ratings_label = QLabel()
-        forget = QPushButton("Clear my ratings…")
-        forget.clicked.connect(self._clear_ratings)
-        forget.setEnabled(ratings is not None)
+        self._forget = QPushButton("Clear my ratings…")
+        self._forget.clicked.connect(self._clear_ratings)
         ratings_row = QHBoxLayout()
         ratings_row.addWidget(self._ratings_label, 1)
-        ratings_row.addWidget(forget)
+        ratings_row.addWidget(self._forget)
         self._show_ratings()
         form.addRow("Saved ratings", ratings_row)
         form.addRow("Save montages in", folder_row)
@@ -153,6 +152,7 @@ class SettingsDialog(QDialog):
             f"{count} shot{'s' if count != 1 else ''} rated, {edits} learned from your edits "
             "(kept on this computer only)"
         )
+        self._forget.setEnabled(bool(count or edits))
 
     def _clear_ratings(self) -> None:
         if self._ratings is None:
