@@ -100,7 +100,8 @@ from fpvedit.render import (
 from fpvedit.source import AUTO, Source, SourceKind
 from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
-from fpvedit.trickreader.track import GravityReading, Track, from_picture
+from fpvedit.trickreader.cameras import View, together
+from fpvedit.trickreader.track import GravityReading, Track
 from fpvedit.tricks import (
     PATTERNS,
     SPIN_PARTS,
@@ -563,15 +564,15 @@ def combine_clips(
 PAIRED = "paired gyro"  # `Attitude.source` of goggle turns taken from the camera's gyro
 
 
-def picture_track(
+def picture_view(
     cuts: CutMap,
     gravity: Mapping[float, tuple[Any, float] | None],
     turned: Mapping[float, tuple[Any, float] | None],
     found: attitude.Attitude,
-) -> Track:
-    """The quad's attitude through a recording without a gyro log, from the flow's
+) -> View:
+    """What a recording without a gyro log tells of the quad's attitude: the flow's
     turning, GeoCalib's gravity readings (``turned``: from the picture turned a quarter)
-    and the OSD throttle (`trickreader.track`)."""
+    and the OSD throttle."""
     signals = cuts.signals
     count = len(signals.rotation)
     throttle = None
@@ -588,15 +589,36 @@ def picture_track(
             for up, uncertainty in [reading]
         ]
 
-    return from_picture(
+    return View(
         signals.rotation,
         cuts.fps,
-        confidence=signals.confidence,
+        signals.confidence,
         gravity=known(gravity),
         turned_gravity=known(turned),
         throttle=throttle,
         uptilt=found.uptilt,
-    ).seeing(cuts.fps, signals.approach, signals.middle)
+    )
+
+
+def picture_tracks(
+    views: Mapping[int, View], cuts: Mapping[int, CutMap], pairs: Sequence[Pair]
+) -> dict[int, Track]:
+    """The quad's attitude through each recording without a gyro log, by clip index
+    (`trickreader.track`). Two recordings of one flight are read together."""
+    both = dict(views)
+    for pair in pairs:
+        goggle, camera = views.get(pair.goggle), views.get(pair.camera)
+        if goggle is None or camera is None:
+            continue
+        shift = pair.alignment.offset  # camera time = goggle time + shift
+        both[pair.goggle] = together(goggle, camera, shift) or goggle
+        both[pair.camera] = together(camera, goggle, -shift) or camera
+    return {
+        index: view.track().seeing(
+            cuts[index].fps, cuts[index].signals.approach, cuts[index].signals.middle
+        )
+        for index, view in both.items()
+    }
 
 
 def with_camera_gyro(
@@ -928,6 +950,7 @@ def measure_turns(
     readings, rest = read[: len(wanted)], iter(read[len(wanted) :])
     through_all = {index: [next(rest) for _ in grid] for index, grid in grids.items()}
     measured: dict[int, CutMap] = {}
+    views: dict[int, View] = {}
     for (clip, cuts), gravity in zip(clips, readings, strict=True):
         logged = cuts.signals.attitude
         if logged is not None and logged.source == "gyro":
@@ -946,9 +969,11 @@ def measure_turns(
         signals = dataclasses.replace(cuts.signals, attitude=found)
         if signals.track is None:
             plain, between, turned = through_all[clip.index]
-            track = picture_track(cuts, {**gravity, **plain, **between}, turned, found)
-            signals = dataclasses.replace(signals, track=track)
+            views[clip.index] = picture_view(cuts, {**gravity, **plain, **between}, turned, found)
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
+    for index, track in picture_tracks(views, measured, plan.pairs).items():
+        signals = dataclasses.replace(measured[index].signals, track=track)
+        measured[index] = dataclasses.replace(measured[index], signals=signals)
 
     def named(moment: Moment, found: attitude.Attitude, clip: int) -> Moment:
         inside = next(

@@ -8,6 +8,10 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from fpvedit.montage import CutMap
+from fpvedit.pairing import Alignment, Pair
+from fpvedit.pipeline import picture_tracks
+from fpvedit.rating import ClipSignals
 from fpvedit.trickreader import simulate
 from fpvedit.trickreader.cameras import View, mount, together
 from fpvedit.trickreader.track import FLOW_READS, body_from_camera
@@ -94,3 +98,33 @@ def test_recordings_that_share_no_turning_are_not_joined() -> None:
     still = replace(other, rotation=np.zeros_like(other.rotation))
     assert together(own, still, -LATE) is None
     assert math.isfinite(own.uptilt)
+
+
+def test_paired_recordings_share_what_they_saw_and_others_stay_alone() -> None:
+    _, own, other = _views(6)
+    goggles = replace(own, throttle=np.full(len(own.rotation), 40.0))
+    views = {0: goggles, 1: other, 2: own}
+    cuts = {index: _cuts(view) for index, view in views.items()}
+    pair = Pair(0, 1, Alignment(-LATE, 0.9, 0.5))  # camera time = goggle time - LATE
+    tracks = picture_tracks(views, cuts, [pair, Pair(2, 9, Alignment(0.0, 0.9, 0.5))])
+    alone = picture_tracks(views, cuts, [])
+    assert set(tracks) == {0, 1, 2}
+    assert np.isnan(alone[1].push).all() and not np.isnan(tracks[1].push).all()
+    for index in (0, 1):
+        assert not np.array_equal(tracks[index].rates, alone[index].rates)
+    assert np.array_equal(tracks[2].rates, alone[2].rates)
+
+
+def _cuts(view: View) -> CutMap:
+    count = len(view.rotation)
+    signals = ClipSignals(
+        fps=view.fps,
+        rate=np.linalg.norm(view.rotation, axis=1),
+        rotation=view.rotation,
+        speed=np.full(count, 0.5),
+        approach=np.zeros(count),
+        confidence=view.confidence,
+        brightness=np.full(count, 0.5),
+        crashes=(),
+    )
+    return CutMap(np.ones(count, bool), np.zeros(count), np.zeros(count, bool), signals)
