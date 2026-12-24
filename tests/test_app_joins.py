@@ -483,3 +483,69 @@ def test_without_music_the_recordings_are_heard_or_nothing(
     window._review.refresh()
     assert window._review._music_fit.text().startswith("Music ends at 0:01.0; the last ")
     assert _exported_fit(window, monkeypatch) == window._review._music_fit.text().split(" (")[0]
+
+
+# ----- step 4: the player and the messages follow the page -----
+
+
+def _matches_player(review: Any) -> bool:
+    playing = review._video.playing
+    return bool(playing == ("Pause" in review._play.text()) and (playing or not review._now.text()))
+
+
+def test_changing_the_tab_plays_the_other_montage(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = reviewing(make_window(), plan)
+    review = window._review
+    wait(lambda: review._now.text())
+    for lines in (True, False):
+        window._choose_mode(lines)
+        assert review._video.playing and _matches_player(review)
+        wait(
+            lambda: review._now.text().startswith("Now&nbsp;1") or "Now 1 of" in review._now.text()
+        )
+        assert review._selected is None and "Now 1 of" in review._now.toolTip()
+
+
+def test_a_tab_with_nothing_in_it_says_play(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    import dataclasses
+
+    window = make_window()
+    without = dataclasses.replace(
+        plan, clips=tuple(dataclasses.replace(clip, lines=()) for clip in plan.clips)
+    )
+    window._plan_ready(without)
+    window._choose_mode(True)
+    assert window._current_shots() == ()
+    assert not window._review._video.playing and "Play" in window._review._play.text()
+    assert window._review._now.text() == ""
+    window._choose_mode(False)
+    assert window._review._video.playing
+    assert window._review._message.text() == ""  # it was about the other tab
+
+
+def test_a_message_is_seen_with_a_shot_open(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = reviewing(make_window(), plan)
+    window.show()
+    review = window._review
+    review._picked(0, 0.1)
+    review._say("Could not save your rating: the disk is full")
+    assert review._side.currentIndex() == 1
+    assert review._message.isVisible()
+    review._say("")
+    assert not review._message.isVisible()
+
+
+def test_removing_the_last_shot_stops_the_player(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = reviewing(make_window(), plan)
+    for _ in plan.shots:
+        window._review._selected = 0
+        window._review.remove_selected()
+    assert not window._review._video.playing and _matches_player(window._review)

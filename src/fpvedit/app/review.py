@@ -381,13 +381,22 @@ class ReviewPage(QWidget):
         self._side.addWidget(scrolling(self._build_editor()))
         self._side.addWidget(self._build_chooser())
         self._side.addWidget(self._build_finder())
-        self._side.setFixedWidth(SIDE_WIDTH)
+        self._message = label()  # above whichever panel is open
+        self._message.setWordWrap(True)
+        self._message.hide()
+        side = QWidget()
+        side.setFixedWidth(SIDE_WIDTH)
+        side_column = QVBoxLayout(side)
+        side_column.setContentsMargins(0, 0, 0, 0)
+        side_column.setSpacing(12)
+        side_column.addWidget(self._message)
+        side_column.addWidget(self._side, 1)
 
         body = QHBoxLayout()
         self._body = body
         body.setSpacing(28)
         body.addWidget(stage, 1)
-        body.addWidget(self._side)
+        body.addWidget(side)
 
         self._heading_summary = label(role="muted")
         self._heading_summary.setWordWrap(True)
@@ -425,8 +434,6 @@ class ReviewPage(QWidget):
 
     def _build_overview(self) -> QWidget:
         self._overview_total = label(role="hero")
-        self._message = label()
-        self._message.setWordWrap(True)
         self._music_list = QListWidget()
         self._music_list.currentRowChanged.connect(lambda _: self._refresh_music_buttons())
         self._music_fit = label()
@@ -466,8 +473,6 @@ class ReviewPage(QWidget):
         column.addWidget(self._music_list)
         column.addWidget(self._music_fit)
         column.addLayout(music_buttons)
-        column.addSpacing(18)
-        column.addWidget(self._message)
         column.addStretch(1)
         return panel
 
@@ -667,6 +672,8 @@ class ReviewPage(QWidget):
         self._choosing = None
         self._side.setCurrentIndex(0)
         self._video.clear_picture()
+        self._say("")  # it was about the montage before
+        self._nothing_plays()
         self.refresh()
 
     @property
@@ -1108,6 +1115,7 @@ class ReviewPage(QWidget):
 
     def _say(self, text: str) -> None:
         self._message.setText(text)
+        self._message.setVisible(bool(text))
 
     # ----- thumbnails -----
 
@@ -1177,6 +1185,11 @@ class ReviewPage(QWidget):
             self._play_montage(start)
         else:
             self._loop_selected()
+
+    def _nothing_plays(self) -> None:
+        """The button and the caption of an empty player."""
+        self._now.show_words("")
+        self._show_play_state()
 
     def _show_play_state(self) -> None:
         playing = self._video.playing
@@ -1289,6 +1302,7 @@ class ReviewPage(QWidget):
             self._pause_all()
             self._video.clear_picture()
             self._position = 0.0
+            self._nothing_plays()
             self.refresh()
             return
         if self._mode == "shot" and self._selected is not None:

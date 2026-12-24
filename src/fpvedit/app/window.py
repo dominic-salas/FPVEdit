@@ -1593,6 +1593,7 @@ class MainWindow(QMainWindow):
         else:
             self._review.set_montage(self._plan.infos, self._shots, self._last_summary)
         self._refresh()
+        self._review.activate()
 
     def _refresh(self) -> None:
         """Bring every screen up to date."""
