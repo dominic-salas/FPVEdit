@@ -104,6 +104,7 @@ from fpvedit.pipeline import (
     render_montage,
     render_replay,
     render_score_clip,
+    shown_from_camera,
 )
 from fpvedit.render import (
     NVENC,
@@ -605,6 +606,7 @@ class MainWindow(QMainWindow):
         self._review = ReviewPage(self._tools, self._settings, ratings_file=mine)
         self._review.changed.connect(self._review_changed)
         self._review.modeChosen.connect(self._choose_mode)
+        self._review.has_sound = self._has_sound
 
         self._notes_button = button("", self._show_notes)
         self._notes_button.setProperty("flat", True)
@@ -1655,6 +1657,13 @@ class MainWindow(QMainWindow):
         except FPVEditError:
             return None
 
+    def _has_sound(self, shots: Sequence[Shot]) -> bool:
+        """Whether any of the recordings ``shots`` are rendered from has sound."""
+        if self._plan is None:
+            return False
+        shown = shown_from_camera(self._plan.clips, shots, self._plan.pairs)
+        return any(self._plan.infos[shot.clip].audio is not None for shot in shown)
+
     def _refresh_output(self) -> None:
         output = self._output or self._default_output()
         text = f"Saves to  {output}" if output else ""
@@ -1673,7 +1682,7 @@ class MainWindow(QMainWindow):
             return
         music = self._review.music
         total = sum(shot.duration for shot in self._shots.shots)
-        fit = describe_music(music, total).capitalize()
+        fit = describe_music(music, total, self._has_sound(self._shots.shots))
         default.parent.mkdir(parents=True, exist_ok=True)  # the Videos\FPVEdit folder
         dialog = ExportDialog(
             default,

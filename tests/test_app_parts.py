@@ -446,7 +446,7 @@ def test_the_shot_panel_asks_right_name_and_shows_the_answer(tmp_path: Path) -> 
     from fpvedit.rating import Quality
 
     QApplication.instance() or QApplication([])
-    info = type("Info", (), {"path": tmp_path / "a.ts", "duration": 60.0})()
+    info = type("Info", (), {"path": tmp_path / "a.ts", "duration": 60.0, "audio": None})()
     quality = Quality(0.8, 0.8, 0.8, 0.8, ("test",))
     flip = Moment(5.0, MomentKind.FLIP, 3.0, "back flip")
     shot = Shot(0, 2.0, 12.0, 3.0, (flip,), quality)
@@ -576,7 +576,7 @@ def lines_page(tmp_path: Path):  # type: ignore[no-untyped-def]
     from fpvedit.pipeline import lines_as_shots
 
     QApplication.instance() or QApplication([])
-    info = type("Info", (), {"path": tmp_path / "a.ts", "duration": 60.0})()
+    info = type("Info", (), {"path": tmp_path / "a.ts", "duration": 60.0, "audio": None})()
     moments = tuple(Moment(t, MomentKind.FLIP, 3.0, "roll") for t in (6.0, 9.0, 12.0))
     crash = Line(0, 4.0, 20.0, 3, 12.0, LineEnd.CRASH, moments)
     landed = Line(0, 30.0, 44.0, 0, 9.0, LineEnd.LANDED)

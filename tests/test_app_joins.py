@@ -435,3 +435,51 @@ def test_a_cancelled_close_is_forgotten(
     window._anahd_stopped()
     assert closed == [True]
     monkeypatch.undo()
+
+
+# ----- step 3: what the montage will sound like -----
+
+
+def _exported_fit(window: Any, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The line about music in the export window, which is cancelled."""
+    fits: list[str] = []
+
+    class Cancelled:
+        choice = None
+
+        def __init__(self, _path: Path, _settings: object, fit: str, *_: object, **__: object):
+            fits.append(fit)
+
+        def exec(self) -> int:
+            return 0
+
+    monkeypatch.setattr("fpvedit.app.window.ExportDialog", Cancelled)
+    window._start_render()
+    return fits[0]
+
+
+def test_without_music_the_recordings_are_heard_or_nothing(
+    make_window: Callable[..., Any],
+    plan: MontagePlan,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import dataclasses
+
+    from fpvedit.media import AudioFile, AudioStream
+
+    window = make_window()
+    window._settings.output_folder = tmp_path / "out"
+    heard = "No music. You will hear the recordings' own sound."
+    silent = "No music. The montage is silent."
+    track = AudioStream(1, "aac", 48000, 2)
+    for audio, said in ((track, heard), (None, silent)):
+        infos = tuple(dataclasses.replace(info, audio=audio) for info in plan.infos)
+        clips = tuple(dataclasses.replace(c, info=infos[c.index]) for c in plan.clips)
+        window._plan_ready(dataclasses.replace(plan, infos=infos, clips=clips))
+        assert window._review._music_fit.text() == said
+        assert _exported_fit(window, monkeypatch) == said
+    window._review._music.append(AudioFile(Path("a.mp3"), 1.0))
+    window._review.refresh()
+    assert window._review._music_fit.text().startswith("Music ends at 0:01.0; the last ")
+    assert _exported_fit(window, monkeypatch) == window._review._music_fit.text().split(" (")[0]

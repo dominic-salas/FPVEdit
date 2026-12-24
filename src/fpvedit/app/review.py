@@ -274,10 +274,12 @@ class FullScreen(QWidget):
         super().closeEvent(event)
 
 
-def describe_music(tracks: Sequence[AudioFile], montage: float) -> str:
-    """How the music fits the montage, in one line."""
+def describe_music(tracks: Sequence[AudioFile], montage: float, sound: bool) -> str:
+    """How the music fits the montage, in one line; without music the recordings are heard,
+    if any of them has ``sound``."""
     if not tracks:
-        return "No music. The montage is silent."
+        heard = "You will hear the recordings' own sound." if sound else "The montage is silent."
+        return f"No music. {heard}"
     music = sum(track.duration for track in tracks)
     if music > montage + 0.05:
         return f"{timecode(music)} of music, cut and faded out at {timecode(montage)}"
@@ -323,6 +325,8 @@ class ReviewPage(QWidget):
         self._loader = ThumbnailLoader(tools, self)
         self._loader.ready.connect(self._thumbnail_ready)
         self._loader.start()
+        # Whether these shots have sound; the window knows which are shown from a camera file.
+        self.has_sound: Callable[[Sequence[Shot]], bool] = self._recorded_sound
         self._build(tools)
 
     # ----- layout -----
@@ -808,7 +812,7 @@ class ReviewPage(QWidget):
         self._music_list.setFixedHeight(min(len(self._music), 5) * 34 + 6)
         if self._music:
             self._music_list.setCurrentRow(min(max(keep, 0), len(self._music) - 1))
-        fit = describe_music(self._music, self._total())
+        fit = describe_music(self._music, self._total(), self.has_sound(self._current()))
         if self._music and self._music_preview.ffplay is None:
             fit += " (not heard in this preview: ffplay was not found)"
         self._music_fit.setText(fit)
@@ -885,6 +889,9 @@ class ReviewPage(QWidget):
 
     def _total(self) -> float:
         return sum(shot.duration for shot in self._current())
+
+    def _recorded_sound(self, shots: Sequence[Shot]) -> bool:
+        return any(self._info(shot).audio is not None for shot in shots)
 
     def _info(self, shot: Shot) -> MediaInfo:
         return self._infos[shot.clip]
