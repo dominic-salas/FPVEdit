@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 from fpvedit.app.homepage import FLOWFLIGHT
 from fpvedit.app.theme import DARK, Palette
 from fpvedit.app.trickspage import TricksPanel
-from fpvedit.app.widgets import button, plural, scrolling
+from fpvedit.app.widgets import button, plural, restyle, scrolling
 from fpvedit.badges import challenge_done, earned, recap, weekly_challenge
 from fpvedit.combo import shorten_chain
 from fpvedit.history import (
@@ -184,6 +184,9 @@ class PilotPage(QWidget):
     """``back`` when the user leaves."""
 
     back = Signal()
+    add_flights = Signal()
+    add_folder = Signal()
+    turn_on = Signal()  # score flights again (Settings turned it off)
     replay = Signal(object)  # a Flight whose replay the user wants made
     score_clip = Signal(object)  # a Flight whose best combo the user wants as a clip
 
@@ -208,12 +211,25 @@ class PilotPage(QWidget):
         top = QHBoxLayout()
         if show_back:
             top.addWidget(button("←  Clips", self.back.emit))
+        self._add = button("Add flights", self.add_flights.emit)
+        self._add.setToolTip("Score recordings here. FPVEdit lists them too.")
+        top.addWidget(self._add)
+        top.addWidget(button("Add a folder", self.add_folder.emit))
         top.addStretch(1)
         self._tricks_button = QPushButton("Tricks")
         self._tricks_button.setToolTip("Every trick the app names, with your best one of each")
         self._tricks_button.clicked.connect(self._toggle_tricks)
         top.addWidget(self._tricks_button)
         top.addWidget(self._filter)
+
+        self._status = _label("", "muted")  # what is being read, or could not be
+        self._status.setWordWrap(True)
+        self._turn_on = button("Turn scoring on", self.turn_on.emit)
+        status = QHBoxLayout()
+        status.setSpacing(12)
+        status.addWidget(self._status, 1)
+        status.addWidget(self._turn_on)
+        self.show_status("", scoring=True)
 
         stats = QHBoxLayout()
         stats.setSpacing(32)
@@ -350,6 +366,7 @@ class PilotPage(QWidget):
         layout.setContentsMargins(24, 16, 24, 16)
         layout.setSpacing(12)
         layout.addLayout(top)
+        layout.addLayout(status)
         layout.addLayout(stats)
         layout.addWidget(self._recap)
         layout.addWidget(self._badges)
@@ -369,6 +386,14 @@ class PilotPage(QWidget):
         else:
             self._tricks.show_flights(self._shown)
 
+    def show_status(self, text: str, *, scoring: bool) -> None:
+        """What is being read or could not be; with ``scoring`` off, that and a way back."""
+        if not scoring:
+            text = "Scoring is turned off in Settings, so new flights get no score."
+        self._status.setText(text)
+        self._status.setVisible(bool(text))
+        self._turn_on.setVisible(not scoring)
+
     def hideEvent(self, event: QHideEvent) -> None:
         self._tricks.stop()
         super().hideEvent(event)
@@ -379,21 +404,26 @@ class PilotPage(QWidget):
             bar.set_palette(palette)
 
     def refresh(self) -> None:
-        """Read the saved flights again."""
+        """Read the saved flights again; the flight being looked at stays open."""
+        looking_at = self._current.id if self._current is not None else None
         self._flights = self._history.flights()
+        restyle(self._add, "primary", not self._flights)
         self._apply_filter()
+        rows = [flight.id for flight in self._rows]
+        if looking_at in rows:
+            self._list.setCurrentRow(rows.index(looking_at))
 
     def _apply_filter(self) -> None:
         wanted = self._filter.currentData()
         self._shown = [f for f in self._flights if wanted is None or f.conditions == wanted]
         summary = summarise(self._shown)
         self._chart.show_summary(summary)
-        self._insight.setText(
-            insight(self._shown) if summary else "Find shots in some clips to score your flights."
-        )
+        self._insight.setText(insight(self._shown) if summary else "Add flights to score them.")
         self._show_stats(summary)
         self._show_extras(date.today())
         self._fill_list()
+        if self._lower.currentIndex() == 1:
+            self._tricks.show_flights(self._shown)
 
     def _show_extras(self, today: date) -> None:
         """The last import's recap, the badges earned and this week's challenge, from all

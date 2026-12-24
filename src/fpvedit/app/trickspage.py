@@ -80,6 +80,8 @@ class TricksPanel(QWidget):
 
     def show_flights(self, flights: Sequence[Flight]) -> None:
         """List the tricks with the pilot's own examples from ``flights``."""
+        row = self._list.currentRow()
+        looking_at = self._rows[row] if 0 <= row < len(self._rows) else None
         self._rows = card_rows(sightings(flights))
         self._list.blockSignals(True)
         self._list.clear()
@@ -87,9 +89,18 @@ class TricksPanel(QWidget):
             count = f"{seen.count}x" if seen else "not yet"
             self._list.addItem(QListWidgetItem(f"{title(entry.name)}   {count}"))
         self._list.blockSignals(False)
-        if self._rows:
-            self._list.setCurrentRow(0)
-            self._select(0)
+        if not self._rows:
+            return
+        names = [entry.name for entry, _ in self._rows]
+        kept = names.index(looking_at[0].name) if looking_at and looking_at[0].name in names else 0
+        self._list.blockSignals(True)
+        self._list.setCurrentRow(kept)
+        self._list.blockSignals(False)
+        if self._rows[kept] != looking_at or not self._playing():
+            self._select(kept)  # else its example goes on playing
+
+    def _playing(self) -> bool:
+        return self._player is not None and self._player.playing
 
     def stop(self) -> None:
         if self._player is not None:

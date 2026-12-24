@@ -123,6 +123,14 @@ def scrolling(content: QWidget) -> QScrollArea:
     return area
 
 
+def restyle(widget: QWidget, name: str, value: object) -> None:
+    """Change a style-sheet property and repaint the widget with it."""
+    if widget.property(name) != value:
+        widget.setProperty(name, value)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+
 def button(text: str, slot: Callable[[], object], *, primary: bool = False) -> QPushButton:
     widget = QPushButton(text)
     if primary:

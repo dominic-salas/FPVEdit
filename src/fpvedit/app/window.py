@@ -80,12 +80,12 @@ from fpvedit.app.homepage import MODULES, HomePage, ModuleTab, SandwichButton
 from fpvedit.app.labelpage import LabelPage, turns_of
 from fpvedit.app.logs import start_logging
 from fpvedit.app.look import BRAND, DotTitle, StatusDot, app_icon, icon_pixmap
-from fpvedit.app.model import ShotList, lines_montage
+from fpvedit.app.model import FlightImport, ShotList, lines_montage
 from fpvedit.app.pilotpage import PilotPage
 from fpvedit.app.ratepage import RatePage
 from fpvedit.app.review import ReviewPage, describe_music
 from fpvedit.app.settings import AppSettings
-from fpvedit.app.widgets import button, plural, timecode
+from fpvedit.app.widgets import button, plural, restyle, timecode
 from fpvedit.combo import score_combos
 from fpvedit.errors import CancelledError, FPVEditError
 from fpvedit.history import Flight, FlightHistory, summarise
@@ -96,6 +96,7 @@ from fpvedit.montage import Shot, pick_shots
 from fpvedit.pipeline import (
     LINES_SUFFIX,
     MONTAGE_SUFFIX,
+    Clip,
     MontagePlan,
     PipelineConfig,
     Progress,
@@ -227,14 +228,6 @@ def eyebrow(text: str = "", role: str = "eyebrow") -> QLabel:
     label = QLabel(text)
     label.setProperty("role", role)
     return label
-
-
-def restyle(widget: QWidget, name: str, value: object) -> None:
-    """Change a style-sheet property and repaint the widget with it."""
-    if widget.property(name) != value:
-        widget.setProperty(name, value)
-        widget.style().unpolish(widget)
-        widget.style().polish(widget)
 
 
 @dataclass(frozen=True)
@@ -425,6 +418,7 @@ class MainWindow(QMainWindow):
         self._pages.addWidget(self._rate)
         self._rated_clips: set[Path] = set()  # clips whose shots went to the rating screen
         self._history = open_history()
+        self._import: FlightImport | None = None  # flights added on the FlowFlight page
         self._pilot = (
             PilotPage(self._history, not self._product.modes, tools=self._tools)
             if self._history
@@ -432,6 +426,9 @@ class MainWindow(QMainWindow):
         )
         if self._pilot is not None:
             self._pilot.back.connect(lambda: self._show_page(self.CLIPS))
+            self._pilot.add_flights.connect(lambda: self._add_flights(self._pick_clips()))
+            self._pilot.add_folder.connect(lambda: self._add_flights(self._pick_folder()))
+            self._pilot.turn_on.connect(self._turn_scoring_on)
             self._pilot.replay.connect(lambda flight: self._make_replay(flight, clip=False))
             self._pilot.score_clip.connect(lambda flight: self._make_replay(flight, clip=True))
             self._pages.addWidget(self._pilot)
@@ -912,19 +909,87 @@ class MainWindow(QMainWindow):
         if self._pilot is not None and not self._busy():
             self._pilot.refresh()
             self._show_page(self.PILOT)
+            if self._import is not None:
+                self._analyse(self._import.waiting)  # again after a cancel
+            self._score_import()
 
-    def _save_scores(self, plan: MontagePlan) -> None:
-        """Score the analysed recordings and add them to the pilot's history."""
-        if self._history is None or not self._settings.score_flights:
+    def _add_flights(self, paths: list[Path]) -> None:
+        """Recordings chosen or dropped on the FlowFlight page: they join the clips and get
+        their score as soon as they are analysed, without leaving the page."""
+        if self._busy() or self._history is None or self._pilot is None or not paths:
             return
+        files = {clip_key(path): path for path in video_files(paths)}
+        if not files:
+            self._show_import("No recordings (.ts or .mp4) there.")
+            return
+        if not self.add_paths(list(files.values()), stay=True):
+            return
+        for key in self._unreadable.keys() & files.keys():
+            del self._unreadable[key]  # it may have been copying still
+            self._reader.request(files[key])
+        if self._import is None or not self._import.waiting:
+            self._import = FlightImport(self._history.next_batch())
+        self._import.add(list(files))
+        self._analyse(list(files))
+        self._score_import()
+
+    def _analyse(self, paths: Sequence[Path]) -> None:
+        """Analyse these clips unless they are done or under way."""
+        for path in paths:
+            info = self._infos.get(clip_key(path))
+            if info is not None:
+                self._analysis.add(info)
+
+    def _score_import(self) -> None:
+        """Score the flights added on the FlowFlight page that are analysed by now."""
+        flights = self._import
+        if flights is None or not self._settings.score_flights:
+            self._show_import()
+            return
+        listed = {clip_key(path) for path in self.clip_paths()}
+        before = flights.scored
+        for key in list(flights.waiting):
+            state = self._analysis.state(key)
+            if key not in listed:
+                flights.drop(key)
+                continue
+            if key in self._unreadable or (state is not None and state.error is not None):
+                flights.unreadable.append(key.name)
+            elif state is None or state.result is None:
+                continue
+            elif state.result.clip is None or state.result.clip.cuts is None:
+                flights.unusable.append(key.name)
+            else:
+                flights.scored += self._save_scores([state.result.clip], flights.batch)
+            flights.waiting.remove(key)
+        if flights.scored != before and self._pilot is not None:
+            self._pilot.refresh()
+        self._show_import()
+
+    def _show_import(self, text: str | None = None) -> None:
+        if self._pilot is not None:
+            if text is None:
+                text = self._import.text() if self._import is not None else ""
+            self._pilot.show_status(text, scoring=self._settings.score_flights)
+
+    def _turn_scoring_on(self) -> None:
+        self._settings.score_flights = True
+        self._score_import()
+
+    def _save_scores(self, clips: Sequence[Clip], batch: int | None = None) -> int:
+        """Score analysed recordings and add them to the pilot's history; returns how many
+        were new there."""
+        if self._history is None or not self._settings.score_flights:
+            return 0
         scored = [
             (clip.info.path, score_flight(clip.cuts.signals, clip.cuts.usable))
-            for clip in plan.clips
+            for clip in clips
             if clip.cuts is not None
         ]
+        new = 0
         try:
-            self._history.record(scored)
-            for clip in plan.clips:
+            new = self._history.record(scored, batch=batch)
+            for clip in clips:
                 if clip.cuts is not None and clip.lines:
                     longest = max(line.duration for line in clip.lines)
                     self._history.set_longest_line(clip.info.path, longest)
@@ -933,6 +998,7 @@ class MainWindow(QMainWindow):
                     self._history.set_combos(clip.info.path, combos)
         except (OSError, sqlite3.Error) as error:
             logging.getLogger("fpvedit.app").warning("could not save flight scores: %s", error)
+        return new
 
     def _streak_sounds(self) -> tuple[Path, ...]:
         """The combo sounds the pilot put in the data folder's "streak sounds" folder,
@@ -1029,7 +1095,11 @@ class MainWindow(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent) -> None:
-        self.add_paths([Path(url.toLocalFile()) for url in event.mimeData().urls()])
+        paths = [Path(url.toLocalFile()) for url in event.mimeData().urls()]
+        if self._pages.currentIndex() == self.PILOT:
+            self._add_flights(paths)
+        else:
+            self.add_paths(paths)
 
     def clip_paths(self) -> list[Path]:
         return [Path(self._clips.item(i).data(PATH)) for i in range(self._clips.count())]
@@ -1109,9 +1179,9 @@ class MainWindow(QMainWindow):
             parts.append("all analysed" if ready == count else f"{ready} of {count} analysed")
         self._clips_summary.setText("   ".join(parts))
 
-    def add_paths(self, paths: list[Path]) -> bool:
-        """Add the recordings in ``paths`` that are not on the list yet; False when the
-        pilot kept their montage instead."""
+    def add_paths(self, paths: list[Path], *, stay: bool = False) -> bool:
+        """Add the recordings in ``paths`` that are not on the list yet, and show the list
+        unless ``stay``; False when the pilot kept their montage instead."""
         if self._busy():
             return False
         known = {clip_key(p) for p in self.clip_paths()}
@@ -1131,17 +1201,21 @@ class MainWindow(QMainWindow):
             self._reader.request(path)
         if new:
             self._clips_changed()
-            self._show_page(self.CLIPS)
+            if not stay:
+                self._show_page(self.CLIPS)
         return True
 
-    def _choose_clips(self) -> None:
+    def _pick_clips(self) -> list[Path]:
         start = str(self._settings.clip_folder or "")
         names, _ = QFileDialog.getOpenFileNames(
             self, "Add clips", start, "Recordings (*.ts *.mp4 *.TS *.MP4)"
         )
         if names:
             self._settings.clip_folder = Path(names[0]).parent
-            self.add_paths([Path(n) for n in names])
+        return [Path(n) for n in names]
+
+    def _choose_clips(self) -> None:
+        self.add_paths(self._pick_clips())
 
     def _rate_folder(self) -> None:
         """Straight to rating: the clips of a folder (the last one used is offered first)."""
@@ -1241,11 +1315,15 @@ class MainWindow(QMainWindow):
         return share, f"{text}   {left}" if left else text
 
     def _choose_folder(self) -> None:
+        self.add_paths(self._pick_folder())
+
+    def _pick_folder(self) -> list[Path]:
         start = str(self._settings.clip_folder or "")
         name = QFileDialog.getExistingDirectory(self, "Add the clips in a folder", start)
-        if name:
-            self._settings.clip_folder = Path(name)
-            self.add_paths([Path(name)])
+        if not name:
+            return []
+        self._settings.clip_folder = Path(name)
+        return [Path(name)]
 
     def _clear_clips(self) -> bool:
         if self._busy() or self._keeps_montage():
@@ -1472,6 +1550,8 @@ class MainWindow(QMainWindow):
         return (done / total if total else 1.0), text
 
     def _analysis_changed(self) -> None:
+        if self._import is not None and self._import.waiting:
+            self._score_import()
         if self._pages.currentIndex() == self.LABEL:
             self._feed_labeling()
             return
@@ -1542,7 +1622,7 @@ class MainWindow(QMainWindow):
         self._plan = result
         self._clip_order = self.clip_paths()
         self._saved_music = self._review.music
-        self._save_scores(result)
+        self._save_scores(result.clips)
         durations = {clip.index: clip.analysed_duration for clip in result.clips}
         cuts = {clip.index: clip.cuts for clip in result.clips if clip.cuts is not None}
         self._montage_shots = ShotList(result.shots, result.candidates, durations, cuts)
@@ -1910,6 +1990,7 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(self._settings, self._cache_dir, self, self._review.ratings)
         dialog.exec()  # ratings may have been cleared even if it was cancelled
         self._refresh_output()
+        self._score_import()  # scoring may have been turned on or off
         self._review.refresh()  # the timeline colours may have changed
 
     def _show_my_ratings(self) -> None:

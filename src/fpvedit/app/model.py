@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 
 from fpvedit.lines import Line, LinesConfig, pick_lines
 from fpvedit.montage import CutMap, Shot, shot_at, strength
@@ -216,6 +217,41 @@ class ShotList:
                 result.append((shot, "marked" if shot in self._marked else "added"))
         result.extend((s, "removed") for s in gone)
         return result
+
+
+@dataclasses.dataclass
+class FlightImport:
+    """Recordings added on the FlowFlight page, until each has its score."""
+
+    batch: int  # they are one import in the history
+    waiting: list[Path] = dataclasses.field(default_factory=list)
+    total: int = 0
+    scored: int = 0  # new in the history
+    unreadable: list[str] = dataclasses.field(default_factory=list)
+    unusable: list[str] = dataclasses.field(default_factory=list)  # read, but no flying in it
+
+    def add(self, paths: Sequence[Path]) -> None:
+        new = [path for path in paths if path not in self.waiting]
+        self.waiting += new
+        self.total += len(new)
+
+    def drop(self, path: Path) -> None:
+        """``path`` was taken off the list before it was read."""
+        self.waiting.remove(path)
+        self.total -= 1
+
+    def text(self) -> str:
+        """How far it is, and the recordings that got no score."""
+        parts = []
+        if self.waiting:
+            parts.append(f"Reading {self.total - len(self.waiting) + 1} of {self.total}")
+        if self.unreadable:
+            parts.append(f"Could not read {', '.join(self.unreadable)}.")
+        if self.unusable:
+            parts.append(f"No flying found in {', '.join(self.unusable)}.")
+        if not parts and self.total and not self.scored:
+            parts.append("Already scored.")
+        return "   ".join(parts)
 
 
 def _stars(shot: Shot) -> float:

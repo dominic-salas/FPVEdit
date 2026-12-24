@@ -549,3 +549,145 @@ def test_removing_the_last_shot_stops_the_player(
         window._review._selected = 0
         window._review.remove_selected()
     assert not window._review._video.playing and _matches_player(window._review)
+
+
+# ----- step 5: flights added on the FlowFlight page -----
+
+
+def _analysed(window: Any, plan: MontagePlan, *numbers: int) -> None:
+    """The background analysis of these clips ends now."""
+    from fpvedit.pipeline import ClipResult
+
+    for number in numbers:
+        state = window._analysis.state(plan.infos[number].path)
+        state.result = ClipResult(0, plan.clips[number], (), ())
+        window._analysis.changed.emit()
+
+
+def _picks(monkeypatch: pytest.MonkeyPatch, *paths: Path) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    names = [str(path) for path in paths]
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *_: (names, ""))
+
+
+def test_flights_added_in_flowflight_are_scored_there(
+    make_window: Callable[..., Any], plan: MontagePlan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = make_window()
+    window._open_pilot()
+    pilot = window._pilot
+    assert pilot._add.property("primary")
+    _picks(monkeypatch, *(info.path for info in plan.infos))
+    pilot._add.click()
+    assert window._pages.currentIndex() == window.PILOT
+    assert window.clip_paths() == [info.path for info in plan.infos]  # FPVEdit has them too
+    assert pilot._status.text() == "Reading 1 of 2"
+    wait(lambda: len(window._infos) == 2)
+
+    _analysed(window, plan, 1)
+    assert pilot._status.text() == "Reading 2 of 2"
+    assert [f.name for f in window._history.flights()] == [plan.infos[1].path.name]
+    _analysed(window, plan, 0)
+    flights = window._history.flights()
+    assert [f.name for f in flights] == [info.path.name for info in plan.infos]  # by name
+    assert len({f.batch for f in flights}) == 1 and all(f.combos for f in flights)
+    assert pilot._list.count() == 2 and pilot._status.text() == ""
+    assert not pilot._add.property("primary")
+
+    window._plan_ready(plan)  # Find shots afterwards
+    assert len(window._history.flights()) == 2
+    window._open_pilot()
+    _picks(monkeypatch, plan.infos[0].path)
+    pilot._add.click()
+    assert pilot._status.text() == "Already scored."
+
+
+def test_flights_dropped_on_flowflight_stay_there(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = make_window()
+    window._open_pilot()
+    _drop(window, plan.infos[0].path)
+    assert window._pages.currentIndex() == window.PILOT
+    assert window._pilot._status.text() == "Reading 1 of 1"
+
+
+def test_flowflight_names_a_file_it_could_not_read(
+    make_window: Callable[..., Any], plan: MontagePlan, tmp_path: Path
+) -> None:
+    window = make_window()
+    window._open_pilot()
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"x")
+    window._add_flights([broken, plan.infos[0].path])
+    wait(lambda: window._unreadable and window._infos)
+    _analysed(window, plan, 0)
+    assert window._pilot._status.text() == "Could not read broken.mp4."
+    window._add_flights([tmp_path / "missing"])
+    assert window._pilot._status.text() == "No recordings (.ts or .mp4) there."
+
+
+def test_adding_flights_keeps_an_edited_montage(
+    make_window: Callable[..., Any], plan: MontagePlan, tmp_path: Path, asked: Asked
+) -> None:
+    window = reviewing(make_window(), plan)
+    window._shots.remove(0)
+    edited = window._current_shots()
+    window._open_pilot()
+    extra = tmp_path / "extra.mp4"
+    extra.write_bytes(b"x")
+    window._add_flights([extra])
+    assert asked.times == 1 and window._current_shots() == edited
+    assert window._pages.currentIndex() == window.PILOT
+    assert window._pilot._status.text() == ""
+
+
+def test_with_scoring_off_flowflight_offers_to_turn_it_on(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = make_window()
+    window._settings.score_flights = False
+    window._open_pilot()
+    pilot = window._pilot
+    assert "turned off" in pilot._status.text() and not pilot._turn_on.isHidden()
+    window._add_flights([plan.infos[0].path])
+    wait(lambda: window._infos)
+    _analysed(window, plan, 0)
+    assert window._history.flights() == []
+    pilot._turn_on.click()
+    assert window._settings.score_flights and pilot._turn_on.isHidden()
+    assert len(window._history.flights()) == 1
+
+
+def test_the_tricks_follow_the_filter_and_new_flights(
+    make_window: Callable[..., Any], plan: MontagePlan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = make_window()
+    save_flights(window, 2)
+    window._open_pilot()
+    pilot = window._pilot
+    shown: list[int] = []
+    monkeypatch.setattr(pilot._tricks, "show_flights", lambda flights: shown.append(len(flights)))
+    pilot._toggle_tricks()
+    pilot._filter.setCurrentIndex(2)  # both were flown in daylight
+    pilot._filter.setCurrentIndex(0)
+    window._add_flights([plan.infos[0].path])
+    wait(lambda: window._infos)
+    _analysed(window, plan, 0)
+    assert shown == [2, 0, 2, 3]
+
+
+def test_a_new_flight_leaves_the_open_card_alone(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = make_window()
+    save_flights(window, 3)
+    window._open_pilot()
+    pilot = window._pilot
+    pilot._list.setCurrentRow(2)
+    looking_at = pilot._current.name
+    window._add_flights([plan.infos[0].path])
+    wait(lambda: window._infos)
+    _analysed(window, plan, 0)
+    assert pilot._list.count() == 4 and pilot._current.name == looking_at
