@@ -49,7 +49,7 @@ from fpvedit.app.myratings import MyRatings
 from fpvedit.app.preview import PREVIEW_HEIGHT, PreviewView, Segment
 from fpvedit.app.settings import AppSettings
 from fpvedit.app.timeline import Block, Timeline, clip_colour, rating_colour, stars_text
-from fpvedit.app.widgets import button, plural, timecode
+from fpvedit.app.widgets import Caption, button, plural, scrolling, timecode
 from fpvedit.errors import FPVEditError
 from fpvedit.lines import Line, LineEnd
 from fpvedit.media import MUSIC_SUFFIXES, AudioFile, MediaInfo, Tools, probe_audio
@@ -336,15 +336,13 @@ class ReviewPage(QWidget):
         tint(self._play, PLAY_COLOUR)
         self._play.setFixedWidth(96)
         self._time = label(role="data")
-        self._now = QLabel()
+        self._now = Caption()
         self._now.setProperty("role", "caption")
-        self._now.setTextFormat(Qt.TextFormat.RichText)
         transport = QHBoxLayout()
         transport.setSpacing(12)
         transport.addWidget(self._play)
         transport.addWidget(self._time)
-        transport.addStretch(1)
-        transport.addWidget(self._now)
+        transport.addWidget(self._now, 1)
         self._full_button = button("⛶  Full screen", self.toggle_full_screen)
         tint(self._full_button, FULL_SCREEN_COLOUR)
         transport.addWidget(self._full_button)
@@ -375,8 +373,8 @@ class ReviewPage(QWidget):
         stage_column.addLayout(legend_row)
 
         self._side = QStackedWidget()
-        self._side.addWidget(self._build_overview())
-        self._side.addWidget(self._build_editor())
+        self._side.addWidget(scrolling(self._build_overview()))
+        self._side.addWidget(scrolling(self._build_editor()))
         self._side.addWidget(self._build_chooser())
         self._side.addWidget(self._build_finder())
         self._side.setFixedWidth(SIDE_WIDTH)
@@ -1078,7 +1076,7 @@ class ReviewPage(QWidget):
             f"Shot {index + 1}: you gave {stars}★ (app: {rating(shot, shots)}★). "
             f"{count} shot{'s' if count != 1 else ''} rated; the next Find shots learns from them."
         )
-        self._now.setText(f"You rated shot {index + 1}  {stars_text(stars)}")
+        self._now.show_words(f"You rated shot {index + 1}  {stars_text(stars)}")
         self._show_editor()
 
     def _answer_name(self, answer: str) -> None:
@@ -1199,10 +1197,10 @@ class ReviewPage(QWidget):
         shots = self._current()
         shot = shots[index]
         state = "Looping" if looping else "Now"
-        self._now.setText(
-            f"{state}  {index + 1} of {len(shots)}   "
-            f"<span style='color:{clip_colour(shot.clip)}'>■</span> "
-            f"{self._name(shot)}   {headline(shot)}"
+        self._now.show_words(
+            f"{state} {index + 1} of {len(shots)}",
+            f"{self._name(shot)}   {headline(shot)}",
+            clip_colour(shot.clip),
         )
 
     def _show_time(self) -> None:
@@ -1401,7 +1399,7 @@ class ReviewPage(QWidget):
         self._mode = "clip"
         segment = Segment(self._infos[clip], 0.0, self._shots.clip_duration(clip))
         self._play_video([segment], 0, seconds)
-        self._now.setText(f"Searching   {self._infos[clip].path.name}")
+        self._now.show_words("Searching", self._infos[clip].path.name)
         self._show_play_state()
 
     def _toggle_clip(self) -> None:
@@ -1455,10 +1453,10 @@ class ReviewPage(QWidget):
             shot = self._alts[row]
             self._mode = "preview"
             self._play_video([Segment(self._info(shot), shot.start, shot.end)], loop=True)
-            self._now.setText(
-                f"Preview, not in the montage   "
-                f"<span style='color:{clip_colour(shot.clip)}'>■</span> "
-                f"{self._name(shot)}   {headline(shot)}"
+            self._now.show_words(
+                "Preview, not in the montage",
+                f"{self._name(shot)}   {headline(shot)}",
+                clip_colour(shot.clip),
             )
             self._show_play_state()
 

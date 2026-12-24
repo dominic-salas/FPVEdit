@@ -65,6 +65,7 @@ NAMES = (
     ("V", "tornado dive"),
     ("X", NOT_A_TRICK),
 )
+PER_ROW = 5
 SEARCH_KEY = "/"  # types any other Tricktionary name
 # Every name the search box offers: the quick picks, then the whole Tricktionary.
 ALL_NAMES = tuple(dict.fromkeys([*(n for _, n in NAMES if n != NOT_A_TRICK), *TRICKTIONARY]))
@@ -143,6 +144,7 @@ class LabelPage(QWidget):
         self._answered = 0  # this session
 
         self._video = PreviewView(tools)
+        self._video.setMinimumSize(320, 120)  # the names under it need the room more
         self._progress = _label(role="hero")
         self._guess = _label(role="heading")
         self._about = _label(role="data")
@@ -154,8 +156,7 @@ class LabelPage(QWidget):
         grid.setSpacing(8)
         for i, (key, name) in enumerate(NAMES):
             pick = _button(f"{key}   {title(name)}", functools.partial(self.answer, name))
-            pick.setMinimumHeight(40)
-            grid.addWidget(pick, i // 4, i % 4)
+            grid.addWidget(pick, i // PER_ROW, i % PER_ROW)
         self._search = QLineEdit()
         self._search.setPlaceholderText("/  Any other trick: type its name")
         self._search.setMinimumWidth(300)
@@ -179,7 +180,7 @@ class LabelPage(QWidget):
         controls.addWidget(self._right)
 
         column = QVBoxLayout(self)
-        column.setContentsMargins(40, 28, 40, 24)
+        column.setContentsMargins(40, 20, 40, 16)
         column.setSpacing(10)
         column.addWidget(_label("Which trick is this?", "heading"))
         column.addWidget(self._progress)

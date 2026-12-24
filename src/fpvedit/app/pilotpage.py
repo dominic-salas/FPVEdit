@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 from fpvedit.app.homepage import FLOWFLIGHT
 from fpvedit.app.theme import DARK, Palette
 from fpvedit.app.trickspage import TricksPanel
-from fpvedit.app.widgets import button, plural
+from fpvedit.app.widgets import button, plural, scrolling
 from fpvedit.badges import challenge_done, earned, recap, weekly_challenge
 from fpvedit.combo import shorten_chain
 from fpvedit.history import (
@@ -51,6 +51,7 @@ from fpvedit.media import Tools
 
 CONDITIONS = (("All flights", None), ("Daylight", "daylight"), ("Low light", "low light"))
 LABEL_WIDTH = 96
+LIST_HEIGHT = 240  # its own, so the list scrolls inside the page that scrolls
 
 
 def _label(text: str = "", role: str = "eyebrow") -> QLabel:
@@ -262,6 +263,7 @@ class PilotPage(QWidget):
             self._view.addItem(text, value)
         self._view.currentIndexChanged.connect(lambda _: self._fill_list())
         self._list = QListWidget()
+        self._list.setMinimumHeight(LIST_HEIGHT)
         self._list.currentRowChanged.connect(self._select)
 
         self._card_title = _label("", "data")
@@ -339,7 +341,12 @@ class PilotPage(QWidget):
         self._lower.addWidget(flights)
         self._lower.addWidget(self._tricks)
 
-        layout = QVBoxLayout(self)
+        page = QWidget()
+        self._scroll = scrolling(page)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self._scroll)
+        layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 16, 24, 16)
         layout.setSpacing(12)
         layout.addLayout(top)

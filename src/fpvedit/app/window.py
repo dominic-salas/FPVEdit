@@ -19,7 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QStandardPaths, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QRect, QStandardPaths, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
@@ -272,6 +272,14 @@ class Steps(QWidget):
             step.setEnabled(index in reachable and index != current)
 
 
+def fitted(wanted: QRect, screen: QRect) -> QRect:
+    """``wanted`` moved, and made smaller if it must be, so all of it is on ``screen``."""
+    width, height = min(wanted.width(), screen.width()), min(wanted.height(), screen.height())
+    left = min(max(wanted.left(), screen.left()), screen.left() + screen.width() - width)
+    top = min(max(wanted.top(), screen.top()), screen.top() + screen.height() - height)
+    return QRect(left, top, width, height)
+
+
 class MainWindow(QMainWindow):
     """Four screens, one step each: add clips, find shots, review, export."""
 
@@ -334,6 +342,10 @@ class MainWindow(QMainWindow):
         geometry = self._settings.geometry
         if geometry is not None:
             self.restoreGeometry(geometry)
+        if not self.isMaximized() and not self.isFullScreen():
+            place = fitted(self.geometry(), self.screen().availableGeometry())
+            if place != self.geometry():
+                self.setGeometry(place)
         self._refresh()
         if self._product.modes:
             self._open_home()
