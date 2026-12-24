@@ -63,6 +63,9 @@ class DecodeConfig:
     flip_s: float = 1.6
     pitch_flip_s: float = 1.1
     snap_rate: float = 550.0  # deg/s: faster than this is snapped whatever the push
+    # Several turns are snapped only if they keep it up: a corkscrew peaks at 780 and
+    # averages 290.
+    snap_through: float = 350.0
     push_low: float = 1.2  # a low push is at most this (g; 1 is a hover)
     push_high: float = 1.2  # a high push is at least this
     # Cosine from level at a clean trick's start and end. Fast flight leans 60 degrees and
@@ -211,7 +214,8 @@ def _axis_misfit(axis: np.ndarray, profile: tuple[int, ...], config: DecodeConfi
 def _push_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     if step.push == "any":
         return True
-    snapped = group.peak >= config.snap_rate
+    several = step.degrees > 540
+    snapped = group.rate >= config.snap_through if several else group.peak >= config.snap_rate
     duration = group.end - group.start
     if not math.isfinite(group.push):
         slow = duration >= step.slow and not snapped
