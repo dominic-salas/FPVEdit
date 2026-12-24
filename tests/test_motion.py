@@ -6,7 +6,16 @@ import cv2
 import numpy as np
 import pytest
 
-from fpvedit.motion import MIDDLE_X, MIDDLE_Y, YAW, MotionConfig, MotionEstimator
+from fpvedit.motion import (
+    CONFIDENCE,
+    MIDDLE_X,
+    MIDDLE_Y,
+    PITCH,
+    ROLL,
+    YAW,
+    MotionConfig,
+    MotionEstimator,
+)
 
 SIZE = (240, 136)
 
@@ -49,3 +58,29 @@ def test_a_bare_or_covered_middle_is_not_known() -> None:
     motion = _estimator(covered)(before, _shifted(before, 3.0))
     assert np.isnan(motion[[MIDDLE_X, MIDDLE_Y]]).all()
     assert np.isfinite(motion[YAW])
+
+
+def _turned(picture: np.ndarray, rates: np.ndarray, fps: float) -> np.ndarray:
+    """What the camera sees a frame later, turning at ``rates`` (pitch, yaw, roll, deg/s)."""
+    camera = _estimator().camera
+    ys, xs = np.mgrid[0 : SIZE[1], 0 : SIZE[0]]
+    rays = camera.rays(np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32))
+    turn, _ = cv2.Rodrigues(np.radians(rates) / fps)
+    across, down = camera.pixels(rays @ turn.T).T.reshape(2, SIZE[1], SIZE[0])
+    return np.asarray(cv2.remap(picture, across, down, cv2.INTER_LINEAR, borderValue=128))
+
+
+@pytest.mark.parametrize("rates", [(800, 0, 0), (0, 0, -1000), (150, 500, 600), (-60, 20, 90)])
+def test_a_snapped_turn_is_measured_in_full(rates: tuple[float, float, float]) -> None:
+    before = _scenery(3)
+    estimator = _estimator()
+    for share in (0.2, 0.45, 0.7, 0.9, 1.0):  # sped up over five frames, as a flip is
+        now = np.array(rates) * share
+        motion = estimator(before, _turned(before, now, 60.0))
+        assert motion[[PITCH, YAW, ROLL]] == pytest.approx(
+            now, abs=0.06 * float(np.linalg.norm(now)) + 3
+        )
+    assert motion[[PITCH, YAW, ROLL]] == pytest.approx(
+        np.array(rates), abs=0.02 * float(np.linalg.norm(rates)) + 3
+    )
+    assert motion[CONFIDENCE] > 0.5

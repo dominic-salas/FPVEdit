@@ -113,8 +113,8 @@ class DecodeConfig:
     # keep up this share of their peak rate through it. A pilot's two rolls in a row kept 0.41.
     whole: float = 250.0
     joined: float = 0.5
-    # A turn of ``half`` degrees this soon (s) after another is a part of the same trick.
-    half: float = 130.0
+    # A half turn (deg) this soon (s) after another is a part of the same trick.
+    half: tuple[float, float] = (130.0, 220.0)
     joined_s: float = 0.1
     receding: float = -1.0  # 1/s: what the camera sees shrinks this fast, flown tail first
     drop_m: float = 0.5  # a trick that drops loses at least this much height
@@ -606,7 +606,8 @@ def _alone(strokes: Sequence[Stroke], first: int, last: int, config: DecodeConfi
     """Whether no other half turn runs straight into these strokes or out of them."""
     before = [s for s in strokes[:first] if strokes[first].start - s.end <= config.joined_s]
     after = [s for s in strokes[last + 1 :] if s.start - strokes[last].end <= config.joined_s]
-    return not any(s.degrees >= config.half for s in (*before, *after))
+    least, most = config.half
+    return not any(least <= s.degrees <= most for s in (*before, *after))
 
 
 def _heads(trick: TrickDef, change: float, config: DecodeConfig) -> bool:

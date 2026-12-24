@@ -65,7 +65,7 @@ CACHE_FORMAT = 3
 # cached measurements of other versions are then measured again. Other edits keep the
 # cache, so app updates don't re-analyse every clip. tests/test_cache_key.py pins the
 # measuring code, so editing it forces that decision.
-MEASUREMENT_VERSION = 2
+MEASUREMENT_VERSION = 3
 MEASUREMENT_MODULES = ("analysis.py", "measure.py", "motion.py", "picture.py", "media.py")
 # Per-frame signals in the analysis JSON are summarised to this rate to keep it readable.
 DOCUMENT_RATE = 10

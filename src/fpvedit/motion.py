@@ -4,10 +4,14 @@ FPV tricks are fast camera rotations (flips peak near 900 deg/s and last 0.1-0.4
 they are only visible when every frame is analysed. Dense optical flow (DIS) is sampled
 on a grid of textured points outside the OSD, the points are turned into viewing rays
 through an equidistant fisheye model, and a robust rotation-only fit (2-point RANSAC,
-then Kabsch) gives the camera's pitch, yaw and roll rates. An affine fit of the same
-points gives the expansion rate (divergence): positive while the camera closes in on
-something, which is what gap and obstacle passes look like. How the middle of the picture
-moves is kept apart: in an orbit the thing circled stays there while the rest swings past.
+then Kabsch) gives the camera's pitch, yaw and roll rates. A snapped flip moves the
+picture further between two frames than the flow can follow, so a big turn is measured
+again with the second frame first turned back by a guess, which leaves little to find.
+
+An affine fit of the same points gives the expansion rate (divergence): positive while the
+camera closes in on something, which is what gap and obstacle passes look like. How the
+middle of the picture moves is kept apart: in an orbit the thing circled stays there while
+the rest swings past.
 
 The lens field of view is unknown for most DVR footage; 120 degrees fits the analog
 flights tested. Degree values scale with it, so later stages compare rates within a
@@ -39,6 +43,9 @@ class MotionConfig:
     inlier_px: float = 2.5  # rotation-fit inlier threshold at 240 px wide
     ransac_iterations: int = 100
     min_points: int = 12
+    # A turn that moves the picture further than this (px at 240 wide) is measured again with
+    # the second frame turned back by the first answer, or by the last pair's turn.
+    guided_px: float = 3.0
     # The middle of the picture: this share of its width and of its height, and at least so
     # many textured points in it.
     middle: tuple[float, float] = (0.2, 0.34)
@@ -52,12 +59,32 @@ class FisheyeCamera:
         self.focal = (width / 2) / (np.radians(hfov_deg) / 2)
         self.cx, self.cy = (width - 1) / 2, (height - 1) / 2
 
+    def pixels(self, rays: FloatArray) -> NDArray[np.float32]:
+        flat = np.hypot(rays[:, 0], rays[:, 1])
+        scale = np.arctan2(flat, rays[:, 2]) / np.maximum(flat, 1e-9) * self.focal
+        x, y = rays[:, 0] * scale + self.cx, rays[:, 1] * scale + self.cy
+        return np.stack([x, y], axis=1).astype(np.float32)
+
     def rays(self, points: NDArray[np.float32]) -> FloatArray:
         x = (points[:, 0] - self.cx) / self.focal
         y = (points[:, 1] - self.cy) / self.focal
         angle = np.hypot(x, y)
         scale = np.where(angle > 1e-9, np.sin(angle) / np.maximum(angle, 1e-9), 1.0)
         return np.stack([x * scale, y * scale, np.cos(angle)], axis=1)
+
+
+@dataclass(frozen=True)
+class _Turn:
+    """A rotation fit: b ~ rotation a, for viewing rays a and b of two frames."""
+
+    rotation: FloatArray
+    points: int
+    inliers: int
+    rms: float  # radians
+
+    @property
+    def angle(self) -> float:
+        return float(np.arccos(np.clip((np.trace(self.rotation) - 1.0) / 2.0, -1.0, 1.0)))
 
 
 class MotionEstimator:
@@ -70,7 +97,7 @@ class MotionEstimator:
         self, width: int, height: int, usable: Mask, fps: float, config: MotionConfig
     ) -> None:
         self.config = config
-        self.width = width
+        self.width, self.height = width, height
         self.fps = fps
         self.camera = FisheyeCamera(width, height, config.hfov_deg)
         self.scale = width / 240.0
@@ -86,6 +113,12 @@ class MotionEstimator:
             np.abs(self.ys / height - 0.5) <= config.middle[1] / 2
         )
         self.rng = np.random.default_rng(0)
+        self.inlier = config.inlier_px * self.scale / self.camera.focal
+        self.guided = config.guided_px * self.scale / self.camera.focal
+        ys, xs = np.mgrid[0:height, 0:width]
+        every = np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32)
+        self.every_ray = self.camera.rays(every)
+        self.last: _Turn | None = None  # the turn between the pair of frames before
 
     def __call__(self, previous: GrayFrame, current: GrayFrame) -> FloatArray:
         """pitch, yaw, roll (deg/s), confidence (0..1), speed (widths/s), divergence (1/s) and
@@ -108,9 +141,9 @@ class MotionEstimator:
             result[MIDDLE_X : MIDDLE_Y + 1] = np.degrees(pixels / self.camera.focal) * self.fps
         start = self.grid[textured]
         end = start + moved[textured]
-        height, width = previous.shape
-        inside = (end[:, 0] >= 0) & (end[:, 0] < width) & (end[:, 1] >= 0) & (end[:, 1] < height)
+        inside = self._inside(end)
         start, end = start[inside], end[inside].astype(np.float32)
+        before, self.last = self.last, None
         if len(start) < self.config.min_points:
             return result
         affine, _ = cv2.estimateAffine2D(
@@ -118,19 +151,73 @@ class MotionEstimator:
         )
         if affine is not None:
             result[DIVERGENCE] = (affine[0, 0] + affine[1, 1] - 2.0) * self.fps
-        rays0, rays1 = self.camera.rays(start), self.camera.rays(end)
-        threshold = self.config.inlier_px * self.scale / self.camera.focal
-        fit = _solve_rotation(rays0, rays1, threshold, self.config.ransac_iterations, self.rng)
-        if fit is None:
+        turn = self._turn(self.camera.rays(start), self.camera.rays(end))
+        turn = self._guide(previous, current, self.grid[textured], turn, before)
+        if turn is None:
             return result
-        rotation, inliers, rms = fit
+        rotation, confidence = turn.rotation, self._confidence(turn)
+        if confidence > 0.0:
+            self.last = turn
         rotvec, _ = cv2.Rodrigues(rotation)
         # The scene turned by `rotation`, so the camera turned by its inverse. Axes are the
         # camera's x (right), y (down) and z (forward): + pitch is nose up, + yaw is a turn
         # to the right and + roll is a roll to the right.
         result[PITCH : ROLL + 1] = np.degrees(-rotvec.ravel() * self.fps)
-        result[CONFIDENCE] = _confidence(len(start), inliers, rms * self.camera.focal / self.scale)
+        result[CONFIDENCE] = confidence
         return result
+
+    def _inside(self, points: NDArray[np.float32]) -> Mask:
+        x, y = points[:, 0], points[:, 1]
+        return np.asarray((x >= 0) & (x < self.width) & (y >= 0) & (y < self.height))
+
+    def _turn(self, a: FloatArray, b: FloatArray) -> _Turn | None:
+        if len(a) < self.config.min_points:
+            return None
+        fit = _solve_rotation(a, b, self.inlier, self.config.ransac_iterations, self.rng)
+        return None if fit is None else _Turn(fit[0], len(a), fit[1], fit[2])
+
+    def _confidence(self, turn: _Turn) -> float:
+        return _confidence(turn.points, turn.inliers, turn.rms * self.camera.focal / self.scale)
+
+    def _guide(
+        self,
+        previous: GrayFrame,
+        current: GrayFrame,
+        points: NDArray[np.float32],
+        turn: _Turn | None,
+        before: _Turn | None,
+    ) -> _Turn | None:
+        """The turn most points agree on, measured again around the likely answers."""
+        if before is not None and before.angle > self.guided:
+            turn = _better(turn, self._turned_back(previous, current, points, before.rotation))
+        if turn is not None and turn.angle > self.guided:
+            turn = _better(turn, self._turned_back(previous, current, points, turn.rotation))
+        return turn
+
+    def _turned_back(
+        self,
+        previous: GrayFrame,
+        current: GrayFrame,
+        points: NDArray[np.float32],
+        guess: FloatArray,
+    ) -> _Turn | None:
+        """The turn, from the flow left once ``current`` is turned back by ``guess``."""
+        look = self.camera.pixels(self.every_ray @ guess.T)
+        across, down = look.T.reshape(2, self.height, self.width)
+        back = cv2.remap(current, across, down, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        flow = self.flow.calc(previous, back, None)  # type: ignore[call-overload]
+        cells = points.astype(np.int64)
+        end = points + flow[cells[:, 1], cells[:, 0]]
+        inside = self._inside(end)
+        rays = self.camera.rays(end[inside]) @ guess.T
+        seen = self._inside(self.camera.pixels(rays))
+        return self._turn(self.camera.rays(points[inside][seen]), rays[seen])
+
+
+def _better(one: _Turn | None, other: _Turn | None) -> _Turn | None:
+    if one is None or other is None:
+        return one or other
+    return other if other.inliers > one.inliers else one
 
 
 def _cross(a: FloatArray, b: FloatArray) -> FloatArray:
