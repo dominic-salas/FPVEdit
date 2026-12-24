@@ -1257,3 +1257,14 @@ def test_clear_my_ratings_is_off_when_there_are_none(
     monkeypatch.setattr(QMessageBox, "question", lambda *_, **__: QMessageBox.StandardButton.Yes)
     dialog._forget.click()
     assert not dialog._forget.isEnabled()
+
+
+# ----- step 12 -----
+
+
+def test_settings_shared_with_export_are_called_defaults(make_window: Callable[..., Any]) -> None:
+    from fpvedit.app.dialogs import SettingsDialog
+
+    window = make_window()
+    settings = _texts(SettingsDialog(window._settings, None, window))
+    assert "Default video encoding" in settings and "Default folder for montages" in settings

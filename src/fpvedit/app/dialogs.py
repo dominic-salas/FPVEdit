@@ -93,7 +93,7 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
 
         form = QFormLayout(self)
-        form.addRow("Video encoding", self._encoder)
+        form.addRow("Default video encoding", self._encoder)
         self._rating = QCheckBox("Colour shots on the timeline by rating (1-5) instead of by clip")
         self._rating.setChecked(settings.colour_by_rating)
         form.addRow("Review", self._rating)
@@ -121,7 +121,7 @@ class SettingsDialog(QDialog):
         ratings_row.addWidget(self._forget)
         self._show_ratings()
         form.addRow("Saved ratings", ratings_row)
-        form.addRow("Save montages in", folder_row)
+        form.addRow("Default folder for montages", folder_row)
         form.addRow("Saved measurements", cache_row)
         form.addRow(buttons)
 

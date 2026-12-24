@@ -11,6 +11,15 @@
 - **Checked** means seen in a render, measured, or triggered in that run. **Code** means read in the source only. Line numbers are for 6f6efd5, under `src/fpvedit/app/`.
 - The gravity and image models were switched off for the run, so trick names and scores in the pictures are not evidence about accuracy.
 
+## What was done
+
+All 30 findings were worked through in the 12 steps of [the plan](okfpv-ui-plan.md). 28 are fixed. Two were left on purpose:
+
+- **18**, flights marked as sped up: scoring is being rewritten elsewhere, so it is to be checked again with the models on after that.
+- **24**, empty space on wide screens: left for later, as the table says.
+
+The findings below are kept as they were written, so "goes wrong" describes the app before the fixes.
+
 ## Findings, worst first
 
 ### A. Loses work, blocks the job, or says something false

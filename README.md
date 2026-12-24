@@ -39,14 +39,15 @@ never touched.
 3. **Your montage**: the shots play one after another. Click a shot on the timeline to loop
    it; trim its start or end, remove it, drag it to a new place, swap it for another shot
    from the same clip, or add any shot from any clip. Drag the playhead to scan through.
-   Add background music if you like. Ctrl+Z undoes.
+   Add background music if you like; without it you hear the recordings' own sound. Ctrl+Z undoes.
+   If you have edited the montage, the app asks before anything starts it again.
 4. **Export**: an H.264 MP4, as recorded (landscape) or **vertical 1080x1920 for Reels, Shorts
    and TikTok** (the middle of each shot, filling the screen). Your recordings are never changed.
 
 **Rate shots** (1-5 stars, on the montage page or the Rate shots screen) to teach FPVEdit
 what you like. With Settings > My ratings turned on, the next montage leaves out shots it
 predicts you would rate low; you can always add them back. Ratings never change the montage
-you are editing.
+you are editing. **Label tricks** teaches it the tricks' names. Both are under Menu > Teach the app.
 
 <p>
   <img src="docs/images/clips.png" width="49%" alt="Clips being analysed in the background as soon as they are added">
@@ -85,7 +86,8 @@ with or without sound) and works out for itself what made each one:
   alone: stretches on the ground or in the hand are cut, flying is kept.
 
 The kind is shown for each recording when the command line finishes. If it guesses wrong, name
-it yourself with `--source analog|hdzero|action`.
+it yourself with `--source analog|hdzero|action`. In the app the kind is on each clip's card: click
+it to choose another.
 
 ## Privacy
 
@@ -102,7 +104,8 @@ Settings > Clear my ratings empty them.
   refused; convert them first with `ffmpeg -i in.mp4 -fps_mode cfr -r 60 out.mp4`.
 - **Export is slow**: without an NVIDIA GPU (or with Settings > Video encoding set to CPU)
   the video is encoded on the CPU, which takes longer.
-- **Something went wrong**: Menu > Show the log file, and attach the log to a
+- **Something went wrong**: the app says so in one sentence and keeps the details in its log.
+  Menu > Open the log folder, and attach `fpvedit.log` to a
   [bug report](https://github.com/dominic-salas/FPVEdit/issues/new/choose).
 
 Known limitations are listed in [docs/limitations.md](docs/limitations.md).
