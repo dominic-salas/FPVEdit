@@ -79,8 +79,9 @@ class TrickDef:
     drops: bool = False  # ends lower than it started (when the height is known)
     height_known: bool = False  # ... and it must be
     # Which way the quad flies out: "same" as it came, or "back" (when up is known). It
-    # tells a roll from a half roll and a pull, however the turns between were read.
-    heading: str = "any"
+    # tells a roll from a half roll and a pull, however the turns between were read. "any" is
+    # neither; left empty, the trick's name says (see TRICKS).
+    heading: str = ""
     level_start: bool = False  # starts about level, not out of a steep carve
     level_end: bool = False  # ends about level, not in a dive
     alone: bool = False  # no other turn runs into it or straight out of it
@@ -158,7 +159,15 @@ _WRITTEN: tuple[TrickDef, ...] = (
         "barrel roll",
         (
             Step(
-                "roll", 360, 65, push="high", slow=2.0, min_rate=200, where="nose-level", soft=True
+                "roll",
+                360,
+                65,
+                push="high",
+                slow=2.0,
+                min_rate=200,
+                where="nose-level",
+                soft=True,
+                exact=True,
             ),
         ),
     ),
@@ -211,7 +220,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
     # no trick, or named what came after them, and spins of 300 and more yaw spins.
     TrickDef(
         "yaw spin",
-        (Step("yaw", 360, 70, where="vertical", min_rate=150, more=True, exact=True),),
+        (Step("yaw", 360, 65, where="vertical", min_rate=150, more=True, exact=True),),
     ),
     # Without gravity, slow yaw may be an orbit or a carve: only a quick one is a spin.
     TrickDef(
@@ -335,6 +344,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
             replace(PAUSE_INVERTED, seconds=(0.45, 3.0)),
         ),
         clean=False,
+        heading="any",
     ),
     # Steps in order.
     TrickDef(
@@ -475,13 +485,13 @@ _WRITTEN: tuple[TrickDef, ...] = (
 
 _SAME = (
     *("back flip", "front flip", "double back flip", "double front flip", "roll", "double roll"),
-    *("barrel roll", "corkscrew", "laser flip", "power loop", "Matty flip", "Rubix cube"),
+    *("barrel roll", "laser flip", "power loop", "Matty flip", "Rubix cube"),
     *("sick flip", "wacky roll", "look back", "moonwalk", "juicy flick"),
 )
 _BACK = ("split-S", "split-S reverse", "Immelmann")
 TRICKS: tuple[TrickDef, ...] = tuple(
     replace(trick, heading="same" if trick.name in _SAME else "back")
-    if trick.name in (*_SAME, *_BACK)
+    if not trick.heading and trick.name in (*_SAME, *_BACK)
     else trick
     for trick in _WRITTEN
 )

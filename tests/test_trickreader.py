@@ -474,6 +474,18 @@ def test_what_stays_in_the_middle_of_the_picture_was_circled() -> None:
     assert math.isnan(_watching(roll, 0.9).held(1.0, 2.0))
 
 
+def test_one_second_round_something_near_makes_a_quick_orbit() -> None:
+    # As 2026-11-30 at 141.7 s: round in 2 s, only the middle second with the nose on it.
+    turn = _circling(50, 5, 330, 2.0)
+    camera = body_from_camera(turn.rates, -turn.uptilt)
+    stayed = np.where(np.abs(np.arange(len(turn)) / 200.0 - 3.0) < 0.6, 0.9, 0.2)[:, None]
+    middle = (1.0 - stayed) * FLOW_READS * np.stack([-camera[:, 1], camera[:, 0]], axis=1)
+    for grew, names in ((3.0, ["orbit"]), (1.0, [])):  # near, and far away
+        seen = turn.seeing(200.0, np.full(len(turn), grew), middle)
+        assert seen.held(2.0, 4.0) < 0.7
+        assert [name for name, _, _ in orbits(seen)] == names
+
+
 def test_a_banked_turn_is_not_an_orbit() -> None:
     # As the weave between poles later on the same flight.
     assert orbits(_circling(32, 38, 320, 3.1)) == []

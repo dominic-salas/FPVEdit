@@ -90,6 +90,7 @@ class DecodeConfig:
     look_up_deg: float = 20.0
     look_down_deg: float = -40.0
     spin_down_deg: float = -28.0  # ... and a dive's spin, from
+    dive_low: float = -0.9  # cosine from level: looking at the ground it never goes right over
     straight_down_deg: float = -65.0
     look_level_up_deg: float = 25.0
     # The share of a turn that went about the world's vertical. Above this it was a spin, not
@@ -336,7 +337,7 @@ def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
         "vertical": value >= config.vertical_deg and not group.up_mid <= config.inverted,
         "level": value <= config.level_deg,
         "nose-up": value >= config.look_up_deg,
-        "nose-down": value <= config.spin_down_deg,
+        "nose-down": value <= config.spin_down_deg and not group.up_low <= config.dive_low,
         # A snapped roll is a roll wherever the camera faced.
         "nose-level": group.peak >= config.snap_rate
         or config.look_down_deg < value < config.look_level_up_deg,
@@ -369,6 +370,10 @@ def _pause_attitude(track: Track | None, start: float, end: float) -> float:
     return float(np.median(finite)) if len(finite) else math.nan
 
 
+def _size(stroke: Stroke) -> float:
+    return stroke.degrees
+
+
 def _spins_along(stroke: Stroke, group: _Group, axis: np.ndarray) -> bool:
     """Whether ``stroke`` is a part of the group's spin about the vertical."""
     if not math.isfinite(stroke.spin):
@@ -385,7 +390,8 @@ def _one_axis(
         return False
     if step.degrees >= 700 and not step.more and group.mean_rate < config.joined * group.peak:
         return sum(m.degrees >= config.whole for m in members) < 2
-    return not (step.axis == "roll" and step.degrees == 360 and abs(axis[0]) > config.roll_pitch)
+    pitched = max(abs(axis[0]), abs(max(members, key=_size).axis[0]))
+    return not (step.axis == "roll" and step.degrees == 360 and pitched > config.roll_pitch)
 
 
 class _Fitter:
@@ -508,7 +514,8 @@ class _Fitter:
                 and axis_err <= 1.0
                 and step.seconds[0] <= duration <= step.seconds[1]
                 and step.min_rate <= size / max(duration, 1e-6) <= step.max_mean
-                and step.min_peak <= group.peak <= step.max_rate
+                # Its biggest part says how fast it was, not a tilt that ran into it.
+                and step.min_peak <= max(members, key=_size).peak <= step.max_rate
                 and _sign_ok(step, group.vector, done)
                 and _push_ok(step, group, config)
                 and _where_ok(step, group, config)
@@ -611,11 +618,11 @@ def _alone(strokes: Sequence[Stroke], first: int, last: int, config: DecodeConfi
 
 
 def _heads(trick: TrickDef, change: float, config: DecodeConfig) -> bool:
-    if trick.heading == "any" or not math.isfinite(change):
-        return True
-    if trick.heading == "same":
+    if trick.heading == "same" and math.isfinite(change):
         return change <= config.same_heading
-    return change >= config.back_heading
+    if trick.heading == "back" and math.isfinite(change):
+        return change >= config.back_heading
+    return True
 
 
 def _dropped(

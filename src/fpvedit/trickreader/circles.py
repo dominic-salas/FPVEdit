@@ -22,9 +22,11 @@ Where the picture was measured it settles the matter (`Track.held`): what an orb
 round stays in the middle of the picture while everything behind it swings past, and in a
 spin on the spot the middle swings past with the rest. On two orbits of the Tricktionary
 the middle moved less than a fifth of what the turning alone would have moved it, on its
-spins and dives about half (the flow reads short). Without it, a steady slide round an
-empty middle reads the same as an orbit, and without an accelerometer the quad is taken to
-have held its height.
+spins and dives about half (the flow reads short). A quick orbit is often flown into and
+out of with the nose elsewhere: then one second of it is enough, if what the camera sees
+also grew fast, as something near does when the quad swings round it. Without the picture,
+a steady slide round an empty middle reads the same as an orbit, and without an
+accelerometer the quad is taken to have held its height.
 """
 
 from __future__ import annotations
@@ -59,6 +61,12 @@ class CircleConfig:
     falls: float = 1.5  # m/s: coming down faster it is a dive
     held: float = 0.7  # of the middle's swing taken out: it circled what it looked at
     held_deg: float = 250.0  # ... and then this far round is an orbit, however quick
+    # A quick orbit: for ``watched_s`` of it, over ``watched_deg``, the middle was held and
+    # what the camera sees grew this fast (1/s). A pilot's three grew 3.0-3.2; of 150 other
+    # turns on the same flights none grew faster than 2.7.
+    watched_s: float = 1.0
+    watched_deg: float = 150.0
+    near: float = 2.5
     most_look: float = 15.0  # deg above the horizon: looking up is a reverse orbit
     drag: float = 0.4  # 1/s: speed a quad loses to the air, per m/s (45 deg holds 25 m/s)
 
@@ -73,6 +81,7 @@ class Circle:
     radius: float = math.nan  # m, about how wide the circle was
     held: float = math.nan  # how much the middle of the picture stayed there (`Track.held`)
     look: float = 0.0  # deg the camera looked above the horizon, on average
+    watched: bool = False  # it looked at one near thing for a second of it
 
 
 def _heading(track: Track, config: CircleConfig) -> tuple[FloatArray, FloatArray, FloatArray]:
@@ -139,16 +148,35 @@ def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
                     radius,
                     track.held(track.seconds(a), track.seconds(b)),
                     float(looked[a:b].mean()),
+                    _watched(track, rate, a, b, config),
                 )
             )
     return sorted(found, key=lambda circle: circle.start)
+
+
+def _watched(track: Track, rate: FloatArray, a: int, b: int, config: CircleConfig) -> bool:
+    """Whether for a second between samples ``a`` and ``b`` the quad swung round something
+    near that stayed in the middle of the picture."""
+    if track.middle is None or track.closing is None:
+        return False
+    width = round(config.watched_s * track.rate_hz)
+    for first in range(a, b - width + 1, max(1, width // 10)):
+        start, end = track.seconds(first), track.seconds(first + width)
+        if (
+            abs(float(rate[first : first + width].sum())) >= config.watched_deg * track.rate_hz
+            and track.closing_in(start, end) >= config.near
+            and track.held(start, end) >= config.held
+        ):
+            return True
+    return False
 
 
 def _faced(circle: Circle, config: CircleConfig) -> bool:
     """Whether the nose was on the middle of the circle: seen in the picture, or from how
     the quad leaned."""
     if math.isfinite(circle.held):
-        return circle.held >= config.held and circle.look <= config.most_look
+        kept = circle.held >= config.held or circle.watched
+        return kept and circle.look <= config.most_look
     return circle.facing >= config.facing and circle.lean >= config.least_lean
 
 

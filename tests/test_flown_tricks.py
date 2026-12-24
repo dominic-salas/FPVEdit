@@ -50,15 +50,21 @@ picture|tornado dive|2026-11-30 1:20.53
 -0.25 1.37s -4/-117/-297 up .9>.5>.7 low -.3 el 50 look -30 pk 360 sp 266
 picture|tornado dive|2026-11-30 2:26.03
 -0.22 1.79s -12/-143/-421 up .8>.5>.7 low -.3 el 60 look -38 pk 299 sp 401
-picture|tornado dive|2026-12-01 3:23.22
+picture|tornado dive|2026-12-01 3:23.22, tilted into
+-0.75 0.60s 10/39/103 up .8>.8>.4 low .4 el 56 look -21 pk 458 sp -95
 -0.15 1.90s 77/117/344 up .3>.4>.7 low -.2 el 64 look -46 pk 300 sp -358
 gyro|tornado dive|2026-12-08 2:50
 +0.45 1.74s 55/13/306 up .5>.1>-.2 low -.4 el 64 look -48 pk 276 sp -289
+picture|corkscrew|2026-11-29 1:00.37
+-0.26 0.73s -30/85/-332 up 1.0>.6>.6 low -1.0 el 15 look -19 pk 1169 sp 156
++0.47 1.33s 10/119/-385 up .6>.1>.5 low -.9 el 44 look -40 pk 621 sp 290
 picture|corkscrew|2026-12-03 2:47.91
 -1.15 1.60s 20/-18/-229 up .7>.9>-1.0 low -1.0 el 10 look 6 pk 842 sp 11
 +0.45 1.24s 3/8/-202 up -1.0>.5>.9 low -1.0 el 11 look -6 pk 314 sp 30
-gyro|juicy flick|2026-12-02 3:01.31
+gyro|yaw spin, juicy flick|2026-12-02 2:59.26 and 3:01.31
+-2.27 2.13s -20/-259/-369 up .5>.6>.7 low .4 el 78 look -22 pk 410 sp 439
 -0.14 1.37s 132/7/275 up .7>-.1>.5 low -.9 el 25 look -33 pk 704 sp -82
++1.22 0.63s 10/8/76 up .5>.7>.6 low .5 el 42 look -12 pk 190 sp -46
 picture|roll|2026-11-30 1:34.86
 -0.20 1.22s -5/104/373 up 1.0>.8>.9 low -.8 el 28 look -6 pk 922 sp -179
 cut|roll, roll|2026-12-03 1:42.09 and 1:43.37, named one by one
@@ -81,6 +87,7 @@ picture|split-S reverse|2026-11-30 1:36.55
 gyro|split-S reverse|2026-12-03 1:29.12, forwards first
 -0.07 0.38s -155/1/-19 up .9>.2>-.9 low -.9 el 15 look -39 pk 744 sp 46
 +0.31 0.75s -49/6/-168 up -.9>.3>.9 low -.9 el 13 look 8 pk 364 sp 38
++1.06 0.68s -245/5/-20 up .9>-.1>-.2 low -1.0 el 10 look -4 pk 800 sp -44
 picture|moonwalk, tornado dive|2026-12-03 1:39.19 and 1:40.19
 -0.58 1.13s 279/5/-4 up .8>.8>-.7 low -1.0 el 6 look -2 pk 1029 sp 57
 +1.05 0.39s -71/-206/57 up -1.0>-.4>-.4 low -1.0 el 43 look -19 pk 927 sp -157
