@@ -81,7 +81,7 @@ def facing_angle(forward: float, inward: float, rate: float, drag: float) -> flo
 def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
     """Every steady turn of `CircleConfig.eight_deg` or more, whichever way it was flown."""
     config = config or CircleConfig()
-    if track.source != "gyro" or len(track) == 0 or not np.isfinite(track.push).any():
+    if len(track) == 0 or not np.isfinite(track.up).any():
         return []
     hz = track.rate_hz
     rate, forward, sideways = _heading(track, config)

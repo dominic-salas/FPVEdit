@@ -233,8 +233,10 @@ def _angle_tolerance(step: Step, group: _Group, over: float, picture: bool, tol:
         return tol
     if _turned_over(step, group) and step.degrees == 180 and step.axis in ("pitch", "roll"):
         return max(tol, step.stray)
-    # The flow loses degrees in a snapped turn; upright before and after, it went round.
+    # The flow loses degrees in a snapped turn; upright before and after, it went round
+    # (unless it turned about the vertical, which leaves it upright however far it goes).
     round_again = min(group.up_start, group.up_end) >= 0.5 and group.peak >= 550.0
+    round_again &= step.axis in ("pitch", "roll", "pitch+roll", "lens")
     if picture and step.degrees == 360 and over < 0 and round_again:
         return max(tol, 165.0)
     return tol

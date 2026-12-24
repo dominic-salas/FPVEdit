@@ -16,6 +16,7 @@ check that.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -49,6 +50,21 @@ class Flight:
     accel: FloatArray  # (n, 3) g, camera axes
     uptilt: float
     tricks: list[tuple[str, float, float]] = field(default_factory=list)  # name, start, end
+    up: FloatArray = field(default_factory=lambda: np.empty((0, 3)))  # true up, camera axes
+
+
+GravityReading = tuple[float, tuple[float, float, float], float]  # s, unit up, unsure deg
+
+
+@dataclass
+class Footage:
+    """What the picture of a flight gives: see `trickreader.track.from_picture`."""
+
+    fps: float
+    rotation: FloatArray  # (n, 3) deg/s, the flow's turning, camera axes
+    confidence: FloatArray
+    gravity: list[GravityReading]  # read from the picture as it is
+    turned_gravity: list[GravityReading]  # ... and from it turned a quarter
 
 
 def _rotation(vector: FloatArray) -> FloatArray:
@@ -77,6 +93,7 @@ class Simulator:
         self.time = 0.0
         self.rates: list[FloatArray] = []
         self.pushes: list[FloatArray] = []
+        self.ups: list[FloatArray] = []
         self.tricks: list[tuple[str, float, float]] = []
 
     # One sample --------------------------------------------------------------------
@@ -87,6 +104,7 @@ class Simulator:
         force_world = self.orientation @ body_force + drag
         self.velocity += (force_world - UP) * GRAVITY * self.dt
         self.pushes.append(self.orientation.T @ force_world)
+        self.ups.append(self.orientation.T @ UP)
         self.rates.append(rate_deg.copy())
         self.orientation = self.orientation @ _rotation(np.radians(rate_deg) * self.dt)
         self.time += self.dt
@@ -207,7 +225,66 @@ class Simulator:
         vibration = self.rng.normal(0, 0.25, (count, 3)) * (np.abs(pushes[:, 1:2]) + 0.2)
         accel = np.clip(to_camera(pushes) + vibration, -4, 4) * self.accel_signs
         times = np.arange(count, dtype=np.float64) * self.dt
-        return Flight(times, gyro, accel, self.uptilt, list(self.tricks))
+        up = to_camera(np.asarray(self.ups))
+        return Flight(times, gyro, accel, self.uptilt, list(self.tricks), up)
+
+
+# The picture's view of it ----------------------------------------------------------------
+
+
+def _read_gravity(rng: np.random.Generator, up: FloatArray) -> tuple[FloatArray, float]:
+    """What the gravity model says of a picture whose true up is ``up`` (camera axes). It
+    takes every picture for one about upright: it finds the horizon well when the picture
+    is, reads one upside down as its mirror, and makes something up for one on its side.
+    Looking far up or down it says about 40 degrees and little of the lean."""
+    roll = math.degrees(math.atan2(up[0], -up[1]))
+    steep = abs(math.degrees(math.asin(float(np.clip(up[2], -1, 1)))))
+    off = 5.0
+    if abs(roll) < 50:
+        seen = up
+    elif abs(roll) > 130:
+        seen = -up
+    else:
+        lean, pitch = np.radians(rng.normal(0, 15)), np.radians(rng.normal(0, 25))
+        seen = np.array([math.sin(lean), -math.cos(lean) * math.cos(pitch), math.sin(pitch)])
+        off = 10.0
+    if steep > 40:
+        pitch = math.copysign(math.radians(rng.normal(38, 3)), seen[2])
+        lean = math.atan2(seen[0], -seen[1]) * max(0.0, (70 - steep) / 30)
+        across = math.cos(pitch)
+        seen = np.array([math.sin(lean) * across, -math.cos(lean) * across, math.sin(pitch)])
+        off = 8.0
+    said = seen + np.radians(rng.normal(0, off / math.sqrt(2), 3))
+    return said / np.linalg.norm(said), float(np.clip(rng.normal(off, 2), 3, 25))
+
+
+def film(flight: Flight, seed: int, fps: float = 60.0, every_s: float = 0.25) -> Footage:
+    """The flight as its picture tells it. As measured against the gyro on real recordings:
+    the flow reads about four fifths of a turn, more or less, and loses fast frames to
+    blur; over plain sky it reads a part of the turning and is sure of it."""
+    rng = np.random.default_rng(seed)
+    step = 1.0 / fps
+    count = int(flight.times[-1] / step)
+    edges = np.searchsorted(flight.times, np.arange(count + 1) * step)
+    true = np.stack([flight.gyro[a:b].mean(axis=0) for a, b in itertools.pairwise(edges)])
+    speed = np.linalg.norm(true, axis=1)
+    reads = np.clip(0.8 + 0.1 * np.sin(np.arange(count) / fps * 2.1 + rng.uniform(0, 6)), 0.6, 1)
+    confidence = np.clip(rng.normal(0.8, 0.1, count) - speed / 1500, 0.02, 1.0)
+    lost = rng.random(count) < np.clip((speed - 350) / 900, 0, 0.7)
+    confidence[lost] = rng.uniform(0.0, 0.25, int(lost.sum()))
+    reads[lost] *= rng.uniform(0.0, 0.6, int(lost.sum()))
+    sky = np.degrees(np.arcsin(np.clip(flight.up[edges[:-1], 2], -1, 1))) > 55
+    reads[sky] *= rng.uniform(0.3, 0.8, int(sky.sum()))
+    rotation = true * reads[:, None] + rng.normal(0, 3, (count, 3))
+    plain, turned = [], []
+    for seconds in np.arange(0.1, count * step - 0.05, every_s):
+        up = flight.up[np.searchsorted(flight.times, seconds)]
+        said, unsure = _read_gravity(rng, up)
+        plain.append((float(seconds), (float(said[0]), float(said[1]), float(said[2])), unsure))
+        # Turned a quarter to the left: right is up, up is left.
+        said, unsure = _read_gravity(rng, np.array([up[1], -up[0], up[2]]))
+        turned.append((float(seconds), (float(-said[1]), float(said[0]), float(said[2])), unsure))
+    return Footage(fps, rotation, confidence, plain, turned)
 
 
 # How a pilot flies each trick -----------------------------------------------------------

@@ -287,6 +287,67 @@ def test_picture_track_carries_gravity_near_its_readings() -> None:
     assert len(found) == 1 and abs(found[0].degrees - 360) < 20
 
 
+def _tilted(pitch_deg: float) -> tuple[float, float, float]:
+    """The camera's up vector after pitching back ``pitch_deg`` from level."""
+    pitch = math.radians(pitch_deg)
+    return (0.0, -math.cos(pitch), math.sin(pitch))
+
+
+def test_a_picture_taken_upside_down_is_told_by_the_turning() -> None:
+    """The gravity model takes every picture for an upright one: over the top of a loop it
+    says the mirror of the truth. The flow, which reads the loop a third short, still tells
+    that the quad went over, and the readings say how far it really turned."""
+    fps, start, end = 60.0, 120, 210
+    truth = np.zeros(420)
+    truth[start:end] = 360.0 / (end - start)
+    angle = np.cumsum(truth)
+    rotation = np.zeros((420, 3))
+    rotation[:, 0] = truth * fps * 0.8 * 0.67
+    gravity = []
+    for frame in range(6, 420, 15):
+        up = np.array(_tilted(float(angle[frame - 1])))
+        gravity.append((frame / fps, tuple(up if up[1] < 0 else -up), 6.0))
+    track = from_picture(rotation, fps, gravity=gravity)
+    true = np.stack([_tilted(float(a)) for a in np.concatenate([[0.0], angle[:-1]])])
+    off = np.degrees(np.arccos(np.clip(np.sum(track.up * true, axis=1), -1.0, 1.0)))
+    assert np.nanmax(off) < 20
+    assert track.upright[165] < -0.9
+    turned = track.rates[:, 0].sum() / fps
+    assert abs(turned - 360) < 30  # the flow alone says 240
+
+
+def test_looking_straight_up_is_told_by_the_turning() -> None:
+    """The model never says more than about 40 degrees up. Rolling at the sky, its horizon
+    would have to roll too: that it does not says the camera faced straight up."""
+    fps = 60.0
+    rotation = np.zeros((360, 3))
+    rotation[:, 2] = 150 * 0.8
+    gravity = [(t, _tilted(39.0), 11.0) for t in np.arange(0.1, 5.9, 0.25)]
+    track = from_picture(rotation, fps, gravity=gravity)
+    assert np.nanmedian(track.nose) > 70
+
+
+def test_simulated_footage_is_read_without_a_gyro() -> None:
+    """The picture of a simulated flight: the flow reads turns short and loses blurred
+    frames, and the gravity readings are mirrored, capped or made up, as the model's are."""
+    names = ["back flip", "yaw spin", "roll", "orbit", "front flip", "split-S"]
+    flown = simulate.flight(names, seed=7, gap_s=2.0)
+    seen = simulate.film(flown, seed=7)
+    track = from_picture(
+        seen.rotation,
+        seen.fps,
+        confidence=seen.confidence,
+        gravity=seen.gravity,
+        turned_gravity=seen.turned_gravity,
+        uptilt=flown.uptilt,
+    )
+    at = np.searchsorted(flown.times, np.arange(len(track)) / seen.fps)
+    true = body_from_camera(flown.up[at], flown.uptilt)
+    off = np.degrees(np.arccos(np.clip(np.sum(track.up * true, axis=1), -1.0, 1.0)))
+    assert np.nanpercentile(off, 95) < 20
+    assert [r.name for r in read_track(track).tricks] == names
+
+
 def test_body_axes_take_out_the_camera_tilt() -> None:
     roll_in_camera = np.array([[0.0, math.sin(math.radians(30)), math.cos(math.radians(30))]])
     body = body_from_camera(roll_in_camera, 30.0)
