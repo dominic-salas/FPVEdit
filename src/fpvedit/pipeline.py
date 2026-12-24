@@ -100,7 +100,7 @@ from fpvedit.render import (
 from fpvedit.source import AUTO, Source, SourceKind
 from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
-from fpvedit.trickreader.track import Track, from_picture
+from fpvedit.trickreader.track import GravityReading, Track, from_picture
 from fpvedit.tricks import (
     PATTERNS,
     SPIN_PARTS,
@@ -566,10 +566,12 @@ PAIRED = "paired gyro"  # `Attitude.source` of goggle turns taken from the camer
 def picture_track(
     cuts: CutMap,
     gravity: Mapping[float, tuple[Any, float] | None],
+    turned: Mapping[float, tuple[Any, float] | None],
     found: attitude.Attitude,
 ) -> Track:
     """The quad's attitude through a recording without a gyro log, from the flow's
-    turning, GeoCalib's gravity readings and the OSD throttle (`trickreader.track`)."""
+    turning, GeoCalib's gravity readings (``turned``: from the picture turned a quarter)
+    and the OSD throttle (`trickreader.track`)."""
     signals = cuts.signals
     count = len(signals.rotation)
     throttle = None
@@ -577,17 +579,21 @@ def picture_track(
         times = np.arange(count) / cuts.fps
         source = np.arange(len(signals.throttle.values)) / signals.throttle.fps
         throttle = np.interp(times, source, signals.throttle.values, left=np.nan, right=np.nan)
-    readings = [
-        (t, tuple(float(v) for v in up), float(uncertainty))
-        for t, reading in sorted(gravity.items())
-        if reading is not None
-        for up, uncertainty in [reading]
-    ]
+
+    def known(readings: Mapping[float, tuple[Any, float] | None]) -> list[GravityReading]:
+        return [
+            (t, (float(up[0]), float(up[1]), float(up[2])), float(uncertainty))
+            for t, reading in sorted(readings.items())
+            if reading is not None
+            for up, uncertainty in [reading]
+        ]
+
     return from_picture(
         signals.rotation,
         cuts.fps,
         confidence=signals.confidence,
-        gravity=readings,  # type: ignore[arg-type]
+        gravity=known(gravity),
+        turned_gravity=known(turned),
         throttle=throttle,
         uptilt=found.uptilt,
     )
@@ -876,7 +882,8 @@ def measure_turns(
         if c.cuts is not None
         and (c.cuts.signals.attitude is None or c.cuts.signals.attitude.source != PAIRED)
     ]  # paired goggle recordings take their cameras' turns again at the end
-    wanted = []
+    wanted: list[attitude.Wanted] = []
+    grids: dict[int, list[attitude.Wanted]] = {}
     spinning: dict[int, list[tuple[float, float]]] = {}
     for clip, cuts in clips:
         # A slow spin about the lens is a trippy spin when the camera looks up and a
@@ -898,15 +905,28 @@ def measure_turns(
                 for pad in attitude.AttitudeConfig().pads_s
                 if t.start - pad >= 0
             }
-            wanted.append((clip.info, sorted(befores | through)))
+            wanted.append(attitude.Wanted(clip.info, sorted(befores | through)))
             continue
         spans = attitude.fast_turns(cuts.signals.rotation, cuts.fps)
-        wanted.append((clip.info, sorted({*attitude.anchor_times(spans, cuts.fps), *through})))
-    if not any(times for _, times in wanted):
+        around = sorted({*attitude.anchor_times(spans, cuts.fps), *through})
+        wanted.append(attitude.Wanted(clip.info, around))
+        if cuts.signals.track is None:
+            # Which way was up all the way through, tricks included: every other reading and
+            # those from the turned picture only where they are quick to have.
+            busy, calm = attitude.grid_times(cuts.signals.rotation, cuts.fps)
+            grids[clip.index] = [
+                attitude.Wanted(clip.info, sorted([*calm, *busy[::2]])),
+                attitude.Wanted(clip.info, busy[1::2], extra=True),
+                attitude.Wanted(clip.info, busy, turned=True, extra=True),
+            ]
+    asked = [*wanted, *(one for grid in grids.values() for one in grid)]
+    if not any(one.times for one in asked):
         return plan
-    readings = attitude.read_gravity_in_process(
-        tools, wanted, cache_dir=cache_dir, device=device, progress=progress
+    read = attitude.read_gravity_in_process(
+        tools, asked, cache_dir=cache_dir, device=device, progress=progress
     )
+    readings, rest = read[: len(wanted)], iter(read[len(wanted) :])
+    through_all = {index: [next(rest) for _ in grid] for index, grid in grids.items()}
     measured: dict[int, CutMap] = {}
     for (clip, cuts), gravity in zip(clips, readings, strict=True):
         logged = cuts.signals.attitude
@@ -925,7 +945,9 @@ def measure_turns(
         found = dataclasses.replace(found, looks=looks)
         signals = dataclasses.replace(cuts.signals, attitude=found)
         if signals.track is None:
-            signals = dataclasses.replace(signals, track=picture_track(cuts, gravity, found))
+            plain, between, turned = through_all[clip.index]
+            track = picture_track(cuts, {**gravity, **plain, **between}, turned, found)
+            signals = dataclasses.replace(signals, track=track)
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
 
     def named(moment: Moment, found: attitude.Attitude, clip: int) -> Moment:

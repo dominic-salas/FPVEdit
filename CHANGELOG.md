@@ -6,6 +6,13 @@
   kept on it is now named. The app works out from how the quad leans whether it slid round
   sideways (an orbit) or flew round nose first (an ordinary banked turn). Two orbits, one each
   way, are a figure 8.
+- **Which way is up, without a gyro log.** Recordings with no gyro log now get their "up"
+  from many more pictures: four a second through the tricks and one a second between them.
+  The gravity model takes every picture for an upright one, so one taken upside down came out
+  as its mirror and named the wrong trick. The app now settles all the readings together with
+  how the picture turned, and uses them to put right the turns the picture reads short.
+- **Inverted yaw spins and quick orbits** are named, a yaw spin thrown at the ground stays a
+  yaw spin, and a slow roll over something is a barrel roll or a corkscrew.
 - **Loose split-S.** A half roll that stops on its side, or a short pull out, still makes a
   split-S when the quad came out upright and lower.
 - **Mouse side buttons.** The Back and Forward buttons on the side of the mouse (and the Back and

@@ -40,6 +40,8 @@ from numpy.typing import NDArray
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 
+GravityReading = tuple[float, tuple[float, float, float], float]  # s, up (camera), unsure deg
+
 UP_BODY = np.array([0.0, -1.0, 0.0])  # the quad's own up (y points down)
 NOSE_BODY = np.array([0.0, 0.0, 1.0])
 
@@ -72,13 +74,16 @@ class TrackConfig:
     # Picture tracks: a gravity reading more unsure than this (deg) is not used, and none
     # is surer than the least, whatever it says. The flow's turning strays from the truth
     # by a share of what it read, and as a random walk (deg per root second) that grows
-    # where the flow was unsure: over plain sky it reads next to nothing.
+    # where the flow was unsure. Measured against the gyro on 8 recordings (2026-12-24):
+    # a turn is seldom read long (5 in 100 by a fifth), but often short, the more so the
+    # more of it was unsure.
     max_uncertainty: float = 25.0
     least_uncertainty: float = 6.0
-    strays_share: float = 0.12
-    short_share: float = 0.5  # ... and falls short by this share more where it was unsure
-    strays: float = 20.0
-    strays_unsure: float = 40.0
+    strays_share: float = 0.1
+    short_share: float = 0.12
+    short_unsure: float = 1.2
+    strays: float = 12.0
+    strays_unsure: float = 50.0
     # Which way up each reading was (`settle`): what it costs to take one for a picture
     # taken upside down, for one read with the picture turned a quarter, and to pass one
     # over as misread, at most this many in a row.
@@ -95,6 +100,11 @@ class TrackConfig:
     skip_cost: float = 3.0
     skip_calm: float = 8.0  # ... while hardly turning: an upright calm picture reads well
     most_skipped: int = 4
+    # No freestyle quad turns much faster than this (deg/s, over `fast_s`), so a stretch
+    # that would need it is not one; how hard that holds (deg/s).
+    fastest: float = 1200.0
+    fastest_spread: float = 100.0
+    fast_s: float = 0.1
     passes: int = 3  # of settling the readings and correcting the turning by them
     known_deg: float = 25.0  # up is known where the readings together are this sure
     # What the flow reads of a true turn above 100 deg/s, its blurred frames filled in:
@@ -408,17 +418,31 @@ class Drift:
     """How far the flow's turning may have strayed between two samples."""
 
     turned: FloatArray  # deg turned up to each sample
+    read: FloatArray  # ... and what the flow read of them
+    speed: FloatArray  # deg/s, smoothed
     unseen: FloatArray  # ... the part of them read from unsure frames
     walked: FloatArray  # deg^2 of random walk up to each sample
     vector: FloatArray  # (n, 3) the turning summed up to each sample, deg, body axes
     share: float
 
     @classmethod
-    def of(cls, rates: FloatArray, sure: FloatArray, rate_hz: float, config: TrackConfig) -> Drift:
+    def of(
+        cls,
+        rates: FloatArray,
+        sure: FloatArray,
+        rate_hz: float,
+        config: TrackConfig,
+        read: FloatArray | None = None,
+    ) -> Drift:
+        """The drift of ``rates``, which may have been corrected from the ``read`` ones."""
         walk = config.strays**2 + (config.strays_unsure * (1.0 - sure)) ** 2
         speed = np.linalg.norm(rates, axis=1)
+        first = speed if read is None else np.linalg.norm(read, axis=1)
+        width = max(1, round(config.fast_s * rate_hz))
         return cls(
             np.cumsum(speed) / rate_hz,
+            np.cumsum(first) / rate_hz,
+            _box(speed, width) / width,
             np.cumsum(speed * (1.0 - sure)) / rate_hz,
             np.cumsum(walk) / rate_hz,
             np.cumsum(rates, axis=0) / rate_hz,
@@ -431,7 +455,7 @@ class Drift:
         return np.asarray(share**2 + np.abs(self.walked[a] - self.walked[b]), dtype=np.float64)
 
 
-SCALES = np.arange(0.7, 2.01, 0.1)  # what a turn may have been, over what the flow read
+SCALES = np.arange(0.7, 2.41, 0.1)  # what a turn may have been, over what the flow read
 
 
 def _turned_by(vectors: FloatArray, turns: FloatArray) -> FloatArray:
@@ -479,8 +503,13 @@ def settle(
             unseen = float(drift.unseen[b] - drift.unseen[a]) / max(turned, 1e-9)
             spread = unsure[i][:, None] ** 2 + unsure[j][None, :] ** 2
             spread += float(drift.walked[b] - drift.walked[a])
-            over = drift.share + config.short_share * unseen
-            stretch = ((SCALES - 1.0) / np.where(SCALES > 1.0, over, drift.share)) ** 2 / 2.0
+            # Over what the flow read, with what earlier passes made of it.
+            over = SCALES * turned / max(float(drift.read[b] - drift.read[a]), 1e-9) - 1.0
+            short = over / (config.short_share + config.short_unsure * unseen**3)
+            stretch = np.where(over > 0.0, short, (over / drift.share) ** 2 / 2.0)
+            top = float(drift.speed[a : b + 1].max())
+            beyond = np.maximum(0.0, SCALES * top - max(top, config.fastest))
+            stretch = stretch + (beyond / config.fastest_spread) ** 2 / 2.0
             extra = (SCALES - 1.0)[:, None] * (drift.vector[b] - drift.vector[a])[None, :]
             carried = _turned_by(says[i] @ world[b], extra)  # (scales, ways of i, 3)
             apart = np.degrees(np.arccos(np.clip(carried @ ways[j].T, -1, 1)))
@@ -604,8 +633,8 @@ def from_picture(
     fps: float,
     *,
     confidence: FloatArray | None = None,
-    gravity: Sequence[tuple[float, tuple[float, float, float], float]] = (),
-    turned_gravity: Sequence[tuple[float, tuple[float, float, float], float]] = (),
+    gravity: Sequence[GravityReading] = (),
+    turned_gravity: Sequence[GravityReading] = (),
     throttle: FloatArray | None = None,
     uptilt: float = 0.0,
     config: TrackConfig | None = None,
@@ -650,8 +679,10 @@ def from_picture(
     everywhere = np.arange(count)
     up = np.full((count, 3), np.nan)
     if ordered:
+        read = rates
         for _ in range(config.passes):
-            world, drift = _matrices(_orientations(rates, fps)), Drift.of(rates, sure, fps, config)
+            world = _matrices(_orientations(rates, fps))
+            drift = Drift.of(rates, sure, fps, config, read)
             settled = settle(world, drift, ordered, config)
             at = np.array([one.index for one in settled])
             smooth = fused_up(world, drift, settled, at, config)
@@ -660,7 +691,8 @@ def from_picture(
                 for one, there in zip(settled, smooth, strict=True)
             ]
             rates = corrected(rates, fps, drift, anchors, config)
-        world, drift = _matrices(_orientations(rates, fps)), Drift.of(rates, sure, fps, config)
+        world = _matrices(_orientations(rates, fps))
+        drift = Drift.of(rates, sure, fps, config, read)
         settled = settle(world, drift, ordered, config)
         up = fused_up(world, drift, settled, everywhere, config)
     push = np.full(count, np.nan)

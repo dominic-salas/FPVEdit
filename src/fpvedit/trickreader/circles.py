@@ -14,8 +14,12 @@ same flight 26.
 
 A figure 8 is one circle and then another the other way.
 
+A quad nosed down and spinning flies a circle too, only a tiny one: how hard the props
+pulled inwards and how fast it turned say how wide it was (`Circle.radius`), and that
+tells a quick orbit round something close from a spin at the ground.
+
 What it circled is not seen, so a steady slide round an empty middle reads the same.
-Needs the accelerometer, so picture tracks have none.
+Without an accelerometer the quad is taken to have held its height.
 """
 
 from __future__ import annotations
@@ -35,12 +39,15 @@ FloatArray = NDArray[np.float64]
 class CircleConfig:
     smooth_s: float = 0.5
     least_rate: float = 20.0  # deg/s: the nose goes round at least this fast ...
-    most_rate: float = 220.0  # ... and at most this: faster is a spin
+    most_rate: float = 300.0  # ... and at most this: faster is a spin
     bridge_s: float = 1.5  # slowing down for this long is still the same circle
     over: float = 0.0  # cosine from level: tipped past its side, it is flying a trick
     level_nose: float = 0.3  # a nose nearer the vertical than this has no heading
     orbit_deg: float = 270.0
     orbit_s: float = 2.5
+    quick_deg: float = 230.0  # a quick one, round something close, may be shorter
+    quick_s: float = 1.3
+    least_radius: float = 1.2  # m: rounder than this it spun on the spot
     eight_deg: float = 200.0  # each half of a figure 8 turns at least this far
     eight_gap_s: float = 2.0
     facing: float = 45.0  # deg between the nose and the way it flies, at least
@@ -55,6 +62,7 @@ class Circle:
     degrees: float  # the nose's heading change; positive to the right
     facing: float  # deg between the nose and the way it flew; 90 is nose on the middle
     lean: float  # deg from level, on average
+    radius: float = math.nan  # m, about how wide the circle was
 
 
 def _heading(track: Track, config: CircleConfig) -> tuple[FloatArray, FloatArray, FloatArray]:
@@ -103,6 +111,12 @@ def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
             degrees = float(rate[a:b].sum() / hz)
             if way * degrees < config.eight_deg:
                 continue
+            pushed = track.push[a:b]
+            if not np.isfinite(pushed).mean() > 0.5:  # holding its height
+                pushed = 1.0 / np.maximum(upright[a:b], 0.3)
+            pull = pushed * np.hypot(forward[a:b], sideways[a:b])
+            turning = math.radians(abs(degrees) / seconds)
+            radius = 9.80665 * float(np.nanmean(pull)) / turning**2
             ahead, inward = float(forward[a:b].mean()), float(way * sideways[a:b].mean())
             found.append(
                 Circle(
@@ -111,6 +125,7 @@ def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
                     degrees,
                     facing_angle(ahead, inward, abs(degrees) / seconds, config.drag),
                     float(np.degrees(np.arccos(np.clip(upright[a:b], -1.0, 1.0))).mean()),
+                    radius,
                 )
             )
     return sorted(found, key=lambda circle: circle.start)
@@ -137,7 +152,10 @@ def orbits(track: Track, config: CircleConfig | None = None) -> list[tuple[str, 
             found.append(("figure 8", first.start, second.end))
             k += 2
             continue
-        if abs(first.degrees) >= config.orbit_deg and first.end - first.start >= config.orbit_s:
+        turned, seconds = abs(first.degrees), first.end - first.start
+        long = turned >= config.orbit_deg and seconds >= config.orbit_s
+        quick = turned >= config.quick_deg and config.quick_s <= seconds < config.orbit_s
+        if (long or quick) and first.radius >= config.least_radius:
             found.append(("orbit", first.start, first.end))
         k += 1
     return found

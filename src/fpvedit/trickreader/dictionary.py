@@ -39,9 +39,9 @@ class Step:
     ``where``: "vertical" (the turn's axis near vertical: a flat spin), "level" (axis near
     level: a loop in a vertical plane), "side" (that, with the quad on its side),
     "nose-up"/"nose-down" (the
-    camera well above/below the horizon), "nose-level" (neither), "rolled" (it went upside
-    down and did not spin about the vertical); for a pause, "inverted"
-    or "upright". Needs gravity unless ``soft`` (then an
+    camera well above/below the horizon), "nose-level" (neither), "not nose-up",
+    "rolled" (it went upside down and did not spin about the vertical), "inverted" (flown
+    upside down); for a pause, "inverted" or "upright". Needs gravity unless ``soft`` (then an
     unknown attitude passes).
     """
 
@@ -149,14 +149,25 @@ TRICKS: tuple[TrickDef, ...] = (
             ),
         ),
     ),
+    # Seen to go right over and round, they may be as lazy as they like.
+    TrickDef(
+        "barrel roll", (Step("roll", 360, 75, push="high", slow=2.2, min_rate=100, where="rolled"),)
+    ),
+    TrickDef(
+        "corkscrew",
+        (Step("roll", 720, 90, push="high", slow=2.2, more=True, min_rate=100, where="rolled"),),
+    ),
     # Three turns or more without a stop are a corkscrew however fast.
     TrickDef("corkscrew", (Step("roll", 1080, 90, more=True, min_rate=220),)),
-    TrickDef("yaw spin", (Step("yaw", 360, 80, where="vertical", min_rate=150),)),
+    TrickDef("yaw spin", (Step("yaw", 360, 80, where="vertical", min_rate=150, more=True),)),
     # Without gravity, slow yaw may be an orbit or a carve: only a quick one is a spin.
-    TrickDef("yaw spin", (Step("yaw", 360, 80, where="vertical", soft=True, min_rate=250),)),
+    TrickDef(
+        "yaw spin",
+        (Step("yaw", 360, 80, where="vertical", soft=True, min_rate=250, more=True),),
+    ),
     # Looking down at the ground, a spin is mostly roll stick. It never takes the quad over.
-    # A steady slow one is a tornado dive.
-    TrickDef("yaw spin", (Step("spin", 360, 80, min_rate=165, min_peak=360),)),
+    # A steady slow one is a tornado dive; one looking up is a trippy spin.
+    TrickDef("yaw spin", (Step("spin", 360, 80, where="not nose-up", min_rate=165, min_peak=360),)),
     # A roll with yaw in it, the camera's horizon going right round.
     TrickDef(
         "roll",
@@ -180,11 +191,11 @@ TRICKS: tuple[TrickDef, ...] = (
     # Loops: a full pitch with the props pushing.
     TrickDef(
         "power loop",
-        (Step("pitch", 360, 80, sign="back", push="high", slow=1.6, where="level", soft=True),),
+        (Step("pitch", 360, 80, sign="back", push="high", slow=1.1, where="level", soft=True),),
     ),
     TrickDef(
         "Matty flip",
-        (Step("pitch", 360, 80, sign="front", push="high", slow=1.6, where="level", soft=True),),
+        (Step("pitch", 360, 80, sign="front", push="high", slow=1.1, where="level", soft=True),),
     ),
     TrickDef(
         "double flip Matty",
@@ -243,6 +254,16 @@ TRICKS: tuple[TrickDef, ...] = (
             Step("yaw", 360, 80, more=True),
             Step("roll", 180, 55),
         ),
+    ),
+    # Seen to be upside down through the spin, however it got there and out of it.
+    TrickDef("inverted yaw spin", (Step("yaw", 360, 80, where="inverted", min_rate=150),), False),
+    TrickDef(
+        "inverted yaw spin",
+        (
+            Step("pitch", 180, 55, over_by=0.8, stray=100.0),
+            Step("yaw", 360, 80, more=True, where="inverted"),
+        ),
+        clean=False,
     ),
     TrickDef(
         "wacky roll",

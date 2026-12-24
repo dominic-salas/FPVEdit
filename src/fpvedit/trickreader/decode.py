@@ -58,7 +58,10 @@ class DecodeConfig:
     # A flip is punched into and then snapped round with the throttle cut: real ones peaked
     # at 750-1170 deg/s with 4 g just before and 0.2-1 g over the top. A loop is pushed
     # round: slower, with the props still pulling. So the peak rate tells them apart first.
-    flip_s: float = 1.6  # s: a flip whose push is unknown is done by now
+    # s: a roll, and a flip on the pitch axis, whose push is unknown is done by now unless
+    # it was snapped; a slower pitch is a loop.
+    flip_s: float = 1.6
+    pitch_flip_s: float = 1.1
     snap_rate: float = 550.0  # deg/s: faster than this is snapped whatever the push
     push_low: float = 1.2  # a low push is at most this (g; 1 is a hover)
     push_high: float = 1.2  # a high push is at least this
@@ -82,6 +85,7 @@ class DecodeConfig:
     # pilot named on 2026-12-08 read 0.74-0.96, his rolls 0.2 and less.
     spin_share: float = 0.65
     spin_upright: float = -0.2  # a spin more upside down than this is an inverted one
+    inverted: float = -0.3  # cosine from level: a turn flown upside down is under this
     rolled_low: float = -0.3  # a roll about the lens must at least get this far over
     over_tol: float = 1.8  # a half turn that turned the quad over may stray this much more
     drop_m: float = 0.5  # a trick that drops loses at least this much height
@@ -211,7 +215,8 @@ def _push_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     duration = group.end - group.start
     if not math.isfinite(group.push):
         slow = duration >= step.slow and not snapped
-        return slow if step.push == "high" else snapped or duration < config.flip_s
+        limit = config.pitch_flip_s if step.axis == "pitch" else config.flip_s
+        return slow if step.push == "high" else snapped or duration < limit
     if step.push == "low":
         # Punched into and cut over the top is a flip too, however slowly it went round.
         cut = step.axis == "pitch" and group.push_over <= config.push_low
@@ -250,12 +255,16 @@ def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     # Only looking down: with the camera up, a roll goes partly about the vertical too.
     if step.where == "nose-level" and group.share > config.spin_share and not group.look > 0:
         return False
+    if step.where == "inverted":
+        return group.up_mid <= config.inverted
+    if step.where == "not nose-up":
+        return not group.look >= config.look_up_deg
     value = group.look if step.where.startswith("nose") else group.elevation
     if not math.isfinite(value):
         return step.soft
     checks = {
         "side": value <= config.level_deg and not group.up_most > config.side_cos,
-        "vertical": value >= config.vertical_deg,
+        "vertical": value >= config.vertical_deg and not group.up_mid <= config.inverted,
         "level": value <= config.level_deg,
         "nose-up": value >= config.look_up_deg,
         "nose-down": value <= config.look_down_deg,

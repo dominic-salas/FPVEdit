@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 import numpy as np
 from numpy.typing import NDArray
 
+from fpvedit.trickreader.track import GravityReading
+
 FloatArray = NDArray[np.float64]
 
 GRAVITY = 9.80665
@@ -51,9 +53,6 @@ class Flight:
     uptilt: float
     tricks: list[tuple[str, float, float]] = field(default_factory=list)  # name, start, end
     up: FloatArray = field(default_factory=lambda: np.empty((0, 3)))  # true up, camera axes
-
-
-GravityReading = tuple[float, tuple[float, float, float], float]  # s, unit up, unsure deg
 
 
 @dataclass

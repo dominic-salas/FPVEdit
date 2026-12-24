@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -24,7 +25,7 @@ from fpvedit.attitude import (
     measure,
     resolve,
 )
-from fpvedit.media import Tools
+from fpvedit.media import Tools, find_tools, probe
 from fpvedit.montage import CutMap, Moment, MomentKind, MontageConfig, Shot
 from fpvedit.pipeline import Clip, MontagePlan, keep_rated, measure_turns
 from fpvedit.rating import ClipSignals, rate_shot
@@ -168,9 +169,9 @@ def test_measure_turns_renames_and_rates_the_flips_again(monkeypatch: pytest.Mon
     assert before is not None and before.clean < 1.0  # the flow made it look short
 
     def fake(
-        tools: Tools, wanted: list[tuple[object, list[float]]], **_: object
+        tools: Tools, wanted: list[attitude.Wanted], **_: object
     ) -> list[dict[float, Gravity | None]]:
-        return [{round(t, 2): reading(UP) for t in times} for _, times in wanted]
+        return [{round(t, 2): reading(UP) for t in one.times} for one in wanted]
 
     monkeypatch.setattr(attitude, "read_gravity_in_process", fake)
     measured = measure_turns(TOOLS, plan)
@@ -211,10 +212,10 @@ def test_a_slow_lens_spin_is_named_by_where_the_camera_looked(
     asked: list[float] = []
 
     def fake(
-        tools: Tools, wanted: list[tuple[object, list[float]]], **_: object
+        tools: Tools, wanted: list[attitude.Wanted], **_: object
     ) -> list[dict[float, Gravity | None]]:
-        asked.extend(t for _, times in wanted for t in times)
-        return [{round(t, 2): reading(up) for t in times} for _, times in wanted]
+        asked.extend(t for one in wanted for t in one.times)
+        return [{round(t, 2): reading(up) for t in one.times} for one in wanted]
 
     monkeypatch.setattr(attitude, "read_gravity_in_process", fake)
     measured = measure_turns(TOOLS, plan)
@@ -248,12 +249,14 @@ def test_gravity_readings_are_cached(tmp_path: Path, monkeypatch: pytest.MonkeyP
     calls: list[float] = []
 
     class Model:
+        on_gpu = True
+
         def __init__(self, device: str) -> None:
             pass
 
-        def __call__(self, frame: np.ndarray) -> Gravity:
-            calls.append(1.0)
-            return reading(UP)
+        def __call__(self, frames: list[np.ndarray]) -> list[Gravity]:
+            calls.extend(1.0 for _ in frames)
+            return [reading(UP) for _ in frames]
 
     monkeypatch.setattr(attitude, "GravityModel", Model)
     monkeypatch.setattr(attitude, "grab_picture", lambda *_: np.zeros((4, 4, 3), np.uint8))
@@ -262,6 +265,74 @@ def test_gravity_readings_are_cached(tmp_path: Path, monkeypatch: pytest.MonkeyP
     again = attitude.read_gravity(TOOLS, wanted, cache_dir=tmp_path)
     assert first == again and len(calls) == 2  # the second answer came from the cache
     assert first[0][1.0] is not None
+
+
+def test_a_picture_turned_a_quarter_is_read_only_on_a_gpu_and_turned_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"x")
+    info = type("Info", (), {"path": video})()
+
+    class Model:
+        on_gpu = False
+
+        def __init__(self, device: str) -> None:
+            pass
+
+        def __call__(self, frames: list[np.ndarray]) -> list[Gravity]:
+            # Says up is where the picture is brightest: the middle of an edge.
+            found = []
+            for frame in frames:
+                row, column = np.unravel_index(int(frame[..., 0].argmax()), frame.shape[:2])
+                x, y = float(column) - 1.0, float(row) - 1.0
+                found.append(((x, y, 0.0), 3.0))
+            return found
+
+    picture = np.zeros((3, 3, 3), np.uint8)
+    picture[1, 2] = 255  # the right edge is up: rolled a quarter to the left
+    monkeypatch.setattr(attitude, "GravityModel", Model)
+    monkeypatch.setattr(attitude, "grab_picture", lambda *_: picture)
+    wanted = [
+        attitude.Wanted(info, [1.0]),
+        attitude.Wanted(info, [1.0], turned=True, extra=True),
+    ]
+    plain, turned = attitude.read_gravity(TOOLS, wanted)
+    assert plain[1.0] == ((1.0, 0.0, 0.0), 3.0) and turned == {}
+    Model.on_gpu = True
+    plain, turned = attitude.read_gravity(TOOLS, wanted)
+    assert plain == turned == {1.0: ((1.0, 0.0, 0.0), 3.0)}
+
+
+def test_gravity_is_read_often_only_where_the_quad_turned() -> None:
+    rotation = np.zeros((int(20 * FPS), 3))
+    rotation[int(10 * FPS) : int(11 * FPS)] = ROLL * 360.0
+    busy, calm = attitude.grid_times(rotation, FPS)
+    assert 9.25 <= busy[0] <= 9.75 and 11.25 <= busy[-1] <= 11.75
+    assert np.allclose(np.diff(busy), 1 / attitude.GRID_HZ)
+    assert calm[:3] == [0.0, 1.0, 2.0] and not set(busy) & set(calm)
+
+
+def test_many_pictures_are_decoded_in_one_run(tmp_path: Path) -> None:
+    """The frames of one run are the ones looked up one at a time."""
+    tools = find_tools()
+    video = tmp_path / "a.mp4"
+    subprocess.run(
+        [
+            *(tools.ffmpeg, "-v", "error", "-f", "lavfi"),
+            *("-i", "testsrc2=size=320x180:rate=30:duration=3"),
+            *("-pix_fmt", "yuv420p", str(video)),
+        ],
+        check=True,
+    )
+    info = probe(tools, video)
+    times = [0.0, 0.5, 0.75, 2.5]
+    run = dict(attitude.grab_run(tools, info, times))
+    assert sorted(run) == times
+    for seconds, frame in run.items():
+        alone = attitude.grab_picture(tools, info, seconds)
+        assert frame is not None and alone is not None and frame.shape == alone.shape
+        assert np.abs(frame.astype(float) - alone.astype(float)).mean() < 6
 
 
 @pytest.mark.model
@@ -277,12 +348,12 @@ def test_the_real_gravity_model_reads_a_level_and_a_rolled_picture() -> None:
     for x in range(40, 480, 80):
         frame[60:300, x : x + 12] = 30
     model = attitude.GravityModel()
-    level = np.array(model(frame)[0], dtype=np.float64)
+    level = np.array(model([frame])[0][0], dtype=np.float64)
     turned: np.ndarray = cv2.warpAffine(
         frame, cv2.getRotationMatrix2D((240, 180), 30, 1.0), (480, 360),
         borderMode=cv2.BORDER_REFLECT,
     )  # fmt: skip
-    rolled = np.array(model(np.asarray(turned, np.uint8))[0], dtype=np.float64)
+    rolled = np.array(model([np.asarray(turned, np.uint8)])[0][0], dtype=np.float64)
     assert np.degrees(np.arccos(np.clip(after(ROLL, 30.0, level) @ rolled, -1, 1))) < 12
 
 

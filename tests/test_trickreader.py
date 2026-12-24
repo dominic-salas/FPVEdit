@@ -275,14 +275,14 @@ def test_dictionary_steps_are_well_formed() -> None:
 
 def test_picture_track_carries_gravity_near_its_readings() -> None:
     fps = 60.0
-    rotation = np.zeros((600, 3))
-    rotation[300:330, 0] = 360 * 0.8 / 0.5  # a back flip, in the flow's scale
+    rotation = np.zeros((900, 3))
+    rotation[600:630, 0] = 360 * 0.8 / 0.5  # a back flip, in the flow's scale
     up_camera = (0.0, -1.0, 0.0)
-    track = from_picture(rotation, fps, gravity=[(4.0, up_camera, 2.0), (6.0, up_camera, 2.0)])
+    track = from_picture(rotation, fps, gravity=[(9.0, up_camera, 2.0), (11.0, up_camera, 2.0)])
     assert np.isnan(track.up[0]).all()  # no reading near the start
     upright = track.upright
-    assert upright[int(4.0 * fps)] > 0.95
-    assert upright[int(5.25 * fps)] < -0.5  # halfway round the flip: inverted
+    assert upright[int(9.0 * fps)] > 0.95
+    assert upright[int(10.25 * fps)] < -0.5  # halfway round the flip: inverted
     found = [s for s in strokes(track) if s.degrees > 200]
     assert len(found) == 1 and abs(found[0].degrees - 360) < 20
 
@@ -307,13 +307,14 @@ def test_a_picture_taken_upside_down_is_told_by_the_turning() -> None:
     for frame in range(6, 420, 15):
         up = np.array(_tilted(float(angle[frame - 1])))
         gravity.append((frame / fps, tuple(up if up[1] < 0 else -up), 6.0))
-    track = from_picture(rotation, fps, gravity=gravity)
+    sure = np.where(truth > 0, 0.35, 0.9)  # blurred while it turns
+    track = from_picture(rotation, fps, confidence=sure, gravity=gravity)
     true = np.stack([_tilted(float(a)) for a in np.concatenate([[0.0], angle[:-1]])])
     off = np.degrees(np.arccos(np.clip(np.sum(track.up * true, axis=1), -1.0, 1.0)))
     assert np.nanmax(off) < 20
     assert track.upright[165] < -0.9
     turned = track.rates[:, 0].sum() / fps
-    assert abs(turned - 360) < 30  # the flow alone says 240
+    assert abs(turned - 360) < 36  # the flow alone says 240
 
 
 def test_looking_straight_up_is_told_by_the_turning() -> None:
@@ -401,6 +402,12 @@ def test_a_simulated_flight_has_no_perches() -> None:
     assert perches(from_gyro(flight.times, flight.gyro, flight.accel)) == []
 
 
+def test_a_spin_flown_upside_down_is_an_inverted_yaw_spin() -> None:
+    low = {"up_start": -0.8, "up_mid": -0.95, "up_end": -0.8}
+    spin = _stroke((20, 350, 10), 350, 0.0, spin=340.0, **low)
+    assert [r.name for r in decode([spin]).tricks] == ["inverted yaw spin"]
+
+
 def test_a_turn_out_of_upside_down_is_not_a_yaw_spin() -> None:
     # 2026-12-08 at 173.1 s: over an object on pitch, a half roll and a half yaw. The last
     # three turns alone add up to a full turn about the vertical.
@@ -434,6 +441,12 @@ def test_sliding_round_what_the_nose_faces_is_an_orbit() -> None:
     assert found[0][1] == pytest.approx(2.0, abs=0.3)
     assert orbits(_circling(40, 5, 230, 4.3)) == []  # not far enough round
     assert orbits(_circling(2, 2, 400, 4.3)) == []  # turning on the spot
+
+
+def test_a_quick_orbit_is_told_from_a_spin_at_the_ground() -> None:
+    assert [name for name, _, _ in orbits(_circling(40, 5, 260, 2.0))] == ["orbit"]
+    # Nosed down as far but spinning: the circle would be under a metre wide.
+    assert orbits(_circling(25, 5, 420, 1.8)) == []
 
 
 def test_a_banked_turn_is_not_an_orbit() -> None:

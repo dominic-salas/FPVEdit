@@ -32,12 +32,12 @@ import math
 import multiprocessing
 import queue
 import subprocess
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import cv2
 import numpy as np
@@ -51,11 +51,24 @@ from fpvedit.seeking import file_seconds
 VERSION = 1
 GRAVITY_CACHE_NAME = "gravity.json"
 WIDTH = 640  # frames are read at this width for the gravity model
+GRID_HZ = 4.0  # gravity is read this often where the quad was turning (`grid_times`) ...
+CALM_HZ = 1.0  # ... and this often elsewhere
+RUN_LEAST = 24  # with more frames than this to read, the recording is decoded in one run
+BATCH = 8  # pictures read at once
 
 FloatArray = NDArray[np.float64]
 Vector = tuple[float, float, float]
 Gravity = tuple[Vector, float]  # unit "up" in camera axes (x right, y down, z forward), deg
 Progress = Callable[[str, float], None]
+
+
+class Wanted(NamedTuple):
+    """Gravity to read from a recording at ``times`` (seconds, analysis timeline)."""
+
+    info: MediaInfo
+    times: Sequence[float]
+    turned: bool = False  # read from the picture turned a quarter: a quad on its side
+    extra: bool = False  # worth it only on a GPU: left out on a CPU
 
 
 class AttitudeError(FPVEditError):
@@ -181,6 +194,29 @@ def anchor_times(
             times.add(round(start / fps - pad, 2))
             times.add(round(end / fps + pad, 2))
     return sorted(t for t in times if t >= 0)
+
+
+def grid_times(
+    rotation: FloatArray, fps: float, least_rate: float = 60.0, margin_s: float = 0.6
+) -> tuple[list[float], list[float]]:
+    """(busy, calm) times to read gravity at through a recording: often about any turning
+    (over ``least_rate`` deg/s, ``margin_s`` before and after it), seldom elsewhere."""
+    count = len(rotation)
+    if count == 0:
+        return [], []
+    window = max(1, round(0.25 * fps))
+    rate = np.linalg.norm(np.nan_to_num(rotation), axis=1)
+    fast = np.convolve(rate, np.ones(window) / window, mode="same")[:count] >= least_rate
+    margin = max(1, round(margin_s * fps))
+    near = np.convolve(fast, np.ones(2 * margin + 1), mode="same")[:count] > 0
+    busy, calm = [], []
+    for k in range(int((count - 1) / fps * GRID_HZ) + 1):
+        seconds = k / GRID_HZ
+        if near[min(count - 1, round(seconds * fps))]:
+            busy.append(seconds)
+        elif k % round(GRID_HZ / CALM_HZ) == 0:
+            calm.append(seconds)
+    return busy, calm
 
 
 def estimate_uptilt(axes: Sequence[Vector], config: AttitudeConfig | None = None) -> float:
@@ -376,6 +412,19 @@ def available() -> bool:
     return all(importlib.util.find_spec(name) is not None for name in names)
 
 
+def _cleaned(frame: NDArray[np.uint8]) -> NDArray[np.uint8] | None:
+    """``frame`` without the black bars beside a 4:3 picture and with the OSD painted out;
+    None if it is black."""
+    columns = np.flatnonzero(frame.mean(axis=(0, 2)) > 12)
+    if len(columns) < WIDTH // 4:
+        return None  # black or nearly
+    frame = np.ascontiguousarray(frame[:, columns[0] : columns[-1] + 1])
+    gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+    osd = glyph_pixels(np.asarray(gray, dtype=np.uint8))
+    mask = cv2.dilate(osd.astype(np.uint8), np.ones((7, 7), np.uint8))
+    return np.asarray(cv2.inpaint(frame, mask, 5, cv2.INPAINT_TELEA), dtype=np.uint8)
+
+
 def grab_picture(tools: Tools, info: MediaInfo, seconds: float) -> NDArray[np.uint8] | None:
     """The frame at ``seconds`` (analysis timeline), RGB, `WIDTH` wide, the black bars
     beside a 4:3 picture cut off and the OSD painted out. None if unreadable."""
@@ -392,15 +441,37 @@ def grab_picture(tools: Tools, info: MediaInfo, seconds: float) -> NDArray[np.ui
     height = len(result.stdout) // (WIDTH * 3)
     if result.returncode != 0 or height < 16 or len(result.stdout) != height * WIDTH * 3:
         return None
-    frame = np.frombuffer(result.stdout, dtype=np.uint8).reshape(height, WIDTH, 3)
-    columns = np.flatnonzero(frame.mean(axis=(0, 2)) > 12)
-    if len(columns) < WIDTH // 4:
-        return None  # black or nearly
-    frame = np.ascontiguousarray(frame[:, columns[0] : columns[-1] + 1])
-    gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
-    osd = glyph_pixels(np.asarray(gray, dtype=np.uint8))
-    mask = cv2.dilate(osd.astype(np.uint8), np.ones((7, 7), np.uint8))
-    return np.asarray(cv2.inpaint(frame, mask, 5, cv2.INPAINT_TELEA), dtype=np.uint8)
+    return _cleaned(np.frombuffer(result.stdout, dtype=np.uint8).reshape(height, WIDTH, 3))
+
+
+def grab_run(
+    tools: Tools, info: MediaInfo, times: Sequence[float]
+) -> Iterator[tuple[float, NDArray[np.uint8] | None]]:
+    """`grab_picture` for many ``times`` on the `GRID_HZ` grid, decoded in one run: far
+    faster than looking each one up. Times past the end are left out."""
+    wanted = {round(t * GRID_HZ): t for t in times}
+    height = 2 * round(WIDTH * info.video.height / max(1, info.video.width) / 2)
+    size = WIDTH * height * 3
+    args = [
+        *(tools.ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-i", str(info.path)),
+        *("-map", f"0:{info.video.index}", "-an", "-sn", "-dn"),
+        # Rounded up, each time gets the last frame up to it; "near" is an eighth late.
+        *("-vf", f"fps={GRID_HZ:g}:round=up,scale={WIDTH}:{height}"),
+        *("-f", "rawvideo", "-pix_fmt", "rgb24", "-"),
+    ]
+    with subprocess.Popen(
+        args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW
+    ) as run:
+        try:
+            for k in range(max(wanted, default=-1) + 1):
+                raw = run.stdout.read(size) if run.stdout is not None else b""
+                if len(raw) < size:
+                    break
+                if k in wanted:
+                    frame = np.frombuffer(raw, dtype=np.uint8).reshape(height, WIDTH, 3)
+                    yield wanted[k], _cleaned(frame)
+        finally:
+            run.kill()
 
 
 class GravityModel:
@@ -420,25 +491,58 @@ class GravityModel:
             raise AttitudeError(f"could not load the gravity model: {exc}") from exc
         self._torch, self._device = torch, device
 
-    def __call__(self, frame: NDArray[np.uint8]) -> Gravity:
+    @property
+    def on_gpu(self) -> bool:
+        return self._device != "cpu"
+
+    def __call__(self, frames: Sequence[NDArray[np.uint8]]) -> list[Gravity]:
+        """Gravity in each of ``frames`` (all of one size)."""
         torch = self._torch
-        image = torch.from_numpy(frame).permute(2, 0, 1).float().div(255).to(self._device)
+        stack = torch.from_numpy(np.stack(frames)).to(self._device)
+        images = stack.permute(0, 3, 1, 2).float().div(255)
         with torch.inference_mode():
-            out = self._model.calibrate(image, camera_model="simple_radial")
-        up = out["gravity"].vec3d[0].detach().cpu().numpy().astype(np.float64)
-        up /= max(float(np.linalg.norm(up)), 1e-9)
-        unsure = math.degrees(float(out["gravity_uncertainty"].reshape(-1)[0]))
-        return (float(up[0]), float(up[1]), float(up[2])), unsure
+            out = self._model.calibrate(images, camera_model="simple_radial")
+        ups = out["gravity"].vec3d.detach().cpu().numpy().astype(np.float64)
+        ups /= np.maximum(np.linalg.norm(ups, axis=1, keepdims=True), 1e-9)
+        unsure = np.degrees(out["gravity_uncertainty"].detach().cpu().numpy().reshape(-1))
+        return [
+            ((float(up[0]), float(up[1]), float(up[2])), float(deg))
+            for up, deg in zip(ups, unsure, strict=True)
+        ]
 
 
-def _key(info: MediaInfo, seconds: float) -> str:
+def quarter_turned(gravity: Gravity) -> Gravity:
+    """What gravity read from a picture turned a quarter to the left (`numpy.rot90`) says of
+    the picture as it was."""
+    (x, y, z), unsure = gravity
+    return (-y, x, z), unsure
+
+
+def _key(info: MediaInfo, seconds: float, turned: bool = False) -> str:
     stat = info.path.stat()
-    return f"{info.path}|{stat.st_size}|{stat.st_mtime_ns}|{seconds:.2f}|v{VERSION}"
+    way = "|turned" if turned else ""
+    return f"{info.path}|{stat.st_size}|{stat.st_mtime_ns}|{seconds:.2f}|v{VERSION}{way}"
+
+
+def _pictures(
+    tools: Tools, info: MediaInfo, times: Sequence[float]
+) -> Iterator[tuple[float, NDArray[np.uint8] | None]]:
+    """The pictures at ``times``: those on the grid in one run when there are many."""
+    grid = [t for t in times if abs(t * GRID_HZ - round(t * GRID_HZ)) < 1e-6]
+    if len(grid) <= RUN_LEAST:
+        grid = []
+    seen = set()
+    for seconds, frame in grab_run(tools, info, grid) if grid else ():
+        seen.add(seconds)
+        yield seconds, frame
+    for seconds in times:
+        if seconds not in seen:
+            yield seconds, grab_picture(tools, info, seconds)
 
 
 def read_gravity(
     tools: Tools,
-    wanted: Sequence[tuple[MediaInfo, Sequence[float]]],
+    wanted: Sequence[Wanted | tuple[MediaInfo, Sequence[float]]],
     *,
     cache_dir: Path | None = None,
     device: str = "auto",
@@ -446,28 +550,61 @@ def read_gravity(
 ) -> list[dict[float, Gravity | None]]:
     """Gravity at each recording's times (None where a frame could not be read). Readings
     are cached in ``cache_dir`` (`GRAVITY_CACHE_NAME`); the model loads only if needed."""
+    asked = [Wanted(*one) for one in wanted]
     cache_file = cache_dir / GRAVITY_CACHE_NAME if cache_dir is not None else None
     cache = _load(cache_file)
-    todo = [(info, t) for info, times in wanted for t in times if _key(info, t) not in cache]
-    if todo:
+
+    def missing(one: Wanted) -> list[float]:
+        return [t for t in one.times if _key(one.info, t, one.turned) not in cache]
+
+    if any(missing(one) for one in asked):
         model = GravityModel(device)
-        for done, (info, seconds) in enumerate(todo):
-            if progress is not None and done % 8 == 0:
-                progress("Measuring the tricks' turns", done / len(todo))
-            if done and done % 50 == 0:
-                _save(cache_file, cache)  # a cancelled run keeps what it read
-            frame = grab_picture(tools, info, seconds)
-            if frame is None:
-                cache[_key(info, seconds)] = None
-                continue
-            vector, unsure = model(frame)
-            cache[_key(info, seconds)] = [*vector, unsure]
+        if not model.on_gpu:
+            asked = [one._replace(times=()) if one.extra else one for one in asked]
+        # Per recording: which ways to read each picture that is not known yet.
+        todo: dict[Path, tuple[MediaInfo, dict[float, list[bool]]]] = {}
+        for one in asked:
+            ways = todo.setdefault(one.info.path, (one.info, {}))[1]
+            for seconds in missing(one):
+                if one.turned not in ways.setdefault(seconds, []):
+                    ways[seconds].append(one.turned)
+        total = sum(len(ways) for _, times in todo.values() for ways in times.values())
+        done = saved = 0
+        held: dict[tuple[int, ...], list[tuple[str, bool, NDArray[np.uint8]]]] = {}
+
+        def read(batch: list[tuple[str, bool, NDArray[np.uint8]]]) -> None:
+            for (key, turned, _), found in zip(batch, model([f for *_, f in batch]), strict=True):
+                vector, unsure = quarter_turned(found) if turned else found
+                cache[key] = [*vector, unsure]
+            batch.clear()
+
+        for info, times in todo.values():
+            for seconds, frame in _pictures(tools, info, sorted(times)):
+                if progress is not None:
+                    progress("Measuring the tricks' turns", done / total)
+                for turned in times[seconds]:
+                    done += 1
+                    key = _key(info, seconds, turned)
+                    if frame is None:
+                        cache[key] = None
+                        continue
+                    picture = np.ascontiguousarray(np.rot90(frame)) if turned else frame
+                    batch = held.setdefault(picture.shape, [])
+                    batch.append((key, turned, picture))
+                    if len(batch) >= BATCH:
+                        read(batch)
+                if done - saved >= 50:
+                    saved = done
+                    _save(cache_file, cache)  # a cancelled run keeps what it read
+        for batch in held.values():
+            if batch:
+                read(batch)
         _save(cache_file, cache)
     result = []
-    for info, times in wanted:
+    for one in asked:
         found: dict[float, Gravity | None] = {}
-        for seconds in times:
-            value = cache.get(_key(info, seconds))
+        for seconds in one.times:
+            value = cache.get(_key(one.info, seconds, one.turned))
             found[round(seconds, 2)] = (
                 ((float(value[0]), float(value[1]), float(value[2])), float(value[3]))
                 if isinstance(value, list) and len(value) == 4
@@ -501,7 +638,7 @@ def _save(path: Path | None, cache: dict[str, Any]) -> None:
 
 def _read_in_child(
     tools: Tools,
-    wanted: Sequence[tuple[MediaInfo, Sequence[float]]],
+    wanted: Sequence[Wanted | tuple[MediaInfo, Sequence[float]]],
     cache_dir: Path | None,
     device: str,
     reports: Any = None,
@@ -512,7 +649,7 @@ def _read_in_child(
 
 def read_gravity_in_process(
     tools: Tools,
-    wanted: Sequence[tuple[MediaInfo, Sequence[float]]],
+    wanted: Sequence[Wanted | tuple[MediaInfo, Sequence[float]]],
     *,
     cache_dir: Path | None = None,
     device: str = "auto",
