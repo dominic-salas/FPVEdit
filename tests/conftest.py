@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
 # Make the fixture generator importable as a plain module from the tests directory.
 sys.path.insert(0, str(Path(__file__).parent))
+
+# Windows the tests open are never drawn on the screen, whichever file is run on its own.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 import pytest
@@ -36,9 +40,6 @@ def _private_data_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 def pytest_sessionstart(session: pytest.Session) -> None:
     """On CI (GitHub sets ``CI``), a missing FFmpeg or Qt is a broken runner, not a reason
     to skip: the integration tests would skip and the run would still look green."""
-    import importlib.util
-    import os
-
     from media_fixtures import ffmpeg_available
 
     if os.environ.get("CI"):

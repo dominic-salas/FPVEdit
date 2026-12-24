@@ -85,7 +85,7 @@ class TricksPanel(QWidget):
         self._list.clear()
         for entry, seen in self._rows:
             count = f"{seen.count}x" if seen else "not yet"
-            self._list.addItem(QListWidgetItem(f"{title(entry.name).upper()}   {count}"))
+            self._list.addItem(QListWidgetItem(f"{title(entry.name)}   {count}"))
         self._list.blockSignals(False)
         if self._rows:
             self._list.setCurrentRow(0)
@@ -99,17 +99,17 @@ class TricksPanel(QWidget):
         if not 0 <= row < len(self._rows):
             return
         entry, seen = self._rows[row]
-        self._name.setText(title(entry.name).upper())
+        self._name.setText(title(entry.name))
         self._looks.setText(entry.looks)
         if seen is None:
-            self._count.setText("NOT IN YOUR FLIGHTS YET")
+            self._count.setText("Not in your flights yet")
             self._where.setText("Land one and it shows up here.")
             if self._player is not None:
                 self._player.clear_picture()
                 self._player.hide()  # no black box for a trick with no example
             return
-        times = "ONCE" if seen.count == 1 else f"{seen.count} TIMES"
-        self._count.setText(f"IN YOUR FLIGHTS {times}")
+        times = "once" if seen.count == 1 else f"{seen.count} times"
+        self._count.setText(f"In your flights {times}")
         start, end = example_span(seen)
         self._where.setText(
             f"Your best one: {seen.flight.name} at {int(start // 60)}:{int(start % 60):02d}"

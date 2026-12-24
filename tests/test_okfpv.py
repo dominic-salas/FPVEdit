@@ -64,7 +64,7 @@ def test_home_rows_open_their_modules(tmp_path: Path) -> None:
     window._open_home()
     window._home.rows["fpvedit"].click()
     assert window._pages.currentIndex() == window.CLIPS
-    assert window._home.rows["anahd"].status.text() == "NOT INSTALLED"
+    assert window._home.rows["anahd"].status.text() == "Not installed"
 
 
 def test_home_panels_fill_the_window(tmp_path: Path) -> None:

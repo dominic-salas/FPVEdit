@@ -263,7 +263,7 @@ class PreviewView(QLabel):
         if self._got_frame or self._playback is None:
             self._loading.stop()
             return
-        self.setText("LOADING THE VIDEO" + " ." * self._dots)
+        self.setText("Loading the video" + " ." * self._dots)
         self._dots = (self._dots + 1) % 4
 
     def stop(self) -> None:

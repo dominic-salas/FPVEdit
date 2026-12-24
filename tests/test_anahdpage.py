@@ -90,7 +90,7 @@ def test_without_anahd_the_download_happens_on_the_page_then_it_opens() -> None:
     page, session, getter, where = page_with(None)
     page.refresh()
     assert page._heading.text() == "AnaHD is not installed"
-    assert page.status_text() == "NOT INSTALLED"
+    assert page.status_text() == "Not installed"
     assert session.started == []
     page._action.click()
     assert getter.starts == 1
@@ -106,7 +106,7 @@ def test_without_anahd_the_download_happens_on_the_page_then_it_opens() -> None:
 def test_an_older_anahd_is_offered_the_update_instead_of_opening() -> None:
     page, session, getter, _ = page_with(Path("AnaHD.exe"), (0, 1, 4))
     page.refresh()
-    assert session.started == [] and page._action.text() == "UPDATE ANAHD"
+    assert session.started == [] and page._action.text() == "Update AnaHD"
     page._action.click()
     assert getter.starts == 1
 

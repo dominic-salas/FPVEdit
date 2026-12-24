@@ -44,7 +44,7 @@ class BusyBar(QWidget):
         else:
             self.bar.setRange(0, 1000)
             self.bar.setValue(round(min(share, 1.0) * 1000))
-        self.line.setText(text.upper() if busy else "")
+        self.line.setText(text if busy else "")
 
 
 def button(text: str, slot: Callable[[], object], *, primary: bool = False) -> QPushButton:

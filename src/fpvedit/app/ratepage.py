@@ -22,13 +22,13 @@ from fpvedit.app.clips import clip_key
 from fpvedit.app.myratings import MyRatings
 from fpvedit.app.preview import PreviewView, Segment
 from fpvedit.app.timeline import rating_colour
-from fpvedit.app.widgets import BusyBar
+from fpvedit.app.widgets import BusyBar, plural
 from fpvedit.media import MediaInfo, Tools
 from fpvedit.montage import Shot
 
 GOAL = 150  # ratings for learning a pilot's taste from what the shots show
 MIN_WATCH_S = 1.0  # a rating within this long of a shot appearing is ignored
-WORDS = {1: "BORING", 2: "MEH", 3: "OK", 4: "GOOD", 5: "SICK"}
+WORDS = {1: "Boring", 2: "Meh", 3: "OK", 4: "Good", 5: "Sick"}
 
 
 def interleave(per_clip: list[list[Shot]], seed: int = 0) -> list[Shot]:
@@ -72,7 +72,7 @@ class RatePage(QWidget):
 
         self._video = PreviewView(tools)
         self._progress = _label(role="hero")
-        self._about = _label()
+        self._about = _label(role="data")
         self._about.setWordWrap(True)
         self._stars = QWidget()
         stars = QHBoxLayout(self._stars)
@@ -82,24 +82,22 @@ class RatePage(QWidget):
             star = QPushButton(f"{number}\n{'★' * number}\n{WORDS[number]}")
             star.setMinimumHeight(92)
             star.setStyleSheet(
-                f"QPushButton {{ color: {rating_colour(number)}; border-color: "
-                f"{rating_colour(number)}; font-size: 11pt; }}"
+                f"QPushButton {{ border: 2px solid {rating_colour(number)}; font-size: 12pt; }}"
             )
             star.clicked.connect(functools.partial(self.rate, number))
             stars.addWidget(star, 1)
         controls = QHBoxLayout()
-        controls.addWidget(_button("←  BACK", self.back.emit))
+        controls.addWidget(_button("←  Back", self.back.emit))
         controls.addStretch(1)
-        controls.addWidget(_label("PRESS 1-5 TO RATE   S TO SKIP   BACKSPACE TO UNDO"))
+        controls.addWidget(_label("Press 1-5 to rate   S to skip   Backspace to undo"))
         controls.addStretch(1)
-        self._undo_button = _button("↶  UNDO LAST", self.undo)
+        self._undo_button = _button("↶  Undo last", self.undo)
         controls.addWidget(self._undo_button)
-        controls.addWidget(_button("SKIP  →", self.skip))
+        controls.addWidget(_button("Skip  →", self.skip))
 
         column = QVBoxLayout(self)
         column.setContentsMargins(40, 28, 40, 24)
         column.setSpacing(10)
-        column.addWidget(_label("RATE SHOTS"))
         column.addWidget(_label("How good is this shot?", "heading"))
         column.addWidget(self._progress)
         self._busy = BusyBar()  # moves while clips are analysed, so nothing looks stuck
@@ -187,11 +185,11 @@ class RatePage(QWidget):
         try:
             self._mine.rate(info.path, shot, stars)
         except OSError as exc:
-            self._about.setText(f"COULD NOT SAVE YOUR RATING: {exc}")
+            self._about.setText(f"Could not save your rating: {exc}")
             return
         self._last = self._current
         self._next()
-        self._toast(f"SAVED {stars}★ FOR THE LAST SHOT   BACKSPACE UNDOES IT")
+        self._toast(f"Saved {stars}★ for the last shot   Backspace undoes it")
 
     def undo(self) -> None:
         """Forget the last rating and show that shot again."""
@@ -201,14 +199,14 @@ class RatePage(QWidget):
         try:
             self._mine.unrate(info.path, shot)
         except OSError as exc:
-            self._about.setText(f"COULD NOT UNDO: {exc}")
+            self._about.setText(f"Could not undo: {exc}")
             return
         if self._current is not None:
             self._queue.insert(0, self._current)
         self._current, self._last = self._last, None
         self._show_progress()
         self._play()
-        self._toast("RATING UNDONE: RATE THIS SHOT AGAIN")
+        self._toast("Rating undone: rate this shot again")
 
     def _toast(self, text: str) -> None:
         self._note.setText(text)
@@ -241,8 +239,8 @@ class RatePage(QWidget):
         self._video.play([Segment(info, shot.start, shot.end)], loop=True)
         tricks = ", ".join(dict.fromkeys(m.name for m in shot.moments)) or "flying"
         self._about.setText(
-            f"{info.path.name.upper()}   {shot.start // 60:.0f}:{shot.start % 60:04.1f}   "
-            f"{shot.duration:.0f} S   {tricks.upper()}"
+            f"{info.path.name}   {shot.start // 60:.0f}:{shot.start % 60:04.1f}   "
+            f"{shot.duration:.0f} s   {tricks}"
         )
 
     def _show_progress(self) -> None:
@@ -255,7 +253,7 @@ class RatePage(QWidget):
         elif total >= GOAL:
             text = f"{total} rated. That's enough to tune it; keep going if you like."
         else:
-            text = f"{total} of {GOAL} rated   ({left} shots waiting)"
+            text = f"{total} of {GOAL} rated   ({plural(left, 'shot')} waiting)"
         self._progress.setText(text)
         showing = self._current is not None
         self._video.setVisible(showing)

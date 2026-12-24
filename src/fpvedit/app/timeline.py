@@ -43,8 +43,7 @@ DRAG_START = 5  # px the mouse moves before a press becomes a drag
 PLAYHEAD_GRAB = 6  # px either side of the playhead that grab it
 
 
-# 1 to 5 stars: red, orange, yellow, light green, green.
-# Grey to the accent: a low relative rating is quiet, not an alarm on the pilot's own shot.
+# 1 to 5 stars, grey to amber: a low relative rating is quiet, not an alarm on the pilot's own shot.
 RATING_COLOURS = ("#5c5c5c", "#7d7464", "#a58c5c", "#d09c48", "#f2a93b")
 
 
@@ -91,7 +90,7 @@ class Timeline(QWidget):
         self._position = 0.0
         self._selected: int | None = None
         self._palette = theme.DARK
-        self._fonts = theme.Fonts("Segoe UI", "Consolas", None)
+        self._fonts = theme.Fonts("Segoe UI", "Segoe UI", "Consolas")
         self._press: tuple[int, float] | None = None  # block under the press, x
         self._drag_x: float | None = None
         self._hover: int | None = None
@@ -263,14 +262,14 @@ class Timeline(QWidget):
         p = self._palette
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        mono = theme.mono_font(self._fonts, 7.5)
+        mono = theme.data_font(self._fonts)
         painter.setFont(mono)
         rects = self._rects()
 
         # Ruler.
         total = self.total
         step = _tick_step(total, self.width())
-        painter.setPen(QColor(p.faint))
+        painter.setPen(QColor(p.muted))
         tick = 0.0
         while total > 0 and tick <= total + 1e-6:
             x = self._x_of(tick)
@@ -291,12 +290,14 @@ class Timeline(QWidget):
         if self._press is not None and self._drag_x is not None:
             gap = self._gap_at(self._drag_x)
             x = rects[gap].left() - GAP / 2 if gap < len(rects) else rects[-1].right() + GAP / 2
-            painter.setPen(QPen(QColor(p.accent), 2))
+            painter.setPen(QPen(QColor(p.text), 2))
             painter.drawLine(QPointF(x, RULER - 2), QPointF(x, RULER + BLOCKS + 2))
 
-        # Playhead.
+        # Playhead, edged in the page colour so it stands off every recording and rating colour.
         if self._blocks:
             x = self._x_of(self._position)
+            painter.setPen(QPen(QColor(p.bg), 4))
+            painter.drawLine(QPointF(x, RULER - 2), QPointF(x, RULER + BLOCKS + 2))
             painter.setPen(QPen(QColor(p.accent), 2))
             painter.drawLine(QPointF(x, RULER - 2), QPointF(x, RULER + BLOCKS + 2))
             painter.setPen(Qt.PenStyle.NoPen)

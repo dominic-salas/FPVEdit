@@ -31,6 +31,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fpvedit.app.homepage import FLOWFLIGHT
+from fpvedit.app.theme import DARK, Palette
 from fpvedit.app.trickspage import TricksPanel
 from fpvedit.app.widgets import button, plural
 from fpvedit.badges import challenge_done, earned, recap, weekly_challenge
@@ -58,9 +60,9 @@ def _label(text: str = "", role: str = "eyebrow") -> QLabel:
 
 
 VIEWS = (
-    ("ALL FLIGHTS, NEWEST FIRST", None),
-    ("LEADERBOARD: FREESTYLE", "freestyle"),
-    ("LEADERBOARD: FLOW", "flow"),
+    ("All flights, newest first", None),
+    ("Leaderboard: freestyle", "freestyle"),
+    ("Leaderboard: flow", "flow"),
 )
 
 
@@ -70,7 +72,12 @@ class TrendChart(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._summary: Summary | None = None
+        self._theme = DARK
         self.setMinimumHeight(150)
+
+    def set_palette(self, palette: Palette) -> None:
+        self._theme = palette
+        self.update()
 
     def show_summary(self, summary: Summary | None) -> None:
         self._summary = summary
@@ -81,7 +88,7 @@ class TrendChart(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         palette = self.palette()
-        faint = palette.color(QPalette.ColorRole.PlaceholderText)
+        faint = QColor(self._theme.muted)
         area = QRectF(self.rect()).adjusted(30, 22, -12, -22)
         for value in (0, 50, 100):
             y = area.bottom() - area.height() * value / 100
@@ -101,16 +108,16 @@ class TrendChart(QWidget):
             painter.drawText(
                 QRectF(x + 6, area.top() - 18, 160, 16),
                 Qt.AlignmentFlag.AlignLeft,
-                "AFTER FIRST IMPORT",
+                "After first import",
             )
-        accent = palette.color(QPalette.ColorRole.Link)
+        accent = QColor(FLOWFLIGHT.colour(self._theme))
         text = palette.color(QPalette.ColorRole.Text)
         self._line(painter, summary.freestyle, area, step, accent)
         self._line(painter, summary.flow, area, step, text)
         painter.setPen(accent)
-        painter.drawText(QRectF(area.left(), self.height() - 18, 90, 16), 0, "FREESTYLE")
+        painter.drawText(QRectF(area.left(), self.height() - 18, 90, 16), 0, "Freestyle")
         painter.setPen(text)
-        painter.drawText(QRectF(area.left() + 92, self.height() - 18, 90, 16), 0, "FLOW")
+        painter.drawText(QRectF(area.left() + 92, self.height() - 18, 90, 16), 0, "Flow")
         painter.end()
 
     @staticmethod
@@ -137,7 +144,12 @@ class PartBar(QWidget):
         super().__init__(parent)
         self._name = name
         self._value = 0.0
+        self._theme = DARK
         self.setFixedHeight(22)
+
+    def set_palette(self, palette: Palette) -> None:
+        self._theme = palette
+        self.update()
 
     def show_value(self, value: float) -> None:
         self._value = value
@@ -157,7 +169,7 @@ class PartBar(QWidget):
         painter.fillRect(track, palette.color(QPalette.ColorRole.AlternateBase))
         painter.fillRect(
             QRectF(track.left(), track.top(), width * self._value / 100, 4),
-            palette.color(QPalette.ColorRole.Link),
+            QColor(FLOWFLIGHT.colour(self._theme)),
         )
         painter.drawText(
             QRectF(right, 0, 34, height),
@@ -194,9 +206,9 @@ class PilotPage(QWidget):
         self._filter.currentIndexChanged.connect(lambda _: self._apply_filter())
         top = QHBoxLayout()
         if show_back:
-            top.addWidget(button("←  CLIPS", self.back.emit))
+            top.addWidget(button("←  Clips", self.back.emit))
         top.addStretch(1)
-        self._tricks_button = QPushButton("TRICKS")
+        self._tricks_button = QPushButton("Tricks")
         self._tricks_button.setToolTip("Every trick the app names, with your best one of each")
         self._tricks_button.clicked.connect(self._toggle_tricks)
         top.addWidget(self._tricks_button)
@@ -208,12 +220,12 @@ class PilotPage(QWidget):
         self._changes: dict[str, QLabel] = {}
         self._columns: dict[str, QWidget] = {}
         for key, title in (
-            ("freestyle", "FREESTYLE"),
-            ("flow", "FLOW"),
-            ("best", "BEST FREESTYLE / FLOW"),
-            ("line", "BEST LINE"),
-            ("combo", "BEST COMBO"),
-            ("flights", "FLIGHTS COUNTED"),
+            ("freestyle", "Freestyle"),
+            ("flow", "Flow"),
+            ("best", "Best freestyle / flow"),
+            ("line", "Best line"),
+            ("combo", "Best combo"),
+            ("flights", "Flights counted"),
         ):
             holder = QWidget()
             self._columns[key] = holder
@@ -252,7 +264,7 @@ class PilotPage(QWidget):
         self._list = QListWidget()
         self._list.currentRowChanged.connect(self._select)
 
-        self._card_title = _label("", "eyebrow")
+        self._card_title = _label("", "data")
         self._card_title.setWordWrap(True)
         self._card_scores = _label("", "stat")
         self._reason = _label("", "hint")
@@ -272,24 +284,24 @@ class PilotPage(QWidget):
         self._combo = _label("", "stat")
         self._combo_chain = _label("", "hint")
         self._combo_chain.setWordWrap(True)
-        self._replay = QPushButton("SAVE REPLAY")
+        self._replay = QPushButton("Save replay")
         self._replay.setToolTip(
             "Makes a video of the whole flight with the tricks and combo points drawn over "
             "it. The recording itself is not changed."
         )
         self._replay.clicked.connect(self._ask_replay)
         self._replay.hide()
-        self._clip = QPushButton("SAVE SCORE CLIP")
+        self._clip = QPushButton("Save score clip")
         self._clip.setToolTip(
             "Makes a 15 to 30 second vertical video of the best combo, to post if you want "
             "to. Nothing is uploaded."
         )
         self._clip.clicked.connect(self._ask_clip)
         self._clip.hide()
-        self._anyway = QPushButton("COUNT IT ANYWAY")
+        self._anyway = QPushButton("Count it anyway")
         self._anyway.clicked.connect(self._toggle_anyway)
         self._anyway.hide()
-        self._share = QPushButton("SAVE SCORE CARD")
+        self._share = QPushButton("Save score card")
         self._share.setToolTip("Saves a picture to post if you want to. Nothing is uploaded.")
         self._share.clicked.connect(self._choose_card_file)
         self._share.hide()
@@ -344,7 +356,7 @@ class PilotPage(QWidget):
         """Switch the lower half between the flight list and the tricks."""
         showing = self._lower.currentIndex() == 1
         self._lower.setCurrentIndex(0 if showing else 1)
-        self._tricks_button.setText("TRICKS" if showing else "FLIGHTS")
+        self._tricks_button.setText("Tricks" if showing else "Flights")
         if showing:
             self._tricks.stop()
         else:
@@ -353,6 +365,11 @@ class PilotPage(QWidget):
     def hideEvent(self, event: QHideEvent) -> None:
         self._tricks.stop()
         super().hideEvent(event)
+
+    def set_palette(self, palette: Palette) -> None:
+        self._chart.set_palette(palette)
+        for bar in self._bars.values():
+            bar.set_palette(palette)
 
     def refresh(self) -> None:
         """Read the saved flights again."""
@@ -376,14 +393,14 @@ class PilotPage(QWidget):
         the flights whatever the filter."""
         self._recap.setText(recap(self._flights))
         got = earned(self._flights)
-        self._badges.setText("BADGES  " + "  ·  ".join(e.badge.name for e in got) if got else "")
+        self._badges.setText("Badges  " + "  ·  ".join(e.badge.name for e in got) if got else "")
         self._badges.setToolTip(
             "\n".join(f"{e.badge.name}: {e.badge.how} (first in {e.flight.name})" for e in got)
         )
         challenge = weekly_challenge(today)
         done = challenge_done(self._flights, today)
         self._challenge.setText(
-            f"THIS WEEK  {challenge.text}"
+            f"This week  {challenge.text}"
             + (f"  ·  DONE in {done.name}" if done is not None else "")
         )
 
@@ -437,10 +454,10 @@ class PilotPage(QWidget):
     @staticmethod
     def _row_text(flight: Flight) -> str:
         if flight.status != "scored":
-            return f"{flight.name}   NOT SCORED: {flight.status}"
+            return f"{flight.name}   Not scored: {flight.status}"
         scores = f"{flight.freestyle:.0f} / {flight.flow:.0f}"
         if flight.disqualified:
-            mark = "COUNTED BY YOU" if flight.count_anyway else "DISQUALIFIED"
+            mark = "Counted by you" if flight.count_anyway else "Disqualified"
             return f"{flight.name}   {scores}   {mark}"
         return f"{flight.name}   {scores}"
 
@@ -474,7 +491,7 @@ class PilotPage(QWidget):
         self._show_combo(flight)
         self._anyway.setVisible(bool(flight.disqualified))
         self._share.setVisible(flight.counts)
-        self._anyway.setText("STOP COUNTING IT" if flight.count_anyway else "COUNT IT ANYWAY")
+        self._anyway.setText("Stop counting it" if flight.count_anyway else "Count it anyway")
 
     def _show_combo(self, flight: Flight) -> None:
         run = flight.combo_run
@@ -484,10 +501,10 @@ class PilotPage(QWidget):
             self._combo_chain.setText("")
         else:
             record = best_combo(self._flights)
-            mark = "  ·  YOUR BEST" if record is not None and record[0].id == flight.id else ""
+            mark = "  ·  Your best" if record is not None and record[0].id == flight.id else ""
             self._combo.setText(f"{top.points:,}")
             self._combo_chain.setText(
-                f"BEST COMBO  {top.word}{mark}\n{shorten_chain(top.chain, 55)}\n"
+                f"Best combo  {top.word}{mark}\n{shorten_chain(top.chain, 55)}\n"
                 f"{plural(len(run.combos), 'combo')}, {run.total:,} points in all."
             )
         self._replay.setVisible(run is not None and bool(flight.source))

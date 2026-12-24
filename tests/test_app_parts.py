@@ -10,8 +10,8 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QSettings, Qt, QTimer
-from PySide6.QtGui import QContextMenuEvent
+from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
+from PySide6.QtGui import QContextMenuEvent, QFont
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidgetItem, QMenu
 
@@ -83,11 +83,11 @@ def test_recording_time_comes_from_the_name_or_the_file(tmp_path: Path) -> None:
     named = recorded_at(Path("D:/clips/20261010-203859.ts"))
     assert named is not None and named.from_name
     assert named.when == datetime(2026, 10, 10, 20, 38, 59)
-    assert named.label() == "REC 10 OCT 2026 20:38"
+    assert named.label() == "Rec 10 Oct 2026 20:38"
     other = tmp_path / "hdz_0061.mp4"
     other.write_bytes(b"")
     found = recorded_at(other)
-    assert found is not None and not found.from_name and found.label().startswith("FILE ")
+    assert found is not None and not found.from_name and found.label().startswith("File ")
     not_a_date = tmp_path / "20261399-999999.mp4"  # month 13: not a date
     not_a_date.write_bytes(b"")
     fallback = recorded_at(not_a_date)
@@ -161,6 +161,176 @@ def test_dot_letters_share_the_x_height_and_baseline() -> None:
         assert max(lit) == (ROWS - 1 if letter in descenders else BASELINE), letter
         if letter not in ascenders:
             assert min(lit) == X_TOP, letter
+
+
+def _contrast(one: str, other: str) -> float:
+    """The WCAG contrast ratio of two colours."""
+
+    def light(colour: str) -> float:
+        parts = [int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    low, high = sorted((light(one), light(other)))
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_text_is_readable_on_every_surface_in_both_themes() -> None:
+    from fpvedit.app.theme import DARK, LIGHT
+
+    for p in (DARK, LIGHT):
+        for surface in (p.bg, p.surface, p.surface_2):
+            for text in (p.text, p.body, p.muted, p.error):
+                assert _contrast(text, surface) >= 4.5, (p.name, text, surface)
+        assert _contrast(p.accent, p.bg) >= 3 and _contrast(p.border_input, p.bg) >= 3
+
+
+def test_module_and_line_end_colours_can_be_read_and_told_from_the_live_red() -> None:
+    from fpvedit.app.homepage import ANAHD, FLOWFLIGHT, FPVEDIT
+    from fpvedit.app.review import END_COLOURS
+    from fpvedit.app.theme import DARK, LIGHT
+
+    for index, p in enumerate((DARK, LIGHT)):
+        colours = [module.colour(p) for module in (FLOWFLIGHT, FPVEDIT, ANAHD)]
+        colours += [pair[index] for pair in END_COLOURS.values()]
+        for colour in colours:
+            assert _contrast(colour, p.bg) >= 3, (p.name, colour)
+            assert colour.lower() != p.accent
+
+
+def test_the_keyboard_outlines_every_button_and_a_click_does_not() -> None:
+    from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+
+    from fpvedit.app import theme
+    from fpvedit.app.focusring import FocusRing
+    from fpvedit.app.homepage import FPVEDIT, ModuleTab
+    from fpvedit.app.review import tint
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    theme.apply(app, theme.DARK, theme.load_fonts())
+    window = QWidget()
+    row = QHBoxLayout(window)
+    plain, primary, tinted, tab = (
+        QPushButton("Clips"),
+        QPushButton("Export"),
+        QPushButton("Play"),
+        ModuleTab(FPVEDIT),
+    )
+    primary.setProperty("primary", "true")
+    tint(tinted, "#2ee6a8")
+    for one in (plain, primary, tinted, tab):
+        row.addWidget(one)
+    window.show()
+    window.activateWindow()
+    app.processEvents()
+
+    def rings() -> list[FocusRing]:
+        return [ring for ring in window.findChildren(FocusRing) if ring.isVisible()]
+
+    QTest.mouseClick(plain, Qt.MouseButton.LeftButton)
+    assert plain.hasFocus() and rings() == []
+    seen = set()
+    focused: QWidget = plain
+    for _ in range(4):
+        QTest.keyClick(focused, Qt.Key.Key_Tab)
+        moved_to = app.focusWidget()
+        assert moved_to is not None
+        focused = moved_to
+        seen.add(focused)
+        (ring,) = rings()
+        assert ring.geometry().contains(focused.geometry())
+        image = window.grab().toImage()
+        edge = image.pixelColor(ring.geometry().left() + 1, ring.geometry().center().y())
+        assert edge.name() == theme.DARK.text
+    assert seen == {plain, primary, tinted, tab}
+    window.resize(window.width() + 80, window.height() + 40)
+    app.processEvents()
+    assert rings()[0].geometry().contains(focused.geometry())
+    window.close()
+
+
+def test_the_outline_stands_off_a_button_that_fills_its_corner_and_follows_it() -> None:
+    from PySide6.QtWidgets import QListWidget, QPushButton, QVBoxLayout, QWidget
+
+    from fpvedit.app import theme
+    from fpvedit.app.focusring import FocusRing
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    theme.apply(app, theme.DARK, theme.load_fonts())
+    window = QWidget()
+    outer = QVBoxLayout(window)
+    outer.setContentsMargins(20, 20, 20, 20)
+    panel = QWidget()
+    column = QVBoxLayout(panel)
+    column.setContentsMargins(0, 0, 0, 0)
+    primary, clips = QPushButton("Export"), QListWidget()
+    primary.setProperty("primary", "true")
+    column.addWidget(primary)
+    column.addWidget(clips)
+    outer.addWidget(panel)
+    window.show()
+    window.activateWindow()
+    clips.setFocus()
+    app.processEvents()
+
+    def gap() -> tuple[int, int]:
+        (ring,) = [ring for ring in window.findChildren(FocusRing) if ring.isVisible()]
+        target = app.focusWidget()
+        assert target is not None
+        away = target.mapToGlobal(QPoint(0, 0)) - ring.mapToGlobal(QPoint(0, 0))
+        return away.x(), away.y()
+
+    QTest.keyClick(clips, Qt.Key.Key_Tab)
+    assert app.focusWidget() is primary and gap() == (4, 4)
+    outer.setContentsMargins(60, 40, 20, 20)  # only the panel moves in the window
+    app.processEvents()
+    assert gap() == (4, 4)
+    QTest.keyClick(primary, Qt.Key.Key_Tab)
+    assert app.focusWidget() is clips and gap() == (4, 4)
+    primary.setFocus(Qt.FocusReason.MouseFocusReason)
+    clips.resize(40, 40)  # before Qt has deleted the outline it had
+    assert not [ring for ring in window.findChildren(FocusRing) if ring.isVisible()]
+    window.close()
+
+
+def test_the_outline_does_not_keep_a_closed_window_alive() -> None:
+    """Freed only when the focus next moved, the window took Qt down with it."""
+    from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
+    from shiboken6 import isValid
+
+    from fpvedit.app import theme
+    from fpvedit.app.focusring import FocusRing
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    theme.apply(app, theme.DARK, theme.load_fonts())
+    window = QWidget()
+    column = QVBoxLayout(window)
+    column.setContentsMargins(20, 20, 20, 20)
+    first, second = QPushButton("Yes"), QPushButton("No")
+    column.addWidget(first)
+    column.addWidget(second)
+    window.show()
+    window.activateWindow()
+    first.setFocus()
+    app.processEvents()
+    QTest.keyClick(first, Qt.Key.Key_Tab)
+    (ring,) = window.findChildren(FocusRing)
+    window.close()
+    del window
+    assert not isValid(ring) and not isValid(second)
+
+
+def test_the_bundled_fonts_are_the_ones_used() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from fpvedit.app.theme import Fonts, load_fonts
+
+    _ = QApplication.instance() or QApplication([])
+    assert load_fonts() == Fonts("Sofia Sans", "Sofia Sans Condensed", "Martian Mono")
+    assert [s.lower() for s in QFont.substitutes("Sofia Sans")] == ["segoe ui symbol"]
 
 
 def test_montages_default_to_the_videos_folder_not_the_clips_card(tmp_path: Path) -> None:
@@ -285,10 +455,10 @@ def test_the_shot_panel_asks_right_name_and_shows_the_answer(tmp_path: Path) -> 
         page.set_montage([info], ShotList((shot,), (), {0: 60.0}))
         page._picked(0, 0.0)
         assert page._name_row.isVisibleTo(page)
-        assert "BACK FLIP" in page._name_question.text()
+        assert "back flip" in page._name_question.text()
         page._answer_name("roll")
         assert page._shot_title.text() == "Roll"
-        assert "YOU SAID: ROLL" in page._name_question.text()
+        assert "You said: roll" in page._name_question.text()
         assert page.ratings.names_right() == (0, 1)
     finally:
         page.shutdown()
@@ -384,7 +554,7 @@ def test_pilot_page_shows_the_best_combo_and_offers_its_replay(tmp_path: Path) -
     assert page._columns["combo"].isVisible()
     assert page._stats["combo"].text() == "1,000"
     assert "Roll 250 x2" in page._combo_chain.text()
-    assert "YOUR BEST" in page._combo_chain.text()
+    assert "Your best" in page._combo_chain.text()
     assert page._replay.isVisible()
     asked: list[object] = []
     page.replay.connect(asked.append)
@@ -421,10 +591,10 @@ def test_a_line_panel_shows_length_events_and_how_it_ended(tmp_path: Path) -> No
         page.set_montage([info], shots, "", lines=lines)
         assert page.lines_mode
         page._picked(0, 0.0)
-        assert page._shot_number.text() == "LINE 01 OF 02"
+        assert page._shot_number.text() == "Line 1 of 2"
         assert page._shot_title.text() == "Ended in a crash"
         assert [v.text() for v in page._fact_values] == ["16.0 s", "3", "12 s"]
-        assert page._loop_button.text() == "↻  LOOP THIS LINE"
+        assert page._loop_button.text() == "↻  Loop this line"
         assert page._line_facts.isVisibleTo(page) and not page._name_row.isVisibleTo(page)
         page._picked(1, 0.0)
         assert page._shot_title.text() == "Landed"
@@ -447,14 +617,14 @@ def test_the_tabs_and_hints_follow_the_mode_and_back(tmp_path: Path) -> None:
         assert heard == [True, False]
         page.set_montage([info], shots, "", lines=lines)
         assert page._heading.text() == "Review your longest lines"
-        assert page._add_button.text() == "+  ADD A LINE"
-        assert any(t.text() == "EDIT A LINE" for t, _ in page._hints._actions)
+        assert page._add_button.text() == "+  Add a line"
+        assert any(t.text() == "Edit a line" for t, _ in page._hints._actions)
         assert not page._find_button.isVisibleTo(page)
         page.set_montage([info], shots, "")
         assert not page.lines_mode
         assert page._heading.text() == "Review your montage"
-        assert page._loop_button.text() == "↻  LOOP THIS SHOT"
-        assert any(t.text() == "EDIT A SHOT" for t, _ in page._hints._actions)
+        assert page._loop_button.text() == "↻  Loop this shot"
+        assert any(t.text() == "Edit a shot" for t, _ in page._hints._actions)
     finally:
         page.shutdown()
 
@@ -468,7 +638,7 @@ def test_no_lines_shows_the_reason(tmp_path: Path) -> None:
         message = no_lines_message(LinesConfig(fast_flying=False))
         page.set_montage([info], ShotList((), (), {0: 60.0}), "", lines=(), no_lines=message)
         assert page._heading_summary.text() == message
-        assert message.upper() in page._message.text()
+        assert message in page._message.text()
         assert "fast flying" not in message
     finally:
         page.shutdown()
@@ -486,7 +656,7 @@ def _card_list(*items: tuple[str, str | None, str | None]) -> ClipList:
     for name, label, found in items:
         item = QListWidgetItem(name)
         item.setData(PATH, name)
-        item.setData(DETAILS, "3:10   720P 60   REC 10 OCT 2026 20:38")
+        item.setData(DETAILS, "3:10   720p 60   Rec 10 Oct 2026 20:38")
         item.setData(SOURCE, label)
         item.setData(FOUND, found)
         item.setData(CHOICE, "auto")
@@ -536,7 +706,7 @@ def test_the_card_menu_offers_auto_with_the_found_kind_and_names_a_kind() -> Non
     app.processEvents()
     assert not offered and not chosen
     right_click(1, "HDZero")
-    assert offered == [["RECORDING TYPE", "Auto (Analog)", "Analog", "HDZero", "Action cam"]]
+    assert offered == [["Recording type", "Auto (Analog)", "Analog", "HDZero", "Action cam"]]
     assert chosen == [("b.mp4", "hdzero")]
     clips.close()
 
@@ -582,14 +752,14 @@ def test_pilot_page_lists_the_tricks_with_the_pilots_best_one(tmp_path: Path) ->
     page.show()
     page.refresh()
     page._tricks_button.click()
-    assert page._tricks_button.text() == "FLIGHTS"
+    assert page._tricks_button.text() == "Flights"
     items = [page._tricks._list.item(i).text() for i in range(page._tricks._list.count())]
-    assert items[0] == "ROLL   2x" and items[1] == "BACK FLIP   1x"
+    assert items[0] == "Roll   2x" and items[1] == "Back flip   1x"
     assert any(item.endswith("not yet") for item in items)
-    assert "CLOSE PASS" not in " ".join(items)
-    assert page._tricks._count.text() == "IN YOUR FLIGHTS 2 TIMES"
+    assert "Close pass" not in " ".join(items)
+    assert page._tricks._count.text() == "In your flights 2 times"
     page._tricks._list.setCurrentRow(len(items) - 1)
-    assert page._tricks._count.text() == "NOT IN YOUR FLIGHTS YET"
+    assert page._tricks._count.text() == "Not in your flights yet"
     assert example_span(page._tricks._rows[0][1]) == (9.0, 11.3)  # type: ignore[arg-type]
     page._tricks_button.click()
-    assert page._tricks_button.text() == "TRICKS"
+    assert page._tricks_button.text() == "Tricks"
