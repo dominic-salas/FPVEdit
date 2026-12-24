@@ -120,6 +120,7 @@ class DecodeConfig:
     receding: float = -1.0  # 1/s: what the camera sees shrinks this fast, flown tail first
     drop_m: float = 0.5  # a trick that drops loses at least this much height
     pause_upright: float = 0.5  # |cosine from level| through a held pause
+    trim_deg: float = 75.0  # a turn upside down under this only trims a pause there
     step_weight: float = 0.5  # cost of a step at its tolerance limits is up to 1
 
 
@@ -390,8 +391,13 @@ def _one_axis(
         return False
     if step.degrees >= 700 and not step.more and group.mean_rate < config.joined * group.peak:
         return sum(m.degrees >= config.whole for m in members) < 2
+    return step.axis != "roll" or not _flicked(step, members, axis, config)
+
+
+def _flicked(step: Step, members: Sequence[Stroke], axis: np.ndarray, config: DecodeConfig) -> bool:
+    """Whether a single roll has so much pitch in it that it is a flick."""
     pitched = max(abs(axis[0]), abs(max(members, key=_size).axis[0]))
-    return not (step.axis == "roll" and step.degrees == 360 and pitched > config.roll_pitch)
+    return step.degrees == 360 and pitched > config.roll_pitch
 
 
 class _Fitter:
@@ -494,8 +500,9 @@ class _Fitter:
                     step, members, group, axis, config
                 ):
                     continue
-                if step.axis == "lens" and any(
-                    int(np.argmax(np.abs(m.axis))) == 0 for m in members
+                if step.axis == "lens" and (
+                    any(int(np.argmax(np.abs(m.axis))) == 0 for m in members)
+                    or (step.where == "rolled" and _flicked(step, members, axis, config))
                 ):
                     continue
                 misfit = _axis_misfit(axis, PROFILES[step.axis], config)
@@ -540,6 +547,16 @@ class _Fitter:
                 out,
             )
 
+    def _held(self, step: Step, stroke: Stroke) -> bool:
+        """Whether a turn inside a held pause only trims it: a quad flying backwards upside
+        down pitches a little to stay there."""
+        most = max(stroke.up_start, stroke.up_mid, stroke.up_end)
+        return (
+            step.where == "inverted"
+            and stroke.degrees <= self.config.trim_deg
+            and most <= -self.config.pause_upright
+        )
+
     def _pause(
         self,
         trick: TrickDef,
@@ -554,7 +571,7 @@ class _Fitter:
     ) -> None:
         step, strokes, config = trick.steps[number], self.strokes, self.config
         start = next_index
-        while start < len(strokes) and self.small(start):
+        while start < len(strokes) and (self.small(start) or self._held(step, strokes[start])):
             start += 1
         if start >= len(strokes) or last < 0:
             return

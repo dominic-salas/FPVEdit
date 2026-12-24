@@ -61,7 +61,7 @@ picture|corkscrew|2026-11-29 1:00.37
 picture|corkscrew|2026-12-03 2:47.91
 -1.15 1.60s 20/-18/-229 up .7>.9>-1.0 low -1.0 el 10 look 6 pk 842 sp 11
 +0.45 1.24s 3/8/-202 up -1.0>.5>.9 low -1.0 el 11 look -6 pk 314 sp 30
-gyro|yaw spin, juicy flick|2026-12-02 2:59.26 and 3:01.31
+cut|yaw spin, juicy flick|2026-12-02 2:59.26 and 3:01.31
 -2.27 2.13s -20/-259/-369 up .5>.6>.7 low .4 el 78 look -22 pk 410 sp 439
 -0.14 1.37s 132/7/275 up .7>-.1>.5 low -.9 el 25 look -33 pk 704 sp -82
 +1.22 0.63s 10/8/76 up .5>.7>.6 low .5 el 42 look -12 pk 190 sp -46
@@ -90,6 +90,7 @@ gyro|split-S reverse|2026-12-03 1:29.12, forwards first
 +1.06 0.68s -245/5/-20 up .9>-.1>-.2 low -1.0 el 10 look -4 pk 800 sp -44
 picture|moonwalk, tornado dive|2026-12-03 1:39.19 and 1:40.19
 -0.58 1.13s 279/5/-4 up .8>.8>-.7 low -1.0 el 6 look -2 pk 1029 sp 57
++0.55 0.50s -58/0/0 up -.7>-1.0>-1.0 low -1.0 el 2 look -31 pk 319 sp -5
 +1.05 0.39s -71/-206/57 up -1.0>-.4>-.4 low -1.0 el 43 look -19 pk 927 sp -157
 +1.44 0.24s -4/-34/71 up -.4>-.5>-.4 low -.5 el 87 look -77 pk 506 sp -78
 +1.69 0.57s 31/-13/199 up -.4>-.1>.4 low -.4 el 65 look -71 pk 633 sp -192
