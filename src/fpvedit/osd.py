@@ -1,4 +1,4 @@
-"""The throttle, read from the Betaflight OSD burned into the DVR picture.
+"""The throttle and altitude, read from the Betaflight OSD burned into the DVR picture.
 
 The OSD font is not known in advance (and Betaflight's fonts cannot ship with FPVEdit), so
 the digits are learned from the recording itself: the flight timer's last digit counts
@@ -20,15 +20,18 @@ turns into the strip and cell sizes. Analog's 32 px characters are the fixed cas
    0-100 and change the most. Each character is cut at its fixed screen position and
    matched to the nearest digit (with a few pixels of slack); a reading needs every
    character to match clearly, and a 3-frame majority smooths it.
+5. The altitude is the element with one decimal ("12.3m") that starts near the ground and
+   then changes smoothly. It is read in the unit shown.
 
 Frames that cannot be read (static, the OSD blanked, analog breakup) stay NaN, never a
-guess. A recording whose throttle is not on screen gives None.
+guess. What is not on screen gives None.
 """
 
 from __future__ import annotations
 
+import math
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 import cv2
@@ -41,7 +44,7 @@ from fpvedit.picture import Area
 FloatArray = NDArray[np.float64]
 Strip = NDArray[np.float32]
 
-VERSION = 2  # bump when the readings change (it names the throttle cache)
+VERSION = 3  # bump when the readings change (it names their cache)
 FPS = 12.0  # throttle samples per second
 WIDTH, HEIGHT = 960, 720  # a 4:3 picture is read at this size (analog OSD: 32 px a character)
 SAMPLES = 150  # frames sampled to find the OSD elements
@@ -103,11 +106,19 @@ class OsdConfig:
     min_score: float = 0.5  # a character must match its digit at least this well ...
     min_margin: float = 0.03  # ... and this much better than any other digit
     blank_ink: float = 0.3  # a character with less ink than this share of usual is blank
+    # The altitude: seen in this share of the samples, down to the first height and over a
+    # range of the second at least, and seldom further than the third from those around it.
+    altitude_seen: float = 0.1
+    altitude_ground: float = 5.0
+    altitude_range: float = 3.0
+    altitude_jump: float = 4.0
+    altitude_jumps: float = 0.05  # share
+    altitude_unit: float = 0.8  # what follows the number is the same this often at least
 
 
 @dataclass(frozen=True)
-class Throttle:
-    """Throttle in percent, sampled at `fps` from the first video frame; NaN = unread."""
+class Reading:
+    """A number on screen, sampled at `fps` from the first video frame; NaN = unread."""
 
     fps: float
     values: FloatArray
@@ -120,6 +131,19 @@ class Throttle:
     @property
     def coverage(self) -> float:
         return float(np.isfinite(self.values).mean()) if len(self.values) else 0.0
+
+
+@dataclass(frozen=True)
+class Throttle(Reading):
+    """Throttle in percent."""
+
+
+@dataclass(frozen=True)
+class Readings:
+    """What the OSD told of a recording."""
+
+    throttle: Throttle | None = None
+    altitude: Reading | None = None  # in the unit shown: metres, or feet
 
 
 Box = tuple[int, int, int, int]  # x, y, width, height in the picture that is read
@@ -304,10 +328,11 @@ def _regular(rollovers: NDArray[np.int64]) -> list[int]:
     return sorted(r for r in found if r + 10 in found or r - 10 in found)
 
 
-def learn_digits(timer: _Timer) -> NDArray[np.float32] | None:
-    """Templates for 0-9 from a running timer. The tens digit rolling over means the last
-    digit is 0, so that numbering stands unless another fits clearly better (a short flight,
-    with tens digits 0-2 only, cannot tell the numberings apart by itself)."""
+def learn_digits(timer: _Timer) -> tuple[float, NDArray[np.float32]] | None:
+    """Templates for 0-9 from a running timer, and how well they read it (0-2). The tens
+    digit rolling over means the last digit is 0, so that numbering stands unless another
+    fits clearly better (a short flight, with tens digits 0-2 only, cannot tell the
+    numberings apart by itself)."""
     regular = _regular(timer.rollovers)
     if not regular:
         return None
@@ -330,7 +355,7 @@ def learn_digits(timer: _Timer) -> NDArray[np.float32] | None:
         fit = float(np.where(rolled, steps % 6 == 1, steps == 0).mean() + (read <= 5).mean())
         if best is None or fit > best[0] + NUMBERING_MARGIN:
             best = (fit, temps)
-    return best[1] if best is not None else None
+    return best
 
 
 def read_values(
@@ -385,33 +410,51 @@ def _majority(values: FloatArray) -> FloatArray:
     return out
 
 
+@dataclass(frozen=True)
+class Digits:
+    """The digits 0-9 as a recording draws them."""
+
+    timer: Box  # the element they were learned from
+    images: NDArray[np.float32]
+    pitch: int
+
+
+def digits_of(
+    elements: list[Box], strips: dict[Box, NDArray[np.float32]], fps: int, m: Metrics
+) -> Digits | None:
+    """The digits learned from the running timer; None without one."""
+    best: tuple[float, Digits] | None = None
+    for box in elements:
+        if characters(box[2], m) not in (5, 6):
+            continue
+        timer = _timer(strips[box], fps, m)
+        if timer is None or len(_regular(timer.rollovers)) < 2:
+            continue
+        # Another number may seem to count for a while, but does not read as a clock.
+        learned = learn_digits(timer)
+        if learned is not None and (best is None or learned[0] > best[0]):
+            best = (learned[0], Digits(box, learned[1], timer.pitch))
+    return best[1] if best is not None else None
+
+
 def find_throttle(
     elements: list[Box],
     strips: dict[Box, NDArray[np.float32]],
     fps: int,
     config: OsdConfig | None = None,
     metrics: Metrics | None = None,
+    digits: Digits | None = None,
 ) -> tuple[Box, FloatArray] | None:
     """The throttle element and its readings, given every element's strips."""
     m = metrics or Metrics.analog()
-    timers = []
-    for box in elements:
-        if characters(box[2], m) in (5, 6):
-            t = _timer(strips[box], fps, m)
-            if t is not None:
-                timers.append((len(_regular(t.rollovers)), box, t))
-    timers.sort(key=lambda item: -item[0])
-    if not timers or timers[0][0] < 2:
-        return None
-    _, timer_box, timer = timers[0]
-    digits = learn_digits(timer)
+    digits = digits or digits_of(elements, strips, fps, m)
     if digits is None:
         return None
     best: tuple[float, Box, FloatArray] | None = None
     for box in elements:
-        if box == timer_box or not 1 <= characters(box[2], m) <= 3:
+        if box == digits.timer or not 1 <= characters(box[2], m) <= 3:
             continue
-        values = read_values(strips[box], digits, timer.pitch, m, config)
+        values = read_values(strips[box], digits.images, digits.pitch, m, config)
         read = np.isfinite(values)
         if read.mean() < 0.2 or float(np.nanstd(values)) <= 5:
             continue
@@ -420,6 +463,130 @@ def find_throttle(
         if best is None or score > best[0]:
             best = (score, box, values)
     return (best[1], best[2]) if best is not None else None
+
+
+LINE = 9  # characters of a line kept for the altitude: its label, "-123.4" and the unit
+
+
+def line_of(frame: NDArray[np.uint8], box: Box, m: Metrics) -> NDArray[np.uint8]:
+    """The strokes of the line an element starts, from its left edge on (0-255)."""
+    x, y, _, h = box
+    top, left = y + h // 2 - m.strip_h // 2 - m.slack, x - m.pitch // 2
+    rows, cols = m.strip_h + 2 * m.slack, (LINE + 1) * m.pitch
+    out = np.zeros((rows, cols), np.uint8)
+    a, b = max(0, top), max(0, left)
+    piece = frame[a : top + rows, b : left + cols]
+    out[a - top : a - top + piece.shape[0], b - left : b - left + piece.shape[1]] = piece
+    return np.asarray(strokes(out) * 255, np.uint8)
+
+
+BLANK, OTHER = -1, -2  # what a character is when it is not a digit
+
+
+def _line_digits(
+    lines: NDArray[np.uint8], digits: Digits, m: Metrics, config: OsdConfig
+) -> NDArray[np.int64]:
+    """What each character of every line is, on the grid that shows the most digits."""
+    core = digits.images[:, m.slack : digits.images.shape[1] - m.slack, m.trim : m.cell - m.trim]
+    high, wide = core.shape[1:]
+    fits = np.empty(
+        (len(lines), 10, lines.shape[1] - high + 1, lines.shape[2] - wide + 1), np.float32
+    )
+    for i, line in enumerate(lines):
+        image = line.astype(np.float32)
+        for d, digit in enumerate(core):
+            fits[i, d] = cv2.matchTemplate(image, digit, cv2.TM_CCOEFF_NORMED)
+    best = fits.max(axis=1)
+    pitch, cells = m.pitch, fits.shape[3] // m.pitch
+    clear = np.where(best >= config.min_score, best, 0.0).mean(axis=0)
+    grid = np.stack([clear[:, k * pitch : (k + 1) * pitch] for k in range(cells)]).sum(axis=0)
+    row, column = (int(v) for v in np.unravel_index(int(grid.argmax()), grid.shape))
+    near = max(1, m.slack // 3)
+    ink = lines.astype(np.float32).sum(axis=1).cumsum(axis=1)
+    found = np.full((len(lines), cells), OTHER)
+    amounts = np.empty((len(lines), cells))
+    for k in range(cells):
+        at = column + k * pitch
+        window = fits[:, :, max(0, row - near) : row + near + 1, max(0, at - near) : at + near + 1]
+        scores = window.max(axis=(2, 3))
+        ranked = np.sort(scores, axis=1)
+        sure = ranked[:, -1] >= config.min_score
+        sure &= ranked[:, -1] - ranked[:, -2] >= config.min_margin
+        found[sure, k] = scores.argmax(axis=1)[sure]
+        amounts[:, k] = ink[:, min(at + wide, ink.shape[1]) - 1] - ink[:, at]
+    if (found >= 0).any():
+        found[amounts < config.blank_ink * float(np.median(amounts[found >= 0]))] = BLANK
+    return found
+
+
+def _decimal(line: Sequence[int], first: int) -> tuple[float, int]:
+    """The number with one decimal that starts at character ``first``, and the character
+    after it (a unit may look like a digit); NaN if there is no such number."""
+    nothing = (math.nan, OTHER)
+    k, text = first, ""
+    negative = line[k] == BLANK  # a minus has as little ink as a blank
+    k += negative
+    while k < len(line) and line[k] >= 0:
+        text += str(line[k])
+        k += 1
+    if not 1 <= len(text) <= 3 or k + 1 >= len(line):
+        return nothing
+    if line[k] != BLANK or line[k + 1] < 0:  # the point, then a digit
+        return nothing
+    value = float(f"{text}.{line[k + 1]}")
+    rest = [*line[k + 2 : k + 4], BLANK, BLANK]
+    if rest[1] >= 0:
+        return nothing
+    return -value if negative else value, rest[0] if rest[0] >= 0 else BLANK
+
+
+def read_altitude(
+    lines: NDArray[np.uint8],
+    digits: Digits,
+    fps: float,
+    m: Metrics,
+    config: OsdConfig | None = None,
+) -> FloatArray | None:
+    """The altitude on each line (`line_of`), NaN where unread; None if it is not one."""
+    config = config or OsdConfig()
+    if len(lines) == 0:
+        return None
+    read = [[int(c) for c in row] for row in _line_digits(lines, digits, m, config)]
+    # The number starts after the label, where most lines read as one. The label may look
+    # like a digit itself, so of two starts as good the later is right.
+    starts = [[_decimal(row, first) for row in read] for first in range(min(4, len(read[0])))]
+    numbers = max(
+        reversed(starts), key=lambda tried: sum(not math.isnan(value) for value, _ in tried)
+    )
+    # What follows the number is its unit, always the same; more decimals would change.
+    after = [mark for value, mark in numbers if not math.isnan(value) and mark >= 0]
+    unit = max(set(after), key=after.count) if after else BLANK
+    if after.count(unit) < config.altitude_unit * len(after):
+        return None
+    values = np.array([v if mark in (unit, BLANK) else math.nan for v, mark in numbers])
+    values, jumps = _smooth(values, round(fps / 4), config.altitude_jump)
+    known = values[np.isfinite(values)]
+    if (
+        len(known) < max(1.0, config.altitude_seen * len(values))
+        or jumps > config.altitude_jumps
+        or known.min() > config.altitude_ground
+        or np.ptp(known) < config.altitude_range
+    ):
+        return None
+    return values
+
+
+def _smooth(values: FloatArray, reach: int, jump: float) -> tuple[FloatArray, float]:
+    """``values`` without those that stray over ``jump`` from the ones within ``reach``
+    samples, and the share that did."""
+    out = values.copy()
+    known = np.flatnonzero(np.isfinite(values))
+    for i in known:
+        around = values[max(0, i - reach) : i + reach + 1]
+        if abs(values[i] - float(np.nanmedian(around))) > jump:
+            out[i] = np.nan
+    lost = len(known) - int(np.isfinite(out).sum())
+    return out, lost / max(1, len(known))
 
 
 def _decode(
@@ -447,34 +614,63 @@ def _decode(
             yield np.frombuffer(raw, np.uint8).reshape(height, width)
 
 
-def read_throttle(
+def read_osd(
     tools: Tools,
     info: MediaInfo,
     area: Area,
     *,
     progress: Callable[[float], None] | None = None,
     config: OsdConfig | None = None,
-) -> Throttle | None:
-    """Read the throttle of a recording (None when it is not on screen)."""
+) -> Readings:
+    """Read the throttle and the altitude of a recording, where they are on screen."""
     duration = info.duration or 0.0
     if duration <= 0:
-        return None
+        return Readings()
     size = read_size(area)
     sample_rate = f"{min(FPS, SAMPLES / duration):.4f}"
     metrics, elements = plan(list(_decode(tools, info, area, sample_rate, size)), config)
-    if not elements:
-        return None
-    strips: dict[Box, list[Strip]] = {box: [] for box in elements}
     expected = max(1, int(duration * FPS))
-    for count, frame in enumerate(_decode(tools, info, area, f"{FPS:g}", size)):
+
+    def frames() -> Iterator[NDArray[np.uint8]]:
+        for count, frame in enumerate(_decode(tools, info, area, f"{FPS:g}", size)):
+            yield frame
+            if progress is not None and count % 60 == 0:
+                progress(min(1.0, count / expected))
+
+    return read_frames(frames(), metrics, elements, config) if elements else Readings()
+
+
+def read_frames(
+    frames: Iterable[NDArray[np.uint8]],
+    metrics: Metrics,
+    elements: list[Box],
+    config: OsdConfig | None = None,
+) -> Readings:
+    """What the ``elements`` (`plan`) say in frames taken `FPS` times a second."""
+    strips: dict[Box, list[Strip]] = {box: [] for box in elements}
+    lines: dict[Box, list[NDArray[np.uint8]]] = {
+        box: [] for box in elements if 3 <= characters(box[2], metrics) <= LINE
+    }
+    for frame in frames:
         for box in elements:
             strips[box].append(strip_of(frame, box, metrics))
-        if progress is not None and count % 60 == 0:
-            progress(min(1.0, count / expected))
+        for box in lines:
+            lines[box].append(line_of(frame, box, metrics))
     stacked = {box: np.stack(s) for box, s in strips.items() if s}
-    if len(stacked) != len(elements):
-        return None
-    found = find_throttle(elements, stacked, int(FPS), config, metrics)
-    if found is None:
-        return None
-    return Throttle(FPS, found[1])
+    digits = digits_of(elements, stacked, int(FPS), metrics) if stacked else None
+    if digits is None:
+        return Readings()
+    found = find_throttle(elements, stacked, int(FPS), config, metrics, digits)
+    best: FloatArray | None = None
+    for box, line in lines.items():
+        if box == digits.timer or (found is not None and box == found[0]):
+            continue
+        values = read_altitude(np.stack(line), digits, FPS, metrics, config)
+        if values is not None and (
+            best is None or np.isfinite(values).sum() > np.isfinite(best).sum()
+        ):
+            best = values
+    return Readings(
+        Throttle(FPS, found[1]) if found is not None else None,
+        Reading(FPS, best) if best is not None else None,
+    )

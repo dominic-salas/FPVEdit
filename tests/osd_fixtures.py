@@ -13,6 +13,7 @@ changes twice a second, then the statistics screen of the disarm.
 
 from __future__ import annotations
 
+import math
 import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -135,8 +136,11 @@ class HdClip:
         disarm: float = 28.0,
         stats_s: float = 3.0,
         goggle: tuple[str, ...] = (),
+        altitude: bool = False,
+        blinks: bool = False,
         seed: int = 0,
     ) -> None:
+        self.altitude, self.blinks = altitude, blinks  # "A12.3m", under the cell's voltage
         self.width, self.height, self.fps = width, height, fps
         self.goggle = goggle  # the goggles' own status text: on every screen, always
         self.grid = Grid(width, height, pitch or round(24 * width / 1280), weight)
@@ -164,6 +168,12 @@ class HdClip:
         if self.armed_from <= t < self.disarm:
             return int(self._levels[int(t * 2)])
         return 0
+
+    def altitude_at(self, t: float) -> float:
+        """Metres: under the start on the ground, then up and down between 0 and 20."""
+        flown = max(0.0, min(t, self.disarm) - self.armed_from)
+        height = -0.4 if flown < 1 else 10.0 - 10.0 * math.cos(0.9 * (flown - 1))
+        return round(height, 1)
 
     def throttle_series(self, count: int, rate: float = 12.0) -> np.ndarray:
         return np.array([self.throttle_at(i / rate) for i in range(count)], dtype=np.float64)
@@ -196,6 +206,10 @@ class HdClip:
             grid.draw(frame, "16.8V", 1, 17)
             grid.draw(frame, "RSSI 99", 1, 1)
             grid.draw(frame, "LQ 100", COLUMNS - 1, 0, right=True)
+            if self.altitude:
+                grid.draw(frame, f"3.{89 - int(t) // 7}V", 40, 8)
+                if not self.blinks or t % 0.5 < 0.3:
+                    grid.draw(frame, f"A{self.altitude_at(t):.1f}m", 40, 10)
         for k, item in enumerate(self.goggle):
             grid.draw(frame, item, 21, k)
         return frame

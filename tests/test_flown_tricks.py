@@ -94,6 +94,18 @@ picture|moonwalk, tornado dive|2026-12-03 1:39.19 and 1:40.19
 +1.05 0.39s -71/-206/57 up -1.0>-.4>-.4 low -1.0 el 43 look -19 pk 927 sp -157
 +1.44 0.24s -4/-34/71 up -.4>-.5>-.4 low -.5 el 87 look -77 pk 506 sp -78
 +1.69 0.57s 31/-13/199 up -.4>-.1>.4 low -.4 el 65 look -71 pk 633 sp -192
+gyro|corkscrew|2026-12-03 2:47.91, the same by the gyro
+-0.88 1.31s 5/20/-208 up .7>.8>-1.0 low -1.0 el 8 look 3 pk 883 sp 40
++0.43 1.35s 5/30/-209 up -1.0>.5>.9 low -1.0 el 14 look -6 pk 315 sp 65
+gyro|Vanny roll|2026-12-03 3:33.72, half a front flip into rolls flown backwards
+-0.22 0.47s -109/0/-15 up .8>.7>-.6 low -.6 el 32 look -20 pk 474 sp 63
++0.24 0.52s -28/31/-147 up -.6>.2>.5 low -.6 el 51 look -40 pk 372 sp 117
++0.77 1.03s 5/87/-302 up .5>-.2>.6 low -1.0 el 29 look -35 pk 416 sp 167
++1.80 0.16s 3/0/-42 up .6>.8>1.0 low .6 el 14 look 10 pk 1414 sp 7
++1.96 0.09s 45/0/-35 up 1.0>.9>.7 low .7 el 3 look 46 pk 1732 sp -1
+gyro|back flip|2026-12-03 3:39.50, leaning into the turn after it
++0.39 0.83s 273/0/50 up .8>-.3>.1 low -.8 el 29 look -56 pk 859 sp -146
++1.22 1.68s 68/0/261 up .2>.1>.4 low -.3 el 79 look -59 pk 374 sp -261
 picture||2026-11-30 1:47.14, 293 degrees at the ground
 -1.32 0.90s 73/4/151 up -.2>-.2>.4 low -.5 el 57 look -54 pk 258 sp -133
 -0.42 1.62s 63/-29/-285 up .5>.1>-.1 low -.3 el 71 look -42 pk 365 sp 288

@@ -18,7 +18,7 @@ from fpvedit.osd import (
     Throttle,
     find_elements,
     find_throttle,
-    read_throttle,
+    read_osd,
     strip_of,
 )
 from fpvedit.picture import Area
@@ -68,7 +68,7 @@ def osd_frames(
 
 
 def throttle_of(frames: list[np.ndarray]) -> np.ndarray | None:
-    """`read_throttle` without FFmpeg: metrics and elements from samples, strips, the throttle."""
+    """`read_osd` without FFmpeg: metrics and elements from samples, strips, the throttle."""
     metrics, elements = osd.plan(frames[:: max(1, len(frames) // 150)])
     strips = {box: np.stack([strip_of(f, box, metrics) for f in frames]) for box in elements}
     found = find_throttle(elements, strips, int(FPS), metrics=metrics)
@@ -115,7 +115,7 @@ def test_read_throttle_on_an_encoded_recording(tmp_path: Path) -> None:
         check=True,
     )
     tools = find_tools()
-    throttle = read_throttle(tools, probe(tools, path), Area(0, 0, WIDTH, HEIGHT))
+    throttle = read_osd(tools, probe(tools, path), Area(0, 0, WIDTH, HEIGHT)).throttle
     assert throttle is not None
     n = min(len(truth), len(throttle.values))
     read = np.isfinite(throttle.values[:n])
@@ -146,7 +146,7 @@ def test_throttle_notes_need_a_readable_throttle() -> None:
     assert throttle_notes(0.0, 4.0, [1.0], mostly_unread) == []
 
 
-def test_the_throttle_is_cached_beside_the_measurements(
+def test_what_the_osd_says_is_cached_beside_the_measurements(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from fpvedit import pipeline
@@ -161,18 +161,23 @@ def test_the_throttle_is_cached_beside_the_measurements(
     config = pipeline.PipelineConfig().analysis
     analysis = analyze(tools, info, config, cache_dir=tmp_path)
     calls: list[int] = []
-    original = osd.read_throttle
+    says = [osd.Readings(), osd.Readings(altitude=osd.Reading(FPS, np.array([1.5, np.nan])))]
 
-    def counted(*args: object, **kwargs: object) -> Throttle | None:
+    def counted(*args: object, **kwargs: object) -> osd.Readings:
         calls.append(1)
-        return original(*args, **kwargs)  # type: ignore[arg-type]
+        return says[len(calls) - 1]
 
-    monkeypatch.setattr(osd, "read_throttle", counted)
-    first = pipeline._throttle(tools, info, analysis, tmp_path, config)
-    again = pipeline._throttle(tools, info, analysis, tmp_path, config)
-    assert first is None and again is None  # no OSD in this recording
+    monkeypatch.setattr(osd, "read_osd", counted)
+    first = pipeline._osd_readings(tools, info, analysis, tmp_path, config)
+    again = pipeline._osd_readings(tools, info, analysis, tmp_path, config)
+    assert first == again == osd.Readings()  # nothing on screen
     assert len(calls) == 1  # the second answer came from the cache
-    assert list(tmp_path.glob(f"*.throttle-v{osd.VERSION}.npz"))
+    (kept,) = tmp_path.glob(f"*.osd-v{osd.VERSION}.npz")
+    kept.unlink()
+    pipeline._osd_readings(tools, info, analysis, tmp_path, config)
+    known = pipeline._osd_readings(tools, info, analysis, tmp_path, config)
+    assert len(calls) == 2 and known.throttle is None and known.altitude is not None
+    assert known.altitude.values == pytest.approx([1.5, np.nan], nan_ok=True)
 
 
 # --- digital (HD) OSD: 16:9, a wider and narrower grid, clean picture ---
@@ -217,6 +222,40 @@ def test_the_hd_throttle_is_found_and_read(pitch: int) -> None:
     assert np.mean(values[read] == truth[read]) >= 0.97
 
 
+@pytest.mark.parametrize(("pitch", "blinks"), [(24, False), (24, True), (28, False)])
+def test_the_altitude_is_found_among_the_other_numbers_and_read(pitch: int, blinks: bool) -> None:
+    clip = HdClip(fps=int(FPS), pitch=pitch, altitude=True, blinks=blinks)
+    frames = list(clip.frames())
+    read = osd.read_frames(frames, *osd.plan(frames[:: len(frames) // 150]))
+    assert read.altitude is not None and read.throttle is not None
+    values = read.altitude.values
+    truth = np.array([clip.altitude_at(i / FPS) for i in range(len(values))])
+    seen = np.isfinite(values)
+    assert seen.mean() >= (0.4 if blinks else 0.75)
+    assert np.mean(np.abs(values[seen] - truth[seen]) < 0.06) >= 0.98
+
+
+def test_other_numbers_are_not_taken_for_an_altitude() -> None:
+    clip = HdClip(fps=int(FPS))  # a pack voltage with one decimal, and no altitude
+    frames = list(clip.frames())
+    assert osd.read_frames(frames, *osd.plan(frames[:: len(frames) // 150])).altitude is None
+
+
+def test_climbing_follows_the_altitude_and_gives_up_over_long_gaps() -> None:
+    from fpvedit.pipeline import climbing
+
+    values = np.arange(120, dtype=np.float64) * 2.0 / FPS  # 2 m/s for 10 s, blinking
+    values[::3] = np.nan
+    values[60:90] = np.nan  # 2.5 s unread
+    climb = climbing(osd.Reading(FPS, values), 600, 60.0)
+    assert climb is not None and len(climb) == 600
+    assert climb[60:280] == pytest.approx(2.0)
+    assert np.isnan(climb[310:440]).all()
+    assert climb[470:580] == pytest.approx(2.0)
+    assert climbing(None, 600, 60.0) is None
+    assert climbing(osd.Reading(FPS, np.full(9, np.nan)), 600, 60.0) is None
+
+
 def test_hd_without_a_running_timer_nothing_is_guessed() -> None:
     clip = HdClip(fps=int(FPS), arm=40.0, disarm=50.0, seconds=30.0)  # never armed
     assert throttle_of(list(clip.frames())) is None
@@ -235,7 +274,7 @@ def test_read_throttle_on_an_encoded_hd_recording(
     clip = HdClip(width=width, height=height, fps=fps)
     path = clip.write(tmp_path / "hd.mp4")
     tools = find_tools()
-    throttle = read_throttle(tools, probe(tools, path), Area(0, 0, width, height))
+    throttle = read_osd(tools, probe(tools, path), Area(0, 0, width, height)).throttle
     assert throttle is not None
     truth = clip.throttle_series(len(throttle.values))
     read = np.isfinite(throttle.values)

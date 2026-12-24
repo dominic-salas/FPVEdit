@@ -1,9 +1,9 @@
 """One flight filmed by two cameras: what both saw of it, read together.
 
 The goggles' recording and an action camera's lose different frames to blur and mistake
-different pictures for upright ones, and only the goggles' shows the throttle. So where a
-flight has both, and no gyro log, the turning is taken from whichever saw it more clearly
-at each moment, and the gravity readings of both settle which way was up.
+different pictures for upright ones, and only the goggles' shows the throttle and the
+altitude. So where a flight has both, and no gyro log, the turning is taken from whichever
+saw it more clearly at each moment, and the gravity readings of both settle which way was up.
 
 How one camera sits against the other comes from the turning both saw.
 """
@@ -33,9 +33,10 @@ class View:
     turned_gravity: Sequence[GravityReading] = ()  # from the picture turned a quarter
     throttle: FloatArray | None = None  # percent per frame; NaN unread
     uptilt: float = 0.0
+    climb: FloatArray | None = None  # m/s upwards per frame, from the altitude on screen
 
     def track(self, config: TrackConfig | None = None) -> Track:
-        return from_picture(
+        track = from_picture(
             self.rotation,
             self.fps,
             confidence=self.confidence,
@@ -45,6 +46,11 @@ class View:
             uptilt=self.uptilt,
             config=config,
         )
+        if self.climb is None or len(self.climb) == 0:
+            return track
+        times = track.start + np.arange(len(track)) / track.rate_hz
+        frame = np.clip((times * self.fps).astype(int), 0, len(self.climb) - 1)
+        return replace(track, climb=self.climb[frame])
 
 
 @dataclass(frozen=True)
@@ -116,9 +122,9 @@ def together(own: View, other: View, shift: float, config: ViewConfig | None = N
             found.append((seconds - shift, (x, y, z), spread))
         return found
 
-    throttle = own.throttle
-    if throttle is None and other.throttle is not None:
-        throttle = moved(other.throttle, math.nan)
+    def shown(own_values: FloatArray | None, values: FloatArray | None) -> FloatArray | None:
+        return moved(values, math.nan) if own_values is None and values is not None else own_values
+
     return replace(
         own,
         rotation=rotation,
@@ -127,5 +133,6 @@ def together(own: View, other: View, shift: float, config: ViewConfig | None = N
         turned_gravity=sorted(
             [*own.turned_gravity, *readings(other.turned_gravity)], key=lambda one: one[0]
         ),
-        throttle=throttle,
+        throttle=shown(own.throttle, other.throttle),
+        climb=shown(own.climb, other.climb),
     )

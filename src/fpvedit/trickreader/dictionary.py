@@ -161,7 +161,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
             Step(
                 "roll",
                 360,
-                65,
+                55,
                 push="high",
                 slow=2.0,
                 min_rate=200,
@@ -174,17 +174,17 @@ _WRITTEN: tuple[TrickDef, ...] = (
     # Seen to go right over and round, it may be as lazy as it likes.
     TrickDef(
         "barrel roll",
-        (Step("roll", 360, 65, push="high", slow=2.0, min_rate=100, where="rolled", exact=True),),
+        (Step("roll", 360, 55, push="high", slow=2.0, min_rate=100, where="rolled", exact=True),),
     ),
-    # A corkscrew is anything past one barrel roll. A pilot's on 2026-11-29 and 2026-12-03
-    # turned 750 degrees and 430.
+    # A corkscrew is anything past one barrel roll, however it was come into. A pilot's on
+    # 2026-11-29 and 2026-12-03 turned 750 degrees and 417.
     TrickDef(
         "corkscrew",
         (
             Step(
                 "roll",
                 600,
-                175,
+                190,
                 push="high",
                 slow=1.2,
                 more=True,
@@ -194,6 +194,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
                 soft=True,
             ),
         ),
+        clean=False,
     ),
     TrickDef(
         "corkscrew",
@@ -201,7 +202,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
             Step(
                 "roll",
                 600,
-                175,
+                190,
                 push="high",
                 slow=1.2,
                 more=True,
@@ -210,6 +211,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
                 where="rolled",
             ),
         ),
+        clean=False,
     ),
     # Three turns or more without a stop are a corkscrew however fast.
     TrickDef(
@@ -285,6 +287,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
             ),
         ),
         clean=False,
+        drops=True,
     ),
     # Going on for longer, it is an orbit unless it is seen to lose height or spins fast.
     TrickDef(
@@ -298,6 +301,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
         "tornado dive",
         (Step("lens", 720, 120, exact=True, more=True, where="nose-down", min_rate=250),),
         clean=False,
+        drops=True,
     ),
     TrickDef(  # diving at the ground, it may spin as fast as it likes
         "tornado dive",
@@ -464,7 +468,16 @@ _WRITTEN: tuple[TrickDef, ...] = (
     TrickDef(
         "Vanny roll",
         (Step("roll", 600, 150, push="high", slow=1.2, more=True, min_rate=100, where="rolled"),),
+        clean=False,
         backwards=True,
+    ),
+    # Half a flip faces the quad backwards too, as a pilot flew into one on 2026-12-03.
+    TrickDef(
+        "Vanny roll",
+        (
+            Step("pitch", 180, 55, stray=130.0),
+            Step("roll", 600, 190, push="high", slow=1.2, more=True, exact=True, where="rolled"),
+        ),
     ),
     TrickDef(
         "knife edge front flip",

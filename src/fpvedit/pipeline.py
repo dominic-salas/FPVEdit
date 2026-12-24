@@ -561,6 +561,7 @@ def combine_clips(
     )
 
 
+ALTITUDE_GAP_S = 1.0  # the altitude blinks: across longer gaps it is not known
 PAIRED = "paired gyro"  # `Attitude.source` of goggle turns taken from the camera's gyro
 
 
@@ -596,8 +597,26 @@ def picture_view(
         gravity=known(gravity),
         turned_gravity=known(turned),
         throttle=throttle,
+        climb=climbing(signals.altitude, count, cuts.fps),
         uptilt=found.uptilt,
     )
+
+
+def climbing(altitude: osd.Reading | None, count: int, fps: float) -> NDArray[np.float64] | None:
+    """How fast (m/s) the quad climbed at each of ``count`` frames by the altitude on
+    screen; NaN where it went unread for over `ALTITUDE_GAP_S`."""
+    if altitude is None:
+        return None
+    known = np.flatnonzero(np.isfinite(altitude.values))
+    if len(known) < 2:
+        return None
+    times = np.arange(count) / fps
+    read = known / altitude.fps
+    steps = np.diff(np.interp(np.append(times, times[-1:] + 1 / fps), read, altitude.values[known]))
+    after = np.searchsorted(read, times, side="right")
+    inside = (after > 0) & (after < len(read))
+    gap = np.where(inside, read[after.clip(max=len(read) - 1)] - read[after - 1], np.inf)
+    return np.asarray(np.where(gap <= ALTITUDE_GAP_S, steps * fps, np.nan), dtype=np.float64)
 
 
 def picture_tracks(
@@ -1072,37 +1091,48 @@ class ClipResult:
         )
 
 
-def _throttle(
+def _osd_readings(
     tools: Tools,
     info: MediaInfo,
     analysis: Analysis,
     cache_dir: Path | None,
     config: AnalysisConfig,
-) -> osd.Throttle | None:
-    """The OSD throttle (`osd.py`), cached beside the recording's measurements with its own
-    version, so reading it never invalidates them. None when it is not on screen."""
+) -> osd.Readings:
+    """The throttle and altitude on screen (`osd.py`), cached beside the recording's
+    measurements with their own version, so reading them never invalidates those."""
     path = None
     if cache_dir is not None:
         try:
             measured = cache_path(cache_dir, tools, info, config)
             path = measured.with_name(
-                measured.name.replace(".measurements.npz", f".throttle-v{osd.VERSION}.npz")
+                measured.name.replace(".measurements.npz", f".osd-v{osd.VERSION}.npz")
             )
         except OSError:
             path = None
     if path is not None and path.is_file():
         try:
             with np.load(path, allow_pickle=False) as data:
-                values = np.asarray(data["values"], dtype=np.float64)
-                return osd.Throttle(float(data["fps"]), values) if values.size else None
+                fps = float(data["fps"])
+                throttle, altitude = (
+                    np.asarray(data[name], dtype=np.float64) for name in ("throttle", "altitude")
+                )
+                return osd.Readings(
+                    osd.Throttle(fps, throttle) if throttle.size else None,
+                    osd.Reading(fps, altitude) if altitude.size else None,
+                )
         except (OSError, ValueError, KeyError):
             pass  # damaged: read it again
-    throttle = osd.read_throttle(tools, info, analysis.area)
+    read = osd.read_osd(tools, info, analysis.area)
     if path is not None:
         empty = np.zeros(0)
         with contextlib.suppress(OSError):  # an unwritable cache only costs reading it again
-            np.savez(path, fps=osd.FPS, values=throttle.values if throttle else empty)
-    return throttle
+            np.savez(
+                path,
+                fps=osd.FPS,
+                throttle=read.throttle.values if read.throttle else empty,
+                altitude=read.altitude.values if read.altitude else empty,
+            )
+    return read
 
 
 def _frame_times(
@@ -1148,16 +1178,19 @@ def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
     except NoFlightContentError as exc:
         return ClipResult(job.index, None, (), (f"{name}: nothing usable ({exc})",))
     warnings = [f"{name}: {note}" for note in (*_gap_warnings(info, times), *analysis.warnings)]
-    throttle = (
-        _throttle(tools, info, analysis, job.cache_dir, job.config.analysis)
+    shown = (
+        _osd_readings(tools, info, analysis, job.cache_dir, job.config.analysis)
         if analysis.source.kind.has_osd
-        else None  # an action camera has no OSD to read it from
+        else osd.Readings()  # an action camera has no OSD to read
     )
     # The flight (arming, crashes) is found from the picture; the turns, where the camera
     # logged its gyro, from the gyro.
     measured, covered, notes, track = gyro_measurements(info, analysis.measurements)
     warnings.extend(f"{name}: {note}" for note in notes)
-    cuts = cut_map(measured, analysis.selection, job.montage, job.config.selection, throttle)
+    cuts = cut_map(measured, analysis.selection, job.montage, job.config.selection, shown.throttle)
+    cuts = dataclasses.replace(
+        cuts, signals=dataclasses.replace(cuts.signals, altitude=shown.altitude)
+    )
     if track is not None:
         seen = cuts.signals
         track = track.seeing(cuts.fps, seen.approach, seen.middle)

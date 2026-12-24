@@ -109,6 +109,11 @@ class DecodeConfig:
     # started at 0.7-0.8; a pilot called the same out of a carve, at 0.4-0.5, no trick.
     level_start: float = 0.6
     level_end: float = 0.6  # ... and one that ends level
+    # A flip snapped from upright (over the first) right over (to the second) may stop this
+    # many degrees short, leaning into the next turn: a pilot's back flip read 278.
+    clean_flip: float = 0.5
+    over_low: float = -0.6
+    short_flip: float = 90.0
     roll_pitch: float = 0.38  # share of pitch in a roll: with more it is a flick
     # Two turns of at least ``whole`` degrees with a dip between are two tricks, unless they
     # keep up this share of their peak rate through it. A pilot's two rolls in a row kept 0.41.
@@ -290,7 +295,9 @@ def _turned_over(step: Step, group: _Group) -> bool:
     return group.up_start * group.up_end < 0 and change >= step.over_by
 
 
-def _angle_tolerance(step: Step, group: _Group, over: float, picture: bool, tol: float) -> float:
+def _angle_tolerance(
+    step: Step, group: _Group, over: float, picture: bool, tol: float, config: DecodeConfig
+) -> float:
     """How far (deg) the step's turn may be off. Where gravity shows what the turn did, that
     counts for more than its degrees: a quad leaning into fast flight takes 130 or 230 of
     them to go from upright to upside down."""
@@ -304,7 +311,15 @@ def _angle_tolerance(step: Step, group: _Group, over: float, picture: bool, tol:
     round_again &= step.axis in ("pitch", "roll", "pitch+roll", "lens")
     if picture and step.degrees == 360 and over < 0 and round_again:
         return max(tol, 165.0)
+    if step.axis == "pitch" and step.degrees == 360 and _snapped_over(group, config):
+        return max(tol, config.short_flip)
     return tol
+
+
+def _snapped_over(group: _Group, config: DecodeConfig) -> bool:
+    """Whether it was snapped from upright right over: a flip, though it may end in a lean."""
+    snapped = group.peak >= config.snap_rate and group.up_start >= config.clean_flip
+    return snapped and group.up_low <= config.over_low
 
 
 def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
@@ -513,7 +528,7 @@ class _Fitter:
                 axis_err = misfit / (self.axis_tol * scale * loose)
             over = size - step.degrees
             tol = step.tol if step.exact else step.tol * scale * self.slack
-            tol = _angle_tolerance(step, group, over, self.picture, tol)
+            tol = _angle_tolerance(step, group, over, self.picture, tol, config)
             angle_err = (0.0 if step.more and over > 0 else over) / tol
             duration = group.end - group.start
             ok = (
