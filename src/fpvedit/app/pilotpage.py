@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QHideEvent,
@@ -328,20 +328,23 @@ class PilotPage(QWidget):
         self._card = card
         card.setFixedWidth(356)
         card_layout = QVBoxLayout(card)
+        self._card_layout = card_layout
         card_layout.setContentsMargins(16, 0, 16, 0)
         card_layout.setSpacing(8)
         card_layout.addWidget(self._card_title)
         card_layout.addWidget(self._card_scores)
         card_layout.addWidget(self._reason)
+        for pair in ((self._replay, self._clip), (self._share, self._anyway)):
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            for item in pair:
+                row.addWidget(item)
+            card_layout.addLayout(row)
         for bar in self._bars.values():
             card_layout.addWidget(bar)
         card_layout.addWidget(self._facts)
         card_layout.addWidget(self._combo)
         card_layout.addWidget(self._combo_chain)
-        card_layout.addWidget(self._anyway)
-        card_layout.addWidget(self._replay)
-        card_layout.addWidget(self._clip)
-        card_layout.addWidget(self._share)
         card_layout.addStretch(1)
 
         rows = QVBoxLayout()
@@ -584,7 +587,12 @@ class PilotPage(QWidget):
         buttons = [b for b in every if b.isVisible()]
         for item in buttons:
             item.hide()
-        saved = self._card.grab().save(str(path))
+        margins = self._card_layout.contentsMargins()
+        self._card_layout.setContentsMargins(16, 16, 16, 16)
+        self._card_layout.activate()  # what is below moves up into their place
+        height = self._card_layout.totalHeightForWidth(self._card.width())
+        saved = self._card.grab(QRect(0, 0, self._card.width(), height)).save(str(path))
+        self._card_layout.setContentsMargins(margins)
         for item in buttons:
             item.show()
         return saved

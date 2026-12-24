@@ -691,3 +691,89 @@ def test_a_new_flight_leaves_the_open_card_alone(
     wait(lambda: window._infos)
     _analysed(window, plan, 0)
     assert pilot._list.count() == 4 and pilot._current.name == looking_at
+
+
+# ----- step 6: the videos FlowFlight makes -----
+
+
+def _tallest_gap(picture: Any) -> int:
+    """The most rows in a row that are all background, with something above and below."""
+    image = picture.toImage()
+    blank = [
+        all(image.pixel(x, y) == image.pixel(0, y) for x in range(0, image.width(), 3))
+        for y in range(image.height())
+    ]
+    rows = "".join("." if row else "#" for row in blank).strip(".")
+    return max(len(run) for run in rows.split("#"))
+
+
+def test_the_flight_card_has_its_buttons_above_the_breakdown(
+    make_window: Callable[..., Any], tmp_path: Path
+) -> None:
+    from PySide6.QtGui import QPixmap
+    from PySide6.QtWidgets import QApplication
+
+    window = make_window()
+    save_flights(window, 1)  # disqualified
+    window._open_pilot()
+    window._pilot._toggle_anyway()  # counted all the same: every button is there
+    window.show()
+    QApplication.processEvents()
+    pilot = window._pilot
+    buttons = (pilot._replay, pilot._clip, pilot._share, pilot._anyway)
+    assert all(button.isVisible() for button in buttons)
+    first_bar = pilot._bars["difficulty"]
+    assert all(pilot._reason.y() < button.y() < first_bar.y() for button in buttons)
+
+    card = tmp_path / "card.png"
+    assert pilot.save_card(card)
+    assert _tallest_gap(QPixmap(str(card))) < 25  # no hole where the buttons were
+    assert all(button.isVisible() for button in buttons)
+
+
+@pytest.mark.parametrize("clip", [False, True])
+def test_a_finished_replay_lands_on_done(
+    make_window: Callable[..., Any],
+    plan: MontagePlan,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clip: bool,
+) -> None:
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QFileDialog
+
+    window = reviewing(make_window(), plan)
+    window._rendered((Path("montage.mp4"), 10.0, 1.0, "the CPU"))
+    montage = window._done_text.text()
+    save_flights(window, 1)
+    window._open_pilot()
+    final = tmp_path / "video.mp4"
+    opened: list[str] = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(final), ""))
+    monkeypatch.setattr("fpvedit.app.window.encoders", lambda *_: ("x",))
+    monkeypatch.setattr("fpvedit.app.window.with_fallback", lambda choices, make: make(choices[0]))
+    for name in ("render_replay", "render_score_clip"):
+        monkeypatch.setattr(f"fpvedit.app.window.{name}", lambda *_, **__: None)
+    (window._pilot._clip if clip else window._pilot._replay).click()
+    wait(lambda: window._pages.currentIndex() == window.DONE)
+    assert opened == []  # nothing opens by itself
+    assert ("score clip" if clip else "replay") in window._done_text.text()
+    assert str(final) in window._done_path.text()
+    window._open_output()
+    assert [Path(name) for name in opened] == [final]
+    assert window._done_back.text().endswith("Back to FlowFlight")
+    assert window._new_montage_button.isHidden()
+    assert window._modes[window.PILOT].property("state") == "on"
+    window._go_back()
+    assert window._pages.currentIndex() == window.PILOT
+    window._go_forward()
+    assert window._pages.currentIndex() == window.DONE
+    window._done_back.click()
+    assert window._pages.currentIndex() == window.PILOT
+
+    window._open_edit()  # the montage's own Done page is still there
+    window._go_to_step(3)
+    assert window._done_text.text() == montage and not window._new_montage_button.isHidden()
+    window._done_back.click()
+    assert window._pages.currentIndex() == window.REVIEW

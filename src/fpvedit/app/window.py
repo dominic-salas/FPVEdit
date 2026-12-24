@@ -76,7 +76,7 @@ from fpvedit.app.dialogs import (
     ask_for_ffmpeg,
     keep_montage,
 )
-from fpvedit.app.homepage import MODULES, HomePage, ModuleTab, SandwichButton
+from fpvedit.app.homepage import FLOWFLIGHT, MODULES, HomePage, ModuleTab, SandwichButton
 from fpvedit.app.labelpage import LabelPage, turns_of
 from fpvedit.app.logs import start_logging
 from fpvedit.app.look import BRAND, DotTitle, StatusDot, app_icon, icon_pixmap
@@ -283,6 +283,15 @@ def fitted(wanted: QRect, screen: QRect) -> QRect:
 CLOSE_WAIT_MS = 60_000
 
 
+@dataclass(frozen=True)
+class Finished:
+    """A video that was made, for the Done page."""
+
+    path: Path
+    text: str
+    page: int  # where it was made: Review or FlowFlight
+
+
 class MainWindow(QMainWindow):
     """Four screens, one step each: add clips, find shots, review, export."""
 
@@ -329,7 +338,9 @@ class MainWindow(QMainWindow):
         self._output: Path | None = None  # chosen by the user; None = automatic name
         self._force = False  # the user confirmed replacing ``_output``
         self._open_after = False  # open the folder once the export is done
-        self._last_output: Path | None = None
+        self._montage_done: Finished | None = None
+        self._finished: Finished | None = None  # what the Done page shows
+        self._making: Finished | None = None  # the replay or score clip on its way
         self._last_summary = ""
         self._fonts = theme.load_fonts()
         self._infos: dict[Path, MediaInfo] = {}  # probed clips, by resolved path
@@ -634,8 +645,10 @@ class MainWindow(QMainWindow):
         buttons.setSpacing(8)
         buttons.addWidget(button("Open video", self._open_output, primary=True))
         buttons.addWidget(button("Show in folder", self._show_output))
-        buttons.addWidget(button("←  Back to review", lambda: self._show_page(self.REVIEW)))
-        buttons.addWidget(button("New montage", self._new_montage))
+        self._done_back = button("", self._leave_done)
+        buttons.addWidget(self._done_back)
+        self._new_montage_button = button("New montage", self._new_montage)
+        buttons.addWidget(self._new_montage_button)
         buttons.addStretch(1)
         page = QWidget()
         self._done_page = page
@@ -650,6 +663,31 @@ class MainWindow(QMainWindow):
         column.addLayout(buttons)
         column.addStretch(3)
         return page
+
+    def _show_done(self, finished: Finished) -> None:
+        self._finished = finished
+        of_montage = finished.page == self.REVIEW
+        self._done_text.setText(finished.text)
+        self._done_path.setText(f"Saved to  {finished.path}")
+        self._done_back.setText(
+            "←  Back to review" if of_montage else f"←  Back to {FLOWFLIGHT.label}"
+        )
+        self._new_montage_button.setVisible(of_montage)
+        self._show_page(self.DONE)
+
+    def _leave_done(self) -> None:
+        if self._finished is not None and self._finished.page == self.PILOT:
+            self._open_pilot()
+        else:
+            self._show_page(self.REVIEW)
+
+    def _flight_video_done(self) -> bool:
+        """The Done page shows a video made on the FlowFlight page."""
+        return (
+            self._pages.currentIndex() == self.DONE
+            and self._finished is not None
+            and self._finished.page == self.PILOT
+        )
 
     def _action_bar(self, left: Sequence[QWidget], right: Sequence[QWidget]) -> QFrame:
         """The bottom bar of a step: going back on the left, the next step on the right."""
@@ -717,7 +755,7 @@ class MainWindow(QMainWindow):
             self._rate.start()
         elif page == self.LABEL:
             self._label.start()
-        if page not in (self.HOME, self.PILOT, self.ANAHD):
+        if page not in (self.HOME, self.PILOT, self.ANAHD) and not self._flight_video_done():
             self._edit_page = page
         self._refresh_modes()
         self._refresh_steps()
@@ -772,6 +810,8 @@ class MainWindow(QMainWindow):
     def _back_page(self) -> int | None:
         """Where the on-screen back control of the current page leads."""
         page = self._pages.currentIndex()
+        if self._flight_video_done():
+            return self.PILOT
         if self._product.modes and page in (self.CLIPS, self.PILOT, self.ANAHD):
             return self.HOME
         return {
@@ -806,8 +846,8 @@ class MainWindow(QMainWindow):
                 self._open_anahd()
             elif page == self.REVIEW:
                 self._go_to_step(2)
-            elif page == self.DONE:
-                self._go_to_step(3)
+            elif page == self.DONE and self._finished is not None:
+                self._show_done(self._finished)
             elif page == self.RATE:
                 self._open_rating()
             elif self._product.modes and before == self.HOME:
@@ -886,7 +926,11 @@ class MainWindow(QMainWindow):
         return f"{summary.freestyle[-1]:.0f} / {summary.flow[-1]:.0f}"
 
     def _open_edit(self) -> None:
-        if not self._busy():
+        if self._busy():
+            return
+        if self._edit_page == self.DONE and self._montage_done is not None:
+            self._show_done(self._montage_done)
+        else:
             self._show_page(self._edit_page)
 
     def _open_anahd(self) -> None:
@@ -899,6 +943,8 @@ class MainWindow(QMainWindow):
             return
         page = self._pages.currentIndex()
         current = page if page in (self.HOME, self.PILOT, self.ANAHD) else self.CLIPS
+        if self._flight_video_done():
+            current = self.PILOT
         self._steps.setVisible(current == self.CLIPS)
         for key, mode in self._modes.items():
             mode.setProperty("state", "on" if key == current else "off")
@@ -1052,13 +1098,12 @@ class MainWindow(QMainWindow):
             )
             return final
 
+        self._making = Finished(final, f"Your {what} of {flight.name} is ready.", self.PILOT)
         self._run(work, self._replay_saved, self.PILOT, f"Making the {what}")
 
-    def _replay_saved(self, result: object) -> None:
-        if not isinstance(result, Path):
-            raise TypeError(f"expected the replay's path, got {type(result).__name__}")
-        self._show_page(self.PILOT)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.parent)))
+    def _replay_saved(self, _: object) -> None:
+        if self._making is not None:
+            self._show_done(self._making)
 
     def _go_to_step(self, step: int) -> None:
         """A click on a step in the header."""
@@ -1070,8 +1115,8 @@ class MainWindow(QMainWindow):
             self._find_shots()
         elif step == 2 and self._reviewable():
             self._show_page(self.REVIEW)
-        elif step == 3 and self._last_output is not None:
-            self._show_page(self.DONE)
+        elif step == 3 and self._montage_done is not None:
+            self._show_done(self._montage_done)
 
     def _refresh_steps(self) -> None:
         page = self._pages.currentIndex()
@@ -1079,12 +1124,14 @@ class MainWindow(QMainWindow):
             current = 3 if self._task_page == self.REVIEW else 1
         else:
             current = {self.CLIPS: 0, self.REVIEW: 2, self.DONE: 3}.get(page, -1)
+        if self._flight_video_done():
+            current = -1
         reachable = {0}
         if self._clips.count():
             reachable.add(1)
         if self._reviewable():
             reachable.add(2)
-        if self._last_output is not None:
+        if self._montage_done is not None:
             reachable.add(3)
         self._steps.show_state(current, set() if self._busy() else reachable)
 
@@ -1342,7 +1389,7 @@ class MainWindow(QMainWindow):
 
     def _new_montage(self) -> None:
         if self._clear_clips():
-            self._last_output = None
+            self._montage_done = None
             self._refresh_steps()
 
     def _edited(self) -> bool:
@@ -1830,30 +1877,29 @@ class MainWindow(QMainWindow):
         if not isinstance(result, tuple):
             raise TypeError(f"expected the render result, got {type(result).__name__}")
         final, length, elapsed, where = result
-        self._last_output = final
         self._output, self._force = None, False
         self._review.note_exported()
         if self._shots is not None:
             self._shots.note_saved()
         self._saved_music = self._review.music
-        self._done_text.setText(
+        text = (
             f"Your montage is ready: {timecode(length)} long, "
             f"{plural(len(self._current_shots()), 'line' if self._lines_mode else 'shot')}. "
             f"Made on {where} in {elapsed:.0f} s and checked frame by frame."
         )
-        self._done_path.setText(f"Saved to  {final}")
+        self._montage_done = Finished(final, text, self.REVIEW)
         self._refresh()
-        self._show_page(self.DONE)
+        self._show_done(self._montage_done)
         if self._open_after:
             self._show_output()
 
     def _open_output(self) -> None:
-        if self._last_output is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._last_output)))
+        if self._finished is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._finished.path)))
 
     def _show_output(self) -> None:
-        if self._last_output is not None:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._last_output.parent)))
+        if self._finished is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._finished.path.parent)))
 
     def _apply_theme(self, name: str) -> None:
         palette = theme.THEMES.get(name, theme.DARK)
