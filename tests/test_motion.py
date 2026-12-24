@@ -14,7 +14,7 @@ SIZE = (240, 136)
 def _scenery(seed: int) -> np.ndarray:
     noise = np.random.default_rng(seed).integers(0, 256, SIZE[::-1], dtype=np.uint8)
     blurred = cv2.GaussianBlur(noise, (0, 0), 3).astype(np.float32)
-    return np.uint8(np.clip((blurred - blurred.mean()) * 8 + 128, 0, 255))
+    return np.asarray(np.clip((blurred - blurred.mean()) * 8 + 128, 0, 255), dtype=np.uint8)
 
 
 def _shifted(picture: np.ndarray, right: float) -> np.ndarray:

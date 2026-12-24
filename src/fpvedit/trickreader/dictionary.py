@@ -21,6 +21,7 @@ import math
 from dataclasses import dataclass, replace
 
 INF = math.inf
+STEADY = 365.0  # deg/s: a spin at the ground that peaks under this is a tornado dive
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class Step:
       level: a loop in a vertical plane), "looped" (that, right over the top), "side" (that,
       with the quad on its side), "rolled" (it went upside down and did not spin about the
       vertical), "upright" (never tipped past its side), "inverted" (flown upside down);
+    - "unseen": which way was up is not known;
     - of the camera: "nose-up"/"nose-down" (well above/below the horizon), "nose-level"
       (neither), "not nose-up", "straight down";
     - of a pause: "inverted" or "upright".
@@ -80,6 +82,8 @@ class TrickDef:
     # tells a roll from a half roll and a pull, however the turns between were read.
     heading: str = "any"
     level_start: bool = False  # starts about level, not out of a steep carve
+    level_end: bool = False  # ends about level, not in a dive
+    alone: bool = False  # no other turn runs into it or straight out of it
     max_s: float = INF
     backwards: bool = False  # flown tail first: what the camera sees draws away
 
@@ -112,9 +116,13 @@ _WRITTEN: tuple[TrickDef, ...] = (
         "front flip",
         (Step("pitch", 360, 75, sign="front", push="low", min_rate=100, seconds=(0.0, 2.6)),),
     ),
-    TrickDef("double back flip", (Step("pitch", 720, 90, sign="back", push="low", min_rate=150),)),
     TrickDef(
-        "double front flip", (Step("pitch", 720, 90, sign="front", push="low", min_rate=150),)
+        "double back flip",
+        (Step("pitch", 720, 120, exact=True, sign="back", push="low", min_rate=150),),
+    ),
+    TrickDef(
+        "double front flip",
+        (Step("pitch", 720, 120, exact=True, sign="front", push="low", min_rate=150),),
     ),
     TrickDef(
         "roll",
@@ -133,19 +141,31 @@ _WRITTEN: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "double roll",
-        (Step("roll", 720, 90, push="low", min_rate=150, where="nose-level", soft=True),),
+        (
+            Step(
+                "roll",
+                720,
+                120,
+                exact=True,
+                push="low",
+                min_rate=150,
+                where="nose-level",
+                soft=True,
+            ),
+        ),
     ),
     TrickDef(
         "barrel roll",
         (
             Step(
-                "roll", 360, 75, push="high", slow=2.0, min_rate=200, where="nose-level", soft=True
+                "roll", 360, 65, push="high", slow=2.0, min_rate=200, where="nose-level", soft=True
             ),
         ),
     ),
     # Seen to go right over and round, it may be as lazy as it likes.
     TrickDef(
-        "barrel roll", (Step("roll", 360, 75, push="high", slow=2.0, min_rate=100, where="rolled"),)
+        "barrel roll",
+        (Step("roll", 360, 65, push="high", slow=2.0, min_rate=100, where="rolled", exact=True),),
     ),
     # A corkscrew is anything past one barrel roll. A pilot's on 2026-11-29 and 2026-12-03
     # turned 750 degrees and 430.
@@ -155,10 +175,11 @@ _WRITTEN: tuple[TrickDef, ...] = (
             Step(
                 "roll",
                 600,
-                150,
+                175,
                 push="high",
                 slow=1.2,
                 more=True,
+                exact=True,
                 min_rate=200,
                 where="rolled",
                 soft=True,
@@ -167,32 +188,56 @@ _WRITTEN: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "corkscrew",
-        (Step("roll", 600, 150, push="high", slow=1.2, more=True, min_rate=100, where="rolled"),),
+        (
+            Step(
+                "roll",
+                600,
+                175,
+                push="high",
+                slow=1.2,
+                more=True,
+                exact=True,
+                min_rate=100,
+                where="rolled",
+            ),
+        ),
     ),
     # Three turns or more without a stop are a corkscrew however fast.
     TrickDef(
         "corkscrew",
         (Step("roll", 1080, 90, more=True, min_rate=220, where="rolled", soft=True),),
     ),
+    # A spin has to come about all the way round: a pilot called turns of 240-293 degrees
+    # no trick, or named what came after them, and spins of 300 and more yaw spins.
     TrickDef(
         "yaw spin",
-        (Step("yaw", 360, 80, where="vertical", min_rate=150, more=True),),
+        (Step("yaw", 360, 70, where="vertical", min_rate=150, more=True, exact=True),),
     ),
     # Without gravity, slow yaw may be an orbit or a carve: only a quick one is a spin.
     TrickDef(
         "yaw spin",
-        (Step("yaw", 360, 80, where="vertical", soft=True, min_rate=250, more=True),),
+        (Step("yaw", 360, 80, where="unseen", min_rate=250, more=True),),
     ),
-    # Looking down at the ground, a spin is mostly roll stick. It never takes the quad over.
-    # A steady slow one is a tornado dive; one looking up is a trippy spin. It has to come
-    # about all the way round: a pilot called turns of 240-293 degrees no trick, and spins of
-    # 313 and more yaw spins.
+    # Looking down at the ground, a spin is mostly roll stick. A steady slow one is a tornado
+    # dive (a pilot's six peaked at 276-360 deg/s) unless it never tipped past its side;
+    # one looking up is a trippy spin.
     TrickDef(
         "yaw spin",
-        (Step("spin", 360, 60, where="not nose-up", min_rate=190, more=True, exact=True),),
+        (
+            Step(
+                "spin",
+                360,
+                60,
+                where="not nose-up",
+                min_rate=165,
+                min_peak=STEADY,
+                more=True,
+                exact=True,
+            ),
+        ),
     ),
     TrickDef(
-        "yaw spin", (Step("spin", 360, 60, where="upright", min_rate=150, more=True, exact=True),)
+        "yaw spin", (Step("spin", 360, 60, where="upright", min_rate=140, more=True, exact=True),)
     ),
     # A roll with yaw in it, the camera's horizon going right round.
     TrickDef(
@@ -217,7 +262,19 @@ _WRITTEN: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "tornado dive",
-        (Step("lens", 360, 90, more=True, where="nose-down", seconds=(1.2, 3.0), max_rate=550),),
+        (
+            Step(
+                "lens",
+                360,
+                60,
+                more=True,
+                exact=True,
+                where="nose-down",
+                seconds=(1.2, 3.0),
+                min_rate=165,
+                max_rate=STEADY,
+            ),
+        ),
         clean=False,
     ),
     # Going on for longer, it is an orbit unless it is seen to lose height or spins fast.
@@ -230,7 +287,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "tornado dive",
-        (Step("lens", 720, 90, more=True, where="nose-down", min_rate=250),),
+        (Step("lens", 720, 120, exact=True, more=True, where="nose-down", min_rate=250),),
         clean=False,
     ),
     TrickDef(  # diving at the ground, it may spin as fast as it likes
@@ -271,6 +328,14 @@ _WRITTEN: tuple[TrickDef, ...] = (
             Step("pitch", 180, 50, sign="same 1", push="high", slow=0.5),
         ),
     ),
+    TrickDef(  # ... and spun or rolled out of, which is a trick of its own
+        "moonwalk",
+        (
+            Step("pitch", 180, 50, sign="back", stray=110.0),
+            replace(PAUSE_INVERTED, seconds=(0.45, 3.0)),
+        ),
+        clean=False,
+    ),
     # Steps in order.
     TrickDef(
         "look back",
@@ -282,7 +347,11 @@ _WRITTEN: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "Rubix cube",
-        (Step("pitch", 180, 50), Step("roll", 360, 70), Step("pitch", 180, 50, sign="same 1")),
+        (
+            Step("pitch", 180, 50),
+            Step("roll", 360, 70),
+            Step("pitch", 180, 50, sign="same 1"),
+        ),
     ),
     TrickDef(
         "sick flip",
@@ -352,11 +421,19 @@ _WRITTEN: tuple[TrickDef, ...] = (
         ),
         drops=True,
         level_start=True,
+        level_end=True,
         max_s=4.1,
     ),
     TrickDef(
         "split-S reverse",
         (Step("roll", 180, 50), Step("pitch", 180, 55, sign="front")),
+    ),
+    # The other way about, as a pilot named one on 2026-12-03. With more turns joined on it is
+    # a part of a longer trick, such as a Rubix cube.
+    TrickDef(
+        "split-S reverse",
+        (Step("pitch", 180, 55, sign="front"), Step("roll", 180, 50)),
+        alone=True,
     ),
     TrickDef(
         "Immelmann",
