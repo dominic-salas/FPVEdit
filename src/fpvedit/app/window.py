@@ -29,6 +29,7 @@ from PySide6.QtGui import (
     QKeyEvent,
     QKeySequence,
     QMouseEvent,
+    QShortcut,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -347,6 +348,7 @@ class MainWindow(QMainWindow):
         self._unreadable: dict[Path, str] = {}  # clips that could not be probed, and why
         self._clip_notes: dict[Path, str] = {}  # what each clip gave the last plan
         self._finding: tuple[float, float] | None = None  # (started, share then) while waiting
+        self._tips: dict[QPushButton | QAction, str] = {}  # each control's own tooltip
 
         self._analysis = BackgroundAnalysis(tools, cache_dir, self)
         self._analysis.changed.connect(self._analysis_changed)
@@ -395,7 +397,8 @@ class MainWindow(QMainWindow):
         mark = QLabel()
         mark.setPixmap(icon_pixmap(26 if self._product.modes else 34))
         if self._product.modes:
-            row.addWidget(self._home_link(mark, logo))
+            self._home_button = self._home_link(mark, logo)
+            row.addWidget(self._home_button)
         else:
             row.addWidget(mark)
             row.addSpacing(10)
@@ -590,7 +593,11 @@ class MainWindow(QMainWindow):
         column.addWidget(self._work_left)
         column.addSpacing(20)
         cancel_row = QHBoxLayout()
+        cancel_row.setSpacing(16)
         cancel_row.addWidget(self._cancel)
+        self._work_hint = QLabel()  # why a drop or a shortcut did nothing
+        self._work_hint.setProperty("role", "muted")
+        cancel_row.addWidget(self._work_hint)
         cancel_row.addStretch(1)
         column.addLayout(cancel_row)
         # While finding shots: every clip with its own progress, on the right.
@@ -705,35 +712,74 @@ class MainWindow(QMainWindow):
         return bar
 
     def _build_menus(self) -> None:
-        def action(text: str, slot: Callable[[], object], key: object = None) -> QAction:
+        self._idle_actions: list[QAction] = []  # these cannot run while the app works
+        self._busy_keys: list[QShortcut] = []  # their shortcuts then say why
+
+        def action(
+            text: str, slot: Callable[[], object], key: object = None, *, idle: bool = False
+        ) -> QAction:
             item = QAction(text, self)
             if key is not None:
                 item.setShortcut(key)  # type: ignore[call-overload]
+            if idle:
+                self._idle_actions.append(item)
+                if key is not None:
+                    why = QShortcut(item.shortcut(), self)
+                    why.activated.connect(self._say_busy)
+                    why.setEnabled(False)
+                    self._busy_keys.append(why)
             item.triggered.connect(slot)
             self.addAction(item)  # shortcuts work with the menu closed
             return item
 
         menu = QMenu(self)
+        menu.setToolTipsVisible(True)
         self._menu_button.setMenu(menu)
         if self._product.modes:
             menu.addAction(self._theme_action)
             menu.addSeparator()
-        menu.addAction(action("Add clips…", self._choose_clips, QKeySequence.StandardKey.Open))
-        menu.addAction(action("Add a folder of clips…", self._choose_folder))
-        menu.addAction(action("Remove all clips", self._clear_clips))
+        open_key, undo_key = QKeySequence.StandardKey.Open, QKeySequence.StandardKey.Undo
+        menu.addAction(action("Add clips…", self._choose_clips, open_key, idle=True))
+        menu.addAction(action("Add a folder of clips…", self._choose_folder, idle=True))
+        menu.addAction(action("Remove all clips", self._clear_clips, idle=True))
         menu.addSeparator()
-        menu.addAction(action("Undo", self._undo, QKeySequence.StandardKey.Undo))
+        menu.addAction(action("Undo", self._undo, undo_key, idle=True))
         menu.addSeparator()
         menu.addAction(action("Settings…", self._open_settings, "Ctrl+,"))
         menu.addAction(action("Show the log file", self._show_log))
-        self._rate_action = action("Rate shots…", self._open_rating, "Ctrl+R")
+        self._rate_action = action("Rate shots…", self._open_rating, "Ctrl+R", idle=True)
         menu.addAction(self._rate_action)
-        menu.addAction(action("Label tricks…", lambda: self.open_labeling(), "Ctrl+L"))
+        menu.addAction(action("Label tricks…", lambda: self.open_labeling(), "Ctrl+L", idle=True))
         menu.addAction(action("Show my shot ratings", self._show_my_ratings))
-        menu.addAction(action("Pilot: my scores", self._open_pilot))
+        menu.addAction(action("Pilot: my scores", self._open_pilot, idle=True))
         menu.addAction(action("About FPVEdit", self._about))
         menu.addSeparator()
         menu.addAction(action("Quit", self.close, QKeySequence.StandardKey.Quit))
+
+    def _busy_reason(self) -> str:
+        """Why something cannot be done now, or nothing when it can."""
+        if not self._busy():
+            return ""
+        doing = {self.REVIEW: "the export", self.PILOT: "the video"}
+        return f"Finish or cancel {doing.get(self._task_page, 'finding shots')} first"
+
+    def _say_busy(self) -> None:
+        self._work_hint.setText(self._busy_reason())
+
+    def _refresh_controls(self) -> None:
+        """Home, the tabs and the menu are off while the app works, and say why."""
+        why = self._busy_reason()
+        controls: list[QPushButton | QAction] = [self._pilot_button, *self._modes.values()]
+        controls += self._idle_actions
+        if self._product.modes:
+            controls.append(self._home_button)
+        for control in controls:
+            if control not in self._tips:
+                self._tips[control] = control.toolTip()
+            control.setEnabled(not why)
+            control.setToolTip(why or self._tips[control])
+        for key in self._busy_keys:
+            key.setEnabled(bool(why))
 
     # ----- steps -----
 
@@ -1138,7 +1184,11 @@ class MainWindow(QMainWindow):
     # ----- clips -----
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if event.mimeData().hasUrls() and not self._busy():
+        if not event.mimeData().hasUrls():
+            return
+        if self._busy():
+            self._say_busy()
+        else:
             event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent) -> None:
@@ -1757,6 +1807,7 @@ class MainWindow(QMainWindow):
             else QAbstractItemView.DragDropMode.InternalMove
         )
         self._clips.setDragDropMode(drag)
+        self._refresh_controls()
 
     def _review_changed(self) -> None:
         """An edit on the review page."""
@@ -1954,6 +2005,7 @@ class MainWindow(QMainWindow):
         finding = self._finding is not None
         self._work_clips_box.setVisible(finding)
         self._work_title.setText(title)
+        self._work_hint.setText("")
         self._show_progress("Starting…", 0.0, "")
         self._dot.set_busy(True)
         self._cancel.setEnabled(True)

@@ -777,3 +777,108 @@ def test_a_finished_replay_lands_on_done(
     assert window._done_text.text() == montage and not window._new_montage_button.isHidden()
     window._done_back.click()
     assert window._pages.currentIndex() == window.REVIEW
+
+
+# ----- step 7: what cannot be used while the app works says why -----
+
+
+def _unavailable(window: Any) -> dict[str, tuple[bool, str]]:
+    """Every control that cannot run while the app works: enabled, and its tooltip."""
+    controls = {"home": window._home_button, "menu pilot": window._pilot_button}
+    controls |= {f"tab {page}": tab for page, tab in window._modes.items()}
+    controls |= {action.text(): action for action in window._idle_actions}
+    return {name: (item.isEnabled(), item.toolTip()) for name, item in controls.items()}
+
+
+def _start_finding(window: Any) -> None:
+    window._find_shots()
+
+
+def _start_export(window: Any) -> None:
+    from threading import Event
+
+    stop = Event()
+    window._test_stop = stop
+
+    def work(_progress: object) -> object:
+        stop.wait(20)
+        if window._test_error:
+            raise window._test_error
+        return Path("out.mp4"), 10.0, 1.0, "the CPU"
+
+    window._run(work, window._rendered, window.REVIEW, "Exporting")
+
+
+@pytest.mark.parametrize("ending", ["finish", "cancel", "failure"])
+@pytest.mark.parametrize("job", ["finding", "exporting"])
+def test_controls_are_off_with_a_reason_while_working(
+    make_window: Callable[..., Any],
+    plan: MontagePlan,
+    monkeypatch: pytest.MonkeyPatch,
+    job: str,
+    ending: str,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from fpvedit.errors import CancelledError, FPVEditError
+
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_: None)
+    window = reviewing(make_window(), plan)
+    before = _unavailable(window)
+    assert all(enabled for enabled, _ in before.values())
+    names = {"Add clips…", "Add a folder of clips…", "Remove all clips", "Rate shots…"}
+    assert names | {"Label tricks…"} <= before.keys()
+
+    window._test_error = {
+        "finish": None,
+        "cancel": CancelledError("Cancelled."),
+        "failure": FPVEditError("the disk is full"),
+    }[ending]
+    (_start_finding if job == "finding" else _start_export)(window)
+    what = "finding shots" if job == "finding" else "the export"
+    assert set(_unavailable(window).values()) == {(False, f"Finish or cancel {what} first")}
+
+    if job == "exporting":
+        window._test_stop.set()
+        wait(lambda: not window._busy())
+    elif ending == "cancel":
+        window._cancel_task()
+    else:
+        for number, info in enumerate(plan.infos):
+            state = window._analysis.state(info.path)
+            if ending == "failure":
+                state.error = "it broke"
+            else:
+                from fpvedit.pipeline import ClipResult
+
+                state.result = ClipResult(number, plan.clips[number], (), ())
+        window._analysis_changed()
+    assert not window._busy()
+    assert _unavailable(window) == before
+
+
+def test_a_drop_or_shortcut_while_working_says_why(
+    make_window: Callable[..., Any], plan: MontagePlan, tmp_path: Path
+) -> None:
+    from PySide6.QtCore import QMimeData, QPoint, Qt, QUrl
+    from PySide6.QtGui import QDragEnterEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    window = reviewing(make_window(), plan)
+    window._find_shots()
+    window.show()
+    window.activateWindow()
+    QApplication.processEvents()
+    assert window._work_hint.text() == ""
+    QTest.keyClick(window, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+    assert window._work_hint.text() == "Finish or cancel finding shots first"
+    window._cancel_task()
+    window._find_shots()
+    assert window._work_hint.text() == ""
+    data = QMimeData()
+    data.setUrls([QUrl.fromLocalFile(str(tmp_path))])
+    copy, left = Qt.DropAction.CopyAction, Qt.MouseButton.LeftButton
+    event = QDragEnterEvent(QPoint(5, 5), copy, data, left, Qt.KeyboardModifier.NoModifier)
+    window.dragEnterEvent(event)
+    assert window._work_hint.text() == "Finish or cancel finding shots first"

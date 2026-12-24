@@ -294,7 +294,9 @@ class ModuleTab(QPushButton):
         area = QRectF(
             (self.width() - TAB_ICON) / 2, (self.height() - TAB_ICON) / 2, TAB_ICON, TAB_ICON
         )
-        if not on:
+        if not self.isEnabled():
+            painter.setOpacity(0.35)
+        elif not on:
             painter.setOpacity(0.85)
         draw_module_art(painter, self.module, area, self._palette, small=True)
         painter.end()
