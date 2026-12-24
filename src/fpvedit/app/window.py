@@ -19,7 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QRect, QStandardPaths, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QRect, QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
@@ -69,7 +69,13 @@ from fpvedit.app.cliplist import (
 )
 from fpvedit.app.clips import clip_key, default_output_folder, describe_clip, is_removable
 from fpvedit.app.clips import clock as clock_short
-from fpvedit.app.dialogs import ExportDialog, SettingsDialog, about_text, ask_for_ffmpeg
+from fpvedit.app.dialogs import (
+    ExportDialog,
+    SettingsDialog,
+    about_text,
+    ask_for_ffmpeg,
+    keep_montage,
+)
 from fpvedit.app.homepage import MODULES, HomePage, ModuleTab, SandwichButton
 from fpvedit.app.labelpage import LabelPage, turns_of
 from fpvedit.app.logs import start_logging
@@ -85,7 +91,7 @@ from fpvedit.errors import CancelledError, FPVEditError
 from fpvedit.history import Flight, FlightHistory, summarise
 from fpvedit.learned import NAMES_FILE
 from fpvedit.lines import Line, no_lines_message
-from fpvedit.media import MediaInfo, Tools, find_tools, run_tool
+from fpvedit.media import AudioFile, MediaInfo, Tools, find_tools, run_tool
 from fpvedit.montage import Shot, pick_shots
 from fpvedit.pipeline import (
     LINES_SUFFIX,
@@ -280,6 +286,9 @@ def fitted(wanted: QRect, screen: QRect) -> QRect:
     return QRect(left, top, width, height)
 
 
+CLOSE_WAIT_MS = 60_000
+
+
 class MainWindow(QMainWindow):
     """Four screens, one step each: add clips, find shots, review, export."""
 
@@ -299,7 +308,13 @@ class MainWindow(QMainWindow):
         self._forward_pages: list[int] = []  # pages left by Back, newest last
         self._navigating = False  # a Back or Forward is moving between pages
         self._side_press = 0.0  # when a mouse side button last acted
-        self._closing_anahd = False
+        self._closing_anahd = False  # this window closes once AnaHD has
+        self._forget_close = QTimer(self)  # AnaHD never closed: the pilot cancelled there
+        self._forget_close.setSingleShot(True)
+        self._forget_close.setInterval(CLOSE_WAIT_MS)
+        self._forget_close.timeout.connect(self._close_cancelled)
+        self._clip_order: list[Path] = []  # of the clips the montage was made from
+        self._saved_music: tuple[AudioFile, ...] = ()  # as the montage was made or exported
         self.setWindowTitle(f"{self._product.name} {__version__}")
         self.setWindowIcon(app_icon())
         self.resize(1280, 820)
@@ -481,7 +496,7 @@ class MainWindow(QMainWindow):
         self._clips = ClipList()
         self._clips.dropped.connect(self.add_paths)
         self._clips.source_chosen.connect(self._set_clip_source)
-        self._clips.model().rowsMoved.connect(lambda *_: self._clips_changed())
+        self._clips.model().rowsMoved.connect(lambda *_: self._clips_moved())
         self._clips_summary = eyebrow()
         tools = QHBoxLayout()
         tools.setSpacing(8)
@@ -713,6 +728,13 @@ class MainWindow(QMainWindow):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         """The mouse's Back and Forward buttons (and the Back/Forward keys) move between pages."""
         kind = event.type()
+        if (
+            self._closing_anahd
+            and kind in (QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress)
+            and isinstance(watched, QWidget)
+            and watched.window() is self
+        ):
+            self._close_cancelled()  # still working here, so AnaHD was not closed after all
         if isinstance(event, QMouseEvent) and kind in (
             QEvent.Type.MouseButtonPress,
             QEvent.Type.MouseButtonRelease,
@@ -833,6 +855,7 @@ class MainWindow(QMainWindow):
 
     def _build_anahd_page(self) -> QWidget:
         self._anahd = AnaHDPage(self.clip_paths, lambda: self._settings.theme)
+        self._anahd.on_stopped(self._anahd_stopped)
         return self._anahd
 
     def _build_home_page(self) -> QWidget:
@@ -977,7 +1000,7 @@ class MainWindow(QMainWindow):
             self._show_page(self.CLIPS)
         elif step == 1:
             self._find_shots()
-        elif step == 2 and self._current_shots():
+        elif step == 2 and self._reviewable():
             self._show_page(self.REVIEW)
         elif step == 3 and self._last_output is not None:
             self._show_page(self.DONE)
@@ -991,7 +1014,7 @@ class MainWindow(QMainWindow):
         reachable = {0}
         if self._clips.count():
             reachable.add(1)
-        if self._current_shots():
+        if self._reviewable():
             reachable.add(2)
         if self._last_output is not None:
             reachable.add(3)
@@ -1084,25 +1107,30 @@ class MainWindow(QMainWindow):
             parts.append("all analysed" if ready == count else f"{ready} of {count} analysed")
         self._clips_summary.setText("   ".join(parts))
 
-    def add_paths(self, paths: list[Path]) -> None:
+    def add_paths(self, paths: list[Path]) -> bool:
+        """Add the recordings in ``paths`` that are not on the list yet; False when the
+        pilot kept their montage instead."""
         if self._busy():
-            return
+            return False
         known = {clip_key(p) for p in self.clip_paths()}
-        added = 0
+        new = []
         for path in video_files(paths):
-            if clip_key(path) in known:
-                continue
-            known.add(clip_key(path))
+            if clip_key(path) not in known:
+                known.add(clip_key(path))
+                new.append(path)
+        if new and self._keeps_montage():
+            return False
+        for path in new:
             item = QListWidgetItem(path.name)
             item.setData(PATH, str(path))
             item.setData(BASE_TIP, str(path))
             item.setToolTip(str(path))
             self._clips.addItem(item)
             self._reader.request(path)
-            added += 1
-        if added:
+        if new:
             self._clips_changed()
             self._show_page(self.CLIPS)
+        return True
 
     def _choose_clips(self) -> None:
         start = str(self._settings.clip_folder or "")
@@ -1120,8 +1148,8 @@ class MainWindow(QMainWindow):
         if not name:
             return
         self._settings.clip_folder = Path(name)
-        self.add_paths([Path(name)])
-        self._open_rating()
+        if self.add_paths([Path(name)]):
+            self._open_rating()
 
     def _label_folder(self) -> None:
         """Straight to labeling: the clips of a folder (the last one used is offered first)."""
@@ -1130,8 +1158,8 @@ class MainWindow(QMainWindow):
         if not name:
             return
         self._settings.clip_folder = Path(name)
-        self.add_paths([Path(name)])
-        self.open_labeling()
+        if self.add_paths([Path(name)]):
+            self.open_labeling()
 
     def open_labeling(self, newest: bool = False) -> None:
         """The label screen: tricks of the clips on step 1, one at a time (with ``newest``,
@@ -1217,23 +1245,58 @@ class MainWindow(QMainWindow):
             self._settings.clip_folder = Path(name)
             self.add_paths([Path(name)])
 
-    def _clear_clips(self) -> None:
-        if self._busy():
-            return
+    def _clear_clips(self) -> bool:
+        if self._busy() or self._keeps_montage():
+            return False
         self._clips.clear()
         self._clips_changed()
         self._show_page(self.CLIPS)
+        return True
 
     def _remove_clips(self) -> None:
-        if self._busy():
+        if self._busy() or not self._clips.selectedItems() or self._keeps_montage():
             return
         for item in self._clips.selectedItems():
             self._clips.takeItem(self._clips.row(item))
         self._clips_changed()
 
     def _new_montage(self) -> None:
-        self._last_output = None
-        self._clear_clips()
+        if self._clear_clips():
+            self._last_output = None
+            self._refresh_steps()
+
+    def _edited(self) -> bool:
+        """Whether the pilot changed the montage or its lines, or the music, since they
+        were made or last exported."""
+        if self._plan is None:
+            return False
+        lists = (self._montage_shots, self._line_shots)
+        changed = any(shots is not None and shots.edited for shots in lists)
+        return changed or self._review.music != self._saved_music
+
+    def _keeps_montage(self) -> bool:
+        """Asked before anything that starts the montage again: True when there are edits
+        and the pilot would rather keep them."""
+        return self._edited() and keep_montage(self)
+
+    def _clips_moved(self) -> None:
+        """A clip was dragged to another place in the list."""
+        if self._edited():
+            QTimer.singleShot(0, self, self._ask_about_order)  # once the drag is over
+        else:
+            self._clips_changed()
+
+    def _ask_about_order(self) -> None:
+        if not self._keeps_montage():
+            self._clips_changed()
+            return
+        items = {}
+        while self._clips.count():
+            item = self._clips.takeItem(0)
+            items[Path(item.data(PATH))] = item
+        for path in self._clip_order:
+            self._clips.addItem(items[path])
+        self._refresh_clips()
 
     def _clips_changed(self) -> None:
         self._say_on_clips("")  # it was about the clips as they were
@@ -1266,8 +1329,12 @@ class MainWindow(QMainWindow):
     def _set_clip_source(self, path: str, choice: str) -> None:
         """The card's menu: analyse this clip again with its kind of recording named
         (or found out again), leaving the other clips alone."""
-        if self._busy() or not self._analysis.set_source(Path(path), choice):
+        if self._busy() or choice == self._analysis.choice(Path(path)):
             return
+        state = self._analysis.state(Path(path))
+        if state is None or not state.finished or self._keeps_montage():
+            return
+        self._analysis.set_source(Path(path), choice)
         self._clips_changed()  # the shots found before no longer match this clip
         self._rate.drop_clip(Path(path))
         self._label.drop_clip(Path(path))
@@ -1326,7 +1393,7 @@ class MainWindow(QMainWindow):
 
     def _find_shots(self) -> None:
         """Wait for the clips' background analysis to finish, then pick the shots."""
-        if not self._clips.count() or self._busy():
+        if not self._clips.count() or self._busy() or self._keeps_montage():
             return
         self._say_on_clips("")
         self._analysis.retry_failed()
@@ -1471,6 +1538,8 @@ class MainWindow(QMainWindow):
         if not isinstance(result, MontagePlan):
             raise TypeError(f"expected a MontagePlan, got {type(result).__name__}")
         self._plan = result
+        self._clip_order = self.clip_paths()
+        self._saved_music = self._review.music
         self._save_scores(result)
         durations = {clip.index: clip.analysed_duration for clip in result.clips}
         cuts = {clip.index: clip.cuts for clip in result.clips if clip.cuts is not None}
@@ -1525,7 +1594,7 @@ class MainWindow(QMainWindow):
 
     def _refresh(self) -> None:
         """Bring every screen up to date."""
-        if not self._current_shots() and self._on_review() and not self._lines_mode:
+        if self._plan is None and self._on_review():
             self._show_page(self.CLIPS)
         clips = self._clips.count()
         self._clip_stack.setCurrentIndex(1 if clips else 0)
@@ -1537,6 +1606,13 @@ class MainWindow(QMainWindow):
 
     def _on_review(self) -> bool:
         return self._pages.currentIndex() == self.REVIEW
+
+    def _reviewable(self) -> bool:
+        """Whether Review has anything to show, or to bring back with Undo."""
+        lists = (self._montage_shots, self._line_shots)
+        return bool(self._current_shots()) or any(
+            shots is not None and (shots.shots or shots.can_undo) for shots in lists
+        )
 
     def _current_shots(self) -> tuple[Shot, ...]:
         return self._shots.shots if self._shots is not None else ()
@@ -1667,6 +1743,9 @@ class MainWindow(QMainWindow):
         self._last_output = final
         self._output, self._force = None, False
         self._review.note_exported()
+        if self._shots is not None:
+            self._shots.note_saved()
+        self._saved_music = self._review.music
         self._done_text.setText(
             f"Your montage is ready: {timecode(length)} long, "
             f"{plural(len(self._current_shots()), 'line' if self._lines_mode else 'shot')}. "
@@ -1782,21 +1861,21 @@ class MainWindow(QMainWindow):
             self._work_status.setText("Stopping…")
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._anahd.running:
-            # AnaHD asks first if it is cleaning; this window closes once AnaHD has.
-            if not self._closing_anahd:
-                self._closing_anahd = True
-                self._anahd.on_stopped(self.close)
-            self._anahd.request_close()
-            event.ignore()
-            return
-        if self._task is not None:
+        if self._busy() and not self._closing_anahd:  # else it was answered already
             answer = QMessageBox.question(
-                self, "Stop and quit?", "FPVEdit is still working. Stop and quit?"
+                self, "Stop and quit?", f"{self._product.name} is still working. Stop and quit?"
             )
             if answer != QMessageBox.StandardButton.Yes:
                 event.ignore()
                 return
+        if self._anahd.running:
+            # AnaHD asks first if it is cleaning; this window closes once AnaHD has.
+            self._closing_anahd = True
+            self._forget_close.start()
+            self._anahd.request_close()
+            event.ignore()
+            return
+        if self._task is not None:
             self._task.cancel()
             QApplication.processEvents()
             self._task.wait()
@@ -1806,6 +1885,14 @@ class MainWindow(QMainWindow):
         self._reader.stop()
         self._review.shutdown()
         super().closeEvent(event)
+
+    def _close_cancelled(self) -> None:
+        self._closing_anahd = False
+        self._forget_close.stop()
+
+    def _anahd_stopped(self) -> None:
+        if self._closing_anahd:
+            self.close()
 
     # ----- menu -----
 

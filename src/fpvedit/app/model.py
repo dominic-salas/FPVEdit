@@ -49,6 +49,7 @@ class ShotList:
         """``durations`` gives each clip's analysed length, which trims stay inside;
         ``cuts`` what a shot marked by hand in each clip needs (`mark`)."""
         self._shots = tuple(shots)
+        self._saved = tuple(shots)  # as it was made or last exported
         self._proposed = tuple(shots)  # what the app picked, to compare the edit against
         self._candidates = tuple(candidates)
         self._durations = dict(durations)
@@ -92,6 +93,14 @@ class ShotList:
     @property
     def duration(self) -> float:
         return sum(shot.duration for shot in self._shots)
+
+    @property
+    def edited(self) -> bool:
+        """Whether the pilot changed it since it was made or last exported."""
+        return self._shots != self._saved
+
+    def note_saved(self) -> None:
+        self._saved = self._shots
 
     @property
     def can_undo(self) -> bool:

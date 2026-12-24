@@ -223,3 +223,215 @@ def test_the_first_and_the_saved_size_are_fitted(
     again = make_window()
     assert len(asked) == 2
     assert again.height() <= again.screen().availableGeometry().height()
+
+
+# ----- step 2: edits are not lost without asking -----
+
+
+class Asked:
+    """Stands in for the "Keep my montage" / "Start again" box."""
+
+    def __init__(self, keep: bool) -> None:
+        self.keep = keep
+        self.times = 0
+
+    def __call__(self, _parent: object) -> bool:
+        self.times += 1
+        return self.keep
+
+
+def _drag_first_clip_down(window: Any, _extra: Path) -> None:
+    from PySide6.QtCore import QModelIndex
+
+    model = window._clips.model()
+    assert model.moveRow(QModelIndex(), 0, QModelIndex(), 2)
+
+
+def _remove_first_clip(window: Any, _extra: Path) -> None:
+    window._clips.item(0).setSelected(True)
+    window._remove_clips()
+
+
+def _drop(window: Any, extra: Path) -> None:
+    from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDropEvent
+
+    data = QMimeData()
+    data.setUrls([QUrl.fromLocalFile(str(extra))])
+    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    window.dropEvent(QDropEvent(QPointF(5, 5), Qt.DropAction.CopyAction, data, left, none))
+
+
+ACTIONS: dict[str, Callable[[Any, Path], None]] = {
+    "add": lambda window, extra: window.add_paths([extra]),
+    "drop": _drop,
+    "reorder": _drag_first_clip_down,
+    "remove": _remove_first_clip,
+    "recording type": lambda window, _: window._set_clip_source(
+        str(window.clip_paths()[0]), "analog"
+    ),
+    "find shots again": lambda window, _: window._find_shots(),
+    "remove all": lambda window, _: window._clear_clips(),
+    "new montage": lambda window, _: window._new_montage(),
+}
+
+
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> Asked:
+    answer = Asked(keep=True)
+    monkeypatch.setattr("fpvedit.app.window.keep_montage", answer)
+    return answer
+
+
+def _kinds(window: Any, plan: MontagePlan) -> None:
+    """Give every clip a finished analysis, as after Find shots."""
+    from fpvedit.pipeline import ClipResult
+
+    for index, info in enumerate(plan.infos):
+        state = window._analysis.state(info.path)
+        state.result = ClipResult(0, plan.clips[index], (), ())
+
+
+@pytest.mark.parametrize("action", list(ACTIONS))
+def test_an_edited_montage_survives_keep_my_montage(
+    make_window: Callable[..., Any], plan: MontagePlan, tmp_path: Path, asked: Asked, action: str
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    window = reviewing(make_window(), plan)
+    _kinds(window, plan)
+    window._shots.remove(0)
+    edited, order = window._current_shots(), window.clip_paths()
+    extra = tmp_path / "extra.mp4"
+    extra.write_bytes(b"x")
+    ACTIONS[action](window, extra)
+    QApplication.processEvents()
+    assert asked.times == 1
+    assert window._current_shots() == edited
+    assert window.clip_paths() == order
+    assert not window._busy()
+
+    asked.keep = False
+    ACTIONS[action](window, extra)
+    QApplication.processEvents()
+    assert asked.times == 2
+    assert window._current_shots() == ()
+
+
+@pytest.mark.parametrize("action", list(ACTIONS))
+def test_an_unedited_montage_is_never_asked_about(
+    make_window: Callable[..., Any], plan: MontagePlan, tmp_path: Path, asked: Asked, action: str
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    window = reviewing(make_window(), plan)
+    _kinds(window, plan)
+    window._shots.remove(0)
+    window._review.undo()  # back to how it was made
+    extra = tmp_path / "extra.mp4"
+    extra.write_bytes(b"x")
+    ACTIONS[action](window, extra)
+    QApplication.processEvents()
+    assert asked.times == 0
+
+
+def test_what_counts_as_an_edit(
+    make_window: Callable[..., Any], plan: MontagePlan, asked: Asked
+) -> None:
+    from fpvedit.media import AudioFile
+
+    window = reviewing(make_window(), plan)
+    assert not window._edited()
+    window._review._music.append(AudioFile(Path("a.mp3"), 30.0))
+    assert window._edited()  # added music
+    window._rendered((Path("out.mp4"), 10.0, 1.0, "the CPU"))
+    assert not window._edited()  # exported as it is
+    window._show_page(window.REVIEW)
+    window._choose_mode(True)
+    window._shots.remove(0)
+    window._choose_mode(False)
+    assert window._edited()  # an edit in the tab that is not on screen
+    window._rendered((Path("out.mp4"), 10.0, 1.0, "the CPU"))
+    assert window._edited()  # the lines were not in that export
+
+
+def test_the_last_shot_removed_comes_back_with_undo(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = reviewing(make_window(), plan)
+    count = len(plan.shots)
+    for _ in range(count):
+        window._review._selected = 0
+        window._review.remove_selected()
+    assert window._current_shots() == ()
+    assert window._pages.currentIndex() == window.REVIEW
+    window._go_to_step(0)
+    window._go_to_step(2)  # the Review step still leads back
+    assert window._pages.currentIndex() == window.REVIEW
+    window._undo()
+    assert len(window._current_shots()) == 1
+
+
+class RunningAnaHD:
+    """Stands in for the AnaHD page while AnaHD is open."""
+
+    def __init__(self, page: Any) -> None:
+        self.running = True
+        self.asked_to_close = 0
+        page._session.deleteLater()
+        page._session = self
+
+    def request_close(self) -> None:
+        self.asked_to_close += 1
+
+
+def _closes(window: Any) -> bool:
+    from PySide6.QtGui import QCloseEvent
+
+    event = QCloseEvent()
+    window.closeEvent(event)
+    return event.isAccepted()
+
+
+def test_closing_while_shots_are_found_asks(
+    make_window: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    questions: list[str] = []
+
+    def no(_parent: object, _title: str, text: str, *_: object) -> QMessageBox.StandardButton:
+        questions.append(text)
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", no)
+    window = make_window()
+    window._finding = (0.0, 0.0)
+    assert not _closes(window)
+    assert questions == ["okFPV is still working. Stop and quit?"]
+
+
+def test_a_cancelled_close_is_forgotten(
+    make_window: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    window = make_window()
+    anahd = RunningAnaHD(window._anahd)
+    closed: list[bool] = []
+    monkeypatch.setattr(window, "close", lambda: closed.append(True))
+    assert not _closes(window) and anahd.asked_to_close == 1
+    # The pilot cancels in AnaHD and goes on working in okFPV.
+    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    press = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(5, 5), left, left, none)
+    QApplication.sendEvent(window, press)
+    window._anahd_stopped()
+    assert closed == []
+    # Without a cancel, okFPV closes once AnaHD has.
+    assert not _closes(window)
+    anahd.running = False
+    window._anahd_stopped()
+    assert closed == [True]
+    monkeypatch.undo()

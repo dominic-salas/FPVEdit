@@ -193,6 +193,21 @@ def about_text(ffmpeg_version: str) -> str:
     )
 
 
+def keep_montage(parent: QWidget | None) -> bool:
+    """Ask before an edited montage is thrown away; closing the box keeps it."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle("Your montage has edits")
+    box.setText("This starts the montage again, and your edits to it would be lost.")
+    box.setInformativeText("Export it first if you want to keep a copy.")
+    keep = box.addButton("Keep my montage", QMessageBox.ButtonRole.RejectRole)
+    again = box.addButton("Start again", QMessageBox.ButtonRole.DestructiveRole)
+    box.setDefaultButton(keep)
+    box.setEscapeButton(keep)
+    box.exec()
+    return box.clickedButton() is not again
+
+
 def ask_for_ffmpeg(parent: QWidget | None) -> Path | None:
     """Explain that FFmpeg is missing and let the user point to it; None if they cancel."""
     box = QMessageBox(parent)
