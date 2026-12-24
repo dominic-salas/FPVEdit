@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -14,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QWidget
 
-from fpvedit.app.anahdpage import AnaHDPage, parse_version
+from fpvedit.app.anahdpage import AnaHDPage, EmbeddedAnaHD, parse_version
 
 _APP = QApplication.instance() or QApplication([])
 
@@ -123,17 +125,54 @@ def test_failed_and_cancelled_downloads_can_be_tried_again() -> None:
     assert getter.cancels == 1 and page._heading.text() == "AnaHD is not installed"
 
 
-def test_when_anahd_stops_the_page_offers_to_open_it_again() -> None:
+def test_when_anahd_closes_the_page_offers_to_open_it_again() -> None:
     program = Path("AnaHD.exe")
     page, session, _, _ = page_with(program)
     page.refresh()
     window = QWidget()
     session.ready.emit(window)
     session.request_close()
-    assert page._heading.text() == "AnaHD stopped"
+    assert page._heading.text() == "AnaHD closed"
+    assert page._action.text() == "Open AnaHD"
+    assert "FPVEdit like any other" in page._text.text()  # what to do with a cleaned recording
     assert page._stack.currentIndex() == 0
     page._action.click()
     assert len(session.started) == 2
+
+
+def test_an_anahd_that_never_appears_did_not_open() -> None:
+    page, session, _, _ = page_with(Path("AnaHD.exe"))
+    page.refresh()
+    assert page._heading.text() == "Opening AnaHD"
+    assert not page._bar.isHidden() and page._bar.maximum() == 0  # it moves
+    assert "FPVEdit like any other" in page._text.text()
+    session.request_close()
+    assert page._heading.text() == "AnaHD did not open"
+    assert page._action.text() == "Try again" and not page._action.isHidden()
+    assert "Open the log folder" in page._text.text()
+    assert page._bar.isHidden()
+    page._action.click()
+    assert len(session.started) == 2 and page._heading.text() == "Opening AnaHD"
+    session.ready.emit(QWidget())
+    session.request_close()
+    assert page._heading.text() == "AnaHD closed"
+
+
+def test_what_anahd_printed_is_kept_in_the_log(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger="fpvedit")
+    host = QWidget()
+    session = EmbeddedAnaHD(host)
+    ended: list[int] = []
+    session.stopped.connect(lambda: ended.append(1))
+    code = "import sys; print('loading'); sys.stderr.write('no CUDA device'); sys.exit(3)"
+    session.start(Path(sys.executable), ["-c", code], "dark")
+    until = time.monotonic() + 20
+    while not ended and time.monotonic() < until:
+        _APP.processEvents()
+        time.sleep(0.01)
+    assert ended == [1]
+    assert "loading" in caplog.text and "no CUDA device" in caplog.text
+    assert "code 3" in caplog.text
 
 
 def test_version_text() -> None:
