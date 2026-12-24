@@ -123,6 +123,9 @@ class Track:
     source: str  # "gyro" or "picture"
     uptilt: float = 0.0  # deg, the camera's up-tilt that was taken out
     climb: FloatArray | None = None  # (n,) m/s upwards, good over a few seconds; None unknown
+    # (n,) 1/s: how fast what the camera sees grows (closing in on it) or shrinks (drawing
+    # away), from the picture; None unknown.
+    closing: FloatArray | None = None
 
     def __len__(self) -> int:
         return len(self.rates)
@@ -142,8 +145,32 @@ class Track:
         a, b = max(0, self.index(start)), min(len(self), self.index(end))
         return float(self.climb[a:b].sum() / self.rate_hz) if b > a else math.nan
 
+    def closing_in(self, start: float, end: float) -> float:
+        """How fast the picture grew between two moments (1/s, on average); NaN unknown."""
+        if self.closing is None:
+            return math.nan
+        piece = self.closing[max(0, self.index(start)) : max(1, self.index(end))]
+        return float(np.mean(piece)) if len(piece) else math.nan
+
     def index(self, seconds: float) -> int:
         return round((seconds - self.start) * self.rate_hz)
+
+    def heading_change(self, start: float, end: float) -> float:
+        """Degrees the nose's heading changed between two moments (0-180), however the quad
+        got there; NaN when up is unknown or the nose stood near the vertical."""
+        a, b = max(0, self.index(start)), min(len(self) - 1, self.index(end))
+        if b <= a or not np.isfinite(self.up[[a, b]]).all():
+            return math.nan
+        turned = _matrices(_orientations(self.rates[a : b + 1], self.rate_hz)[-1:])[0]
+        # Both noses and both ups in the axes the quad had at the start.
+        flat = []
+        for nose, up in ((NOSE_BODY, self.up[a]), (turned @ NOSE_BODY, turned @ self.up[b])):
+            level = nose - float(nose @ up) * up
+            size = float(np.linalg.norm(level))
+            if size < 0.4:
+                return math.nan
+            flat.append(level / size)
+        return math.degrees(math.acos(float(np.clip(flat[0] @ flat[1], -1.0, 1.0))))
 
     @property
     def upright(self) -> FloatArray:
@@ -584,7 +611,10 @@ def corrected(
         piece = rates[first:last]
         seconds = (last - first) / rate_hz
         walk = math.sqrt(float(drift.walked[last] - drift.walked[first])) / seconds
-        spread = np.array([config.strays_share, walk, walk, walk])
+        # Whatever the readings say, it did not turn faster than a quad can.
+        top = float(drift.speed[first : last + 1].max())
+        room = max(0.02, config.fastest / max(top, 1.0) - stop.scale)
+        spread = np.array([min(config.strays_share, room), walk, walk, walk])
         likely = np.array([stop.scale - 1.0, 0.0, 0.0, 0.0])
         weight = 1.0 / math.hypot(start.unsure, stop.unsure)
 
@@ -636,13 +666,15 @@ def from_picture(
     gravity: Sequence[GravityReading] = (),
     turned_gravity: Sequence[GravityReading] = (),
     throttle: FloatArray | None = None,
+    closing: FloatArray | None = None,
     uptilt: float = 0.0,
     config: TrackConfig | None = None,
 ) -> Track:
     """The track of a recording without a gyro log: the flow's per-frame ``rotation``
     (deg/s, camera pitch, yaw, roll, in the flow's own scale), ``gravity`` readings
-    (seconds, unit up in camera axes, uncertainty deg), and the OSD's ``throttle`` per
-    frame (percent; NaN unread). Samples are the frames."""
+    (seconds, unit up in camera axes, uncertainty deg), the OSD's ``throttle`` per frame
+    (percent; NaN unread) and how fast the picture was ``closing`` in per frame (1/s).
+    Samples are the frames."""
     config = config or TrackConfig()
     count = len(rotation)
     turning = np.nan_to_num(rotation)
@@ -700,4 +732,4 @@ def from_picture(
         hover = float(np.nanmedian(throttle))
         if hover > 0:
             push = throttle / hover
-    return Track(fps, 0.0, rates, up, push, sure, "picture", uptilt)
+    return Track(fps, 0.0, rates, up, push, sure, "picture", uptilt, closing=closing)

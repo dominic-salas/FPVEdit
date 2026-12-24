@@ -49,8 +49,9 @@ class DecodeConfig:
     trick_cost: float = 0.04  # per trick: settles ties for a double over two singles
     slop_deg: float = 35.0  # strokes under this are wobble
     slop_cost: float = 0.1  # per wobble stroke skipped inside a trick
-    join_gap_s: float = 0.35  # strokes of one step may pause this long between them
+    join_gap_s: float = 0.45  # strokes of one step may pause this long between them
     join_cos: float = 0.7  # ... and must turn within about 45 degrees of the step's axis
+    both_cos: float = 0.85  # ... closer when it turns about two axes at once
     axis_tol: float = 30.0  # deg a pure axis may stray (before strictness)
     picture_axis_tol: float = 38.0  # the same, on the picture's noisier turning
     picture_slack: float = 1.35  # degrees may stray this much more on the picture's turning
@@ -60,12 +61,15 @@ class DecodeConfig:
     # round: slower, with the props still pulling. So the peak rate tells them apart first.
     # s: a roll, and a flip on the pitch axis, whose push is unknown is done by now unless
     # it was snapped; a slower pitch is a loop.
-    flip_s: float = 1.6
+    flip_s: float = 2.0
     pitch_flip_s: float = 1.1
-    snap_rate: float = 550.0  # deg/s: faster than this is snapped whatever the push
-    # Several turns are snapped only if they keep it up: a corkscrew peaks at 780 and
-    # averages 290.
-    snap_through: float = 350.0
+    # deg/s: a turn that peaks over the first is snapped whatever the push, if it averages
+    # the second. Several turns have to keep it up: a corkscrew peaks at 780-1170 and
+    # averages 290-360.
+    snap_rate: float = 550.0
+    snap_mean: float = 220.0
+    snap_through: float = 450.0
+    core: float = 0.8  # a turn's time is taken over this share of it, leaving slow ends out
     push_low: float = 1.2  # a low push is at most this (g; 1 is a hover)
     push_high: float = 1.2  # a high push is at least this
     # Cosine from level at a clean trick's start and end. Fast flight leans 60 degrees and
@@ -82,15 +86,24 @@ class DecodeConfig:
     # up on 2026-12-08 was looking down in the picture.
     look_up_deg: float = 20.0
     look_down_deg: float = -40.0
+    straight_down_deg: float = -65.0
     look_level_up_deg: float = 25.0
     # The share of a turn that went about the world's vertical. Above this it was a spin, not
     # a roll: looking down at the ground, a spin is flown mostly on the roll stick. Spins a
     # pilot named on 2026-12-08 read 0.74-0.96, his rolls 0.2 and less.
     spin_share: float = 0.65
+    rolled_share: float = 0.4  # ... and a single roll seen as one is under this
     spin_upright: float = -0.2  # a spin more upside down than this is an inverted one
     inverted: float = -0.3  # cosine from level: a turn flown upside down is under this
     rolled_low: float = -0.3  # a roll about the lens must at least get this far over
+    looped_low: float = -0.8  # a loop goes right over the top
     over_tol: float = 1.8  # a half turn that turned the quad over may stray this much more
+    same_heading: float = 120.0  # deg: a trick that flies out the way it came is under this
+    back_heading: float = 80.0  # ... and one that turns back over this
+    # Cosine from level a trick that starts level has at least. Half rolls into a split-S
+    # started at 0.7-0.8; a pilot called the same out of a carve, at 0.4-0.5, no trick.
+    level_start: float = 0.6
+    receding: float = -1.0  # 1/s: what the camera sees shrinks this fast, flown tail first
     drop_m: float = 0.5  # a trick that drops loses at least this much height
     pause_upright: float = 0.5  # |cosine from level| through a held pause
     step_weight: float = 0.5  # cost of a step at its tolerance limits is up to 1
@@ -150,9 +163,25 @@ class _Group:
     up_low: float
     push_over: float
     up_most: float  # largest |cosine from level| where its strokes meet and end
+    seconds: float  # how long it took, slow ends left out
+
+    @property
+    def mean_rate(self) -> float:
+        return float(np.linalg.norm(self.vector)) / max(self.seconds, 1e-6)
 
 
-def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
+def _core_seconds(strokes: Sequence[Stroke], share: float) -> float:
+    """How long the middle ``share`` of the turning took, scaled up to all of it."""
+    times, turned = [strokes[0].start], [0.0]
+    for stroke in strokes:
+        times += [stroke.start, stroke.end]
+        turned += [turned[-1], turned[-1] + stroke.degrees]
+    ends = np.array([(1.0 - share) / 2.0, (1.0 + share) / 2.0]) * turned[-1]
+    low, high = np.interp(ends, turned, times)
+    return float(high - low) / share
+
+
+def _group(strokes: Sequence[Stroke], first: int, last: int, core: float) -> _Group:
     chosen = strokes[first : last + 1]
     vector = np.sum([s.vector for s in chosen], axis=0)
     weights = np.array([s.duration for s in chosen])
@@ -191,6 +220,7 @@ def _group(strokes: Sequence[Stroke], first: int, last: int) -> _Group:
             (abs(v) for s in chosen for v in (s.up_start, s.up_end) if math.isfinite(v)),
             default=math.nan,
         ),
+        _core_seconds(chosen, core),
     )
 
 
@@ -211,12 +241,17 @@ def _axis_misfit(axis: np.ndarray, profile: tuple[int, ...], config: DecodeConfi
     return math.degrees(math.asin(float(np.clip(size[other], 0, 1))))
 
 
+def _snapped(step: Step, group: _Group, config: DecodeConfig) -> bool:
+    if step.degrees > 500:
+        return group.mean_rate >= config.snap_through
+    return group.peak >= config.snap_rate and group.mean_rate >= config.snap_mean
+
+
 def _push_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     if step.push == "any":
         return True
-    several = step.degrees > 540
-    snapped = group.rate >= config.snap_through if several else group.peak >= config.snap_rate
-    duration = group.end - group.start
+    snapped = _snapped(step, group, config)
+    duration = group.seconds
     if not math.isfinite(group.push):
         slow = duration >= step.slow and not snapped
         limit = config.pitch_flip_s if step.axis == "pitch" else config.flip_s
@@ -254,11 +289,20 @@ def _angle_tolerance(step: Step, group: _Group, over: float, picture: bool, tol:
 def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     if step.where == "any":
         return True
+    if step.where == "upright":
+        return group.up_low >= 0.0 and not group.look >= config.look_up_deg
+    if step.where == "straight down":
+        return group.look <= config.straight_down_deg
     if step.where == "rolled":
-        return group.share <= 0.4 and group.up_low <= config.rolled_low
+        if not (math.isfinite(group.share) and math.isfinite(group.up_low)):
+            return step.soft
+        most = config.spin_share if step.degrees > 500 else config.rolled_share
+        return group.share <= most and group.up_low <= config.rolled_low
     # Only looking down: with the camera up, a roll goes partly about the vertical too.
     if step.where == "nose-level" and group.share > config.spin_share and not group.look > 0:
         return False
+    if step.where == "looped":
+        return group.elevation <= config.level_deg and group.up_low <= config.looped_low
     if step.where == "inverted":
         return group.up_mid <= config.inverted
     if step.where == "not nose-up":
@@ -378,7 +422,7 @@ class _Fitter:
                 gap = strokes[end].start - strokes[end - 1].end
                 if gap > config.join_gap_s:
                     break
-            group = _group(strokes, start, end)
+            group = _group(strokes, start, end, config.core)
             size = float(np.linalg.norm(group.vector))
             if size <= 0:
                 continue
@@ -389,14 +433,17 @@ class _Fitter:
                 if not (
                     all(m.spin * math.copysign(1, group.spin) >= 0.5 * m.degrees for m in members)
                     and group.share >= config.spin_share
-                    and abs(axis[0]) <= 0.5  # turning mostly on pitch is a flip
+                    # Turning mostly on pitch is a flip, unless it never tipped it over.
+                    and (abs(axis[0]) <= 0.5 or group.up_low >= 0.0)
                     and group.up_mid >= config.spin_upright
                     and not group.up_start < config.spin_upright
                 ):
                     continue
                 axis_err = (1.0 - group.share) / (1.0 - config.spin_share)
             else:
-                if any(float(np.dot(m.axis, axis)) < config.join_cos for m in members):
+                # Two axes at once is not one and then the other.
+                least = config.both_cos if "+" in step.axis else config.join_cos
+                if any(float(np.dot(m.axis, axis)) < least for m in members):
                     continue
                 misfit = _axis_misfit(axis, PROFILES[step.axis], config)
                 if misfit is None:
@@ -405,14 +452,15 @@ class _Fitter:
                 loose = config.over_tol if half and _turned_over(step, group) else 1.0
                 axis_err = misfit / (self.axis_tol * scale * loose)
             over = size - step.degrees
-            tol = _angle_tolerance(step, group, over, self.picture, step.tol * scale * self.slack)
+            tol = step.tol if step.exact else step.tol * scale * self.slack
+            tol = _angle_tolerance(step, group, over, self.picture, tol)
             angle_err = (0.0 if step.more and over > 0 else over) / tol
             duration = group.end - group.start
             ok = (
                 abs(angle_err) <= 1.0
                 and axis_err <= 1.0
                 and step.seconds[0] <= duration <= step.seconds[1]
-                and step.min_rate <= (size / max(duration, 1e-6))
+                and step.min_rate <= size / max(duration, 1e-6) <= step.max_mean
                 and step.min_peak <= group.peak <= step.max_rate
                 and _sign_ok(step, group.vector, done)
                 and _push_ok(step, group, config)
@@ -502,8 +550,23 @@ def _clean(
     return all(not math.isfinite(v) or v >= config.clean_upright for v in ends)
 
 
-def _rise(track: Track | None, first: Stroke, last: Stroke) -> float:
-    return math.nan if track is None else track.rise(first.start, last.end)
+def _heads(trick: TrickDef, change: float, config: DecodeConfig) -> bool:
+    if trick.heading == "any" or not math.isfinite(change):
+        return True
+    if trick.heading == "same":
+        return change <= config.same_heading
+    return change >= config.back_heading
+
+
+def _dropped(
+    trick: TrickDef, track: Track | None, first: Stroke, last: Stroke, config: DecodeConfig
+) -> bool:
+    rise = math.nan if track is None else track.rise(first.start, last.end)
+    return rise <= -config.drop_m if math.isfinite(rise) else not trick.height_known
+
+
+def _closing(track: Track | None, first: Stroke, last: Stroke) -> float:
+    return math.nan if track is None else track.closing_in(first.start, last.end)
 
 
 # The whole flight -----------------------------------------------------------------------
@@ -525,6 +588,15 @@ def decode(
     best[0] = 0.0
     choice: list[tuple[int, Read | None]] = [(0, None)] * (count + 1)
     matches: list[list[tuple[TrickDef, float, int, tuple[str, ...]]]] = [[] for _ in range(count)]
+    turned: dict[tuple[int, int], float] = {}
+
+    def heading_change(first: int, last: int) -> float:
+        if track is None:
+            return math.nan
+        if (first, last) not in turned:
+            turned[first, last] = track.heading_change(strokes[first].start, strokes[last].end)
+        return turned[first, last]
+
     for first in range(count):
         for trick in tricks:
             for cost, last, words in fitter.fit(trick, first):
@@ -534,7 +606,19 @@ def decode(
                     continue
                 if not _clean(trick, strokes[first], strokes[last], track, config):
                     continue
-                if trick.drops and _rise(track, strokes[first], strokes[last]) > -config.drop_m:
+                if strokes[last].end - strokes[first].start > trick.max_s:
+                    continue
+                if trick.level_start and strokes[first].up_start < config.level_start:
+                    continue
+                if trick.backwards and not _closing(track, strokes[first], strokes[last]) <= (
+                    config.receding
+                ):
+                    continue
+                if trick.drops and not _dropped(
+                    trick, track, strokes[first], strokes[last], config
+                ):
+                    continue
+                if not _heads(trick, heading_change(first, last), config):
                     continue
                 matches[first].append((trick, cost, last, words))
     for i in range(count):

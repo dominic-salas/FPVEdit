@@ -34,15 +34,16 @@ class Step:
     ``sign``: "back"/"front" for a pitch; "same N"/"opposite N" to match the direction
     of step N (from 1) about the same axis; "alt" the opposite of the step before.
     ``push``: "low" (snapped round, or with the throttle cut: a flip) or "high" (pushed
-    round steadily: a loop); when
-    the push is unknown, a "high" step counts as punched if it took at least ``slow`` s.
-    ``where``: "vertical" (the turn's axis near vertical: a flat spin), "level" (axis near
-    level: a loop in a vertical plane), "side" (that, with the quad on its side),
-    "nose-up"/"nose-down" (the
-    camera well above/below the horizon), "nose-level" (neither), "not nose-up",
-    "rolled" (it went upside down and did not spin about the vertical), "inverted" (flown
-    upside down); for a pause, "inverted" or "upright". Needs gravity unless ``soft`` (then an
-    unknown attitude passes).
+    round steadily: a loop); when the push is unknown, a "high" step counts as punched if
+    it took at least ``slow`` s.
+    ``where`` (needs gravity, unless ``soft``: then an unknown attitude passes):
+    - of the turn: "vertical" (its axis near vertical: a flat spin), "level" (its axis near
+      level: a loop in a vertical plane), "looped" (that, right over the top), "side" (that,
+      with the quad on its side), "rolled" (it went upside down and did not spin about the
+      vertical), "upright" (never tipped past its side), "inverted" (flown upside down);
+    - of the camera: "nose-up"/"nose-down" (well above/below the horizon), "nose-level"
+      (neither), "not nose-up", "straight down";
+    - of a pause: "inverted" or "upright".
     """
 
     axis: str
@@ -55,7 +56,9 @@ class Step:
     soft: bool = False
     seconds: tuple[float, float] = (0.0, INF)
     more: bool = False  # any angle past ``degrees`` fits too (several turns of a spin)
+    exact: bool = False  # ``tol`` holds as it is, however easy the trick or poor the picture
     min_rate: float = 0.0  # deg/s over the step: slower turning is cruising, not a trick
+    max_mean: float = INF  # deg/s over the step
     max_rate: float = INF  # deg/s at its fastest
     min_peak: float = 0.0  # deg/s: its fastest is at least this
     # A half turn that took the quad over is judged by where it went more than by its
@@ -72,6 +75,13 @@ class TrickDef:
     clean: bool = True  # starts and ends about upright (when gravity is known)
     gap_s: float = 0.4  # longest gap between turns inside the trick, pauses aside
     drops: bool = False  # ends lower than it started (when the height is known)
+    height_known: bool = False  # ... and it must be
+    # Which way the quad flies out: "same" as it came, or "back" (when up is known). It
+    # tells a roll from a half roll and a pull, however the turns between were read.
+    heading: str = "any"
+    level_start: bool = False  # starts about level, not out of a steep carve
+    max_s: float = INF
+    backwards: bool = False  # flown tail first: what the camera sees draws away
 
 
 def _rocking(
@@ -92,7 +102,7 @@ def _rocking(
 
 PAUSE_INVERTED = Step("pause", where="inverted", seconds=(0.25, 2.5))
 
-TRICKS: tuple[TrickDef, ...] = (
+_WRITTEN: tuple[TrickDef, ...] = (
     # Single turns.
     TrickDef(
         "back flip",
@@ -129,52 +139,74 @@ TRICKS: tuple[TrickDef, ...] = (
         "barrel roll",
         (
             Step(
-                "roll", 360, 75, push="high", slow=1.2, min_rate=200, where="nose-level", soft=True
+                "roll", 360, 75, push="high", slow=2.0, min_rate=200, where="nose-level", soft=True
             ),
         ),
     ),
+    # Seen to go right over and round, it may be as lazy as it likes.
+    TrickDef(
+        "barrel roll", (Step("roll", 360, 75, push="high", slow=2.0, min_rate=100, where="rolled"),)
+    ),
+    # A corkscrew is anything past one barrel roll. A pilot's on 2026-11-29 and 2026-12-03
+    # turned 750 degrees and 430.
     TrickDef(
         "corkscrew",
         (
             Step(
                 "roll",
-                720,
-                90,
+                600,
+                150,
                 push="high",
                 slow=1.2,
                 more=True,
                 min_rate=200,
-                where="nose-level",
+                where="rolled",
                 soft=True,
             ),
         ),
     ),
-    # Seen to go right over and round, they may be as lazy as they like.
-    TrickDef(
-        "barrel roll", (Step("roll", 360, 75, push="high", slow=2.2, min_rate=100, where="rolled"),)
-    ),
     TrickDef(
         "corkscrew",
-        (Step("roll", 720, 90, push="high", slow=2.2, more=True, min_rate=100, where="rolled"),),
+        (Step("roll", 600, 150, push="high", slow=1.2, more=True, min_rate=100, where="rolled"),),
     ),
     # Three turns or more without a stop are a corkscrew however fast.
-    TrickDef("corkscrew", (Step("roll", 1080, 90, more=True, min_rate=220),)),
-    TrickDef("yaw spin", (Step("yaw", 360, 80, where="vertical", min_rate=150, more=True),)),
+    TrickDef(
+        "corkscrew",
+        (Step("roll", 1080, 90, more=True, min_rate=220, where="rolled", soft=True),),
+    ),
+    TrickDef(
+        "yaw spin",
+        (Step("yaw", 360, 80, where="vertical", min_rate=150, more=True),),
+    ),
     # Without gravity, slow yaw may be an orbit or a carve: only a quick one is a spin.
     TrickDef(
         "yaw spin",
         (Step("yaw", 360, 80, where="vertical", soft=True, min_rate=250, more=True),),
     ),
     # Looking down at the ground, a spin is mostly roll stick. It never takes the quad over.
-    # A steady slow one is a tornado dive; one looking up is a trippy spin.
-    TrickDef("yaw spin", (Step("spin", 360, 80, where="not nose-up", min_rate=165, min_peak=360),)),
+    # A steady slow one is a tornado dive; one looking up is a trippy spin. It has to come
+    # about all the way round: a pilot called turns of 240-293 degrees no trick, and spins of
+    # 313 and more yaw spins.
+    TrickDef(
+        "yaw spin",
+        (Step("spin", 360, 60, where="not nose-up", min_rate=190, more=True, exact=True),),
+    ),
+    TrickDef(
+        "yaw spin", (Step("spin", 360, 60, where="upright", min_rate=150, more=True, exact=True),)
+    ),
     # A roll with yaw in it, the camera's horizon going right round.
     TrickDef(
         "roll",
         (Step("lens", 360, 75, where="rolled", push="low", min_rate=150, seconds=(0.0, 2.6)),),
     ),
     # Two axes at once.
-    TrickDef("laser flip", (Step("pitch+roll", 360, 75, min_rate=250),)),
+    TrickDef("laser flip", (Step("pitch+roll", 360, 75, min_rate=300),)),
+    # Lazily, over something: pitch, half roll and half yaw run together. Two of a pilot's
+    # read 305 degrees in 1.4 s and 261 in 1.6.
+    TrickDef(
+        "juicy flick",
+        (Step("pitch+roll", 290, 60, sign="back", min_rate=140, max_mean=300),),
+    ),
     TrickDef("inverted yaw spin", (Step("pitch+yaw", 360, 75, sign="back", min_rate=250),)),
     # Where the quad faces.
     TrickDef("makita flip", (Step("yaw", 360, 80, where="side", min_rate=150),), clean=False),
@@ -185,13 +217,36 @@ TRICKS: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "tornado dive",
-        (Step("lens", 360, 90, more=True, where="nose-down", seconds=(1.2, INF), max_rate=550),),
+        (Step("lens", 360, 90, more=True, where="nose-down", seconds=(1.2, 3.0), max_rate=550),),
+        clean=False,
+    ),
+    # Going on for longer, it is an orbit unless it is seen to lose height or spins fast.
+    TrickDef(
+        "tornado dive",
+        (Step("lens", 360, 90, more=True, where="nose-down", seconds=(3.0, INF), max_rate=550),),
+        clean=False,
+        drops=True,
+        height_known=True,
+    ),
+    TrickDef(
+        "tornado dive",
+        (Step("lens", 720, 90, more=True, where="nose-down", min_rate=250),),
+        clean=False,
+    ),
+    TrickDef(  # diving at the ground, it may spin as fast as it likes
+        "tornado dive",
+        (Step("lens", 300, 75, where="straight down", min_rate=150),),
         clean=False,
     ),
     # Loops: a full pitch with the props pushing.
     TrickDef(
         "power loop",
         (Step("pitch", 360, 80, sign="back", push="high", slow=1.1, where="level", soft=True),),
+    ),
+    TrickDef(  # ... that came out of the top into a dive
+        "power loop",
+        (Step("pitch", 260, 45, sign="back", push="high", slow=1.4, where="looped"),),
+        clean=False,
     ),
     TrickDef(
         "Matty flip",
@@ -296,6 +351,8 @@ TRICKS: tuple[TrickDef, ...] = (
             Step("pitch", 180, 55, sign="back", over_by=0.8, stray=130.0),
         ),
         drops=True,
+        level_start=True,
+        max_s=4.1,
     ),
     TrickDef(
         "split-S reverse",
@@ -318,6 +375,11 @@ TRICKS: tuple[TrickDef, ...] = (
         (Step("yaw", 180, 70), Step("lens", 360, 75, more=True, where="nose-level", soft=True)),
     ),
     TrickDef(
+        "Vanny roll",
+        (Step("roll", 600, 150, push="high", slow=1.2, more=True, min_rate=100, where="rolled"),),
+        backwards=True,
+    ),
+    TrickDef(
         "knife edge front flip",
         (Step("roll", 90, 35), Step("pitch", 360, 70, sign="front")),
         clean=False,
@@ -331,6 +393,20 @@ TRICKS: tuple[TrickDef, ...] = (
     *_rocking("tic-toc", Step("roll", 110, 50), 1, 6, edge=Step("roll", 60, 35), gap_s=1.5),
     *_rocking("tic-toc", Step("roll", 110, 50, min_rate=130), 4, 8, gap_s=1.5),  # already rocking
     *_rocking("flippy-floppy", Step("roll", 180, 50, min_rate=230), 2, 6, gap_s=0.6),
+)
+
+
+_SAME = (
+    *("back flip", "front flip", "double back flip", "double front flip", "roll", "double roll"),
+    *("barrel roll", "corkscrew", "laser flip", "power loop", "Matty flip", "Rubix cube"),
+    *("sick flip", "wacky roll", "look back", "moonwalk", "juicy flick"),
+)
+_BACK = ("split-S", "split-S reverse", "Immelmann")
+TRICKS: tuple[TrickDef, ...] = tuple(
+    replace(trick, heading="same" if trick.name in _SAME else "back")
+    if trick.name in (*_SAME, *_BACK)
+    else trick
+    for trick in _WRITTEN
 )
 
 

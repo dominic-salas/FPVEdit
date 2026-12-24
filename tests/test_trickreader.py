@@ -211,10 +211,11 @@ def test_a_split_s_has_to_drop() -> None:
         _stroke((0, 0, 1), 178, 0.0, up_end=-0.9),
         _stroke((1, 0, 0), 175, 0.5, up_start=-0.9, push=2.0),
     ]
-    flat = np.zeros((400, 3))
+    turned = np.zeros((400, 3))  # comes out facing the way it came from
+    turned[:200, 1] = 180.0
     up = np.tile([0.0, -1.0, 0.0], (400, 1))
     ones = np.ones(400)
-    track = Track(200.0, 0.0, flat, up, ones, ones, "gyro", climb=-3.0 * ones)
+    track = Track(200.0, 0.0, turned, up, ones, ones, "gyro", climb=-3.0 * ones)
     assert [r.name for r in decode(steps, track).tricks] == ["split-S"]
     assert decode(steps, replace(track, climb=ones)).tricks == ()
 
@@ -443,10 +444,10 @@ def test_sliding_round_what_the_nose_faces_is_an_orbit() -> None:
     assert orbits(_circling(2, 2, 400, 4.3)) == []  # turning on the spot
 
 
-def test_a_quick_orbit_is_told_from_a_spin_at_the_ground() -> None:
-    assert [name for name, _, _ in orbits(_circling(40, 5, 260, 2.0))] == ["orbit"]
+def test_an_orbit_is_told_from_a_spin_at_the_ground() -> None:
+    assert [name for name, _, _ in orbits(_circling(40, 5, 420, 3.6))] == ["orbit"]
     # Nosed down as far but spinning: the circle would be under a metre wide.
-    assert orbits(_circling(25, 5, 420, 1.8)) == []
+    assert orbits(_circling(25, 5, 900, 3.6)) == []
 
 
 def test_a_banked_turn_is_not_an_orbit() -> None:

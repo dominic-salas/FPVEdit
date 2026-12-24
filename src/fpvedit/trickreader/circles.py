@@ -16,7 +16,7 @@ A figure 8 is one circle and then another the other way.
 
 A quad nosed down and spinning flies a circle too, only a tiny one: how hard the props
 pulled inwards and how fast it turned say how wide it was (`Circle.radius`), and that
-tells a quick orbit round something close from a spin at the ground.
+tells an orbit round something close from a spin at the ground.
 
 What it circled is not seen, so a steady slide round an empty middle reads the same.
 Without an accelerometer the quad is taken to have held its height.
@@ -41,17 +41,16 @@ class CircleConfig:
     least_rate: float = 20.0  # deg/s: the nose goes round at least this fast ...
     most_rate: float = 300.0  # ... and at most this: faster is a spin
     bridge_s: float = 1.5  # slowing down for this long is still the same circle
-    over: float = 0.0  # cosine from level: tipped past its side, it is flying a trick
+    over: float = -0.35  # cosine from level: tipped well past its side, it flies a trick
     level_nose: float = 0.3  # a nose nearer the vertical than this has no heading
     orbit_deg: float = 270.0
     orbit_s: float = 2.5
-    quick_deg: float = 230.0  # a quick one, round something close, may be shorter
-    quick_s: float = 1.3
     least_radius: float = 1.2  # m: rounder than this it spun on the spot
     eight_deg: float = 200.0  # each half of a figure 8 turns at least this far
     eight_gap_s: float = 2.0
     facing: float = 45.0  # deg between the nose and the way it flies, at least
     least_lean: float = 12.0  # deg: nearer level it turns on the spot
+    falls: float = 1.5  # m/s: coming down faster it is a dive
     drag: float = 0.4  # 1/s: speed a quad loses to the air, per m/s (45 deg holds 25 m/s)
 
 
@@ -66,7 +65,7 @@ class Circle:
 
 
 def _heading(track: Track, config: CircleConfig) -> tuple[FloatArray, FloatArray, FloatArray]:
-    """Per sample: how fast the nose turns about the vertical (deg/s, right positive), and
+    """Per sample: how fast the quad turns about the vertical (deg/s, right positive), and
     how much of the push goes forwards and to the right (shares of it, level parts)."""
     up = np.nan_to_num(track.up)
     along = up @ NOSE_BODY
@@ -74,9 +73,7 @@ def _heading(track: Track, config: CircleConfig) -> tuple[FloatArray, FloatArray
     reach = np.maximum(flat, config.level_nose)
     ahead = (NOSE_BODY - along[:, None] * up) / reach[:, None]
     right = np.cross(-up, ahead)
-    moved = np.cross(np.radians(track.rates), NOSE_BODY)
-    rate = np.degrees(np.einsum("ni,ni->n", moved, right)) / reach
-    return np.where(flat > config.level_nose, rate, 0.0), ahead @ UP_BODY, right @ UP_BODY
+    return -np.einsum("ni,ni->n", track.rates, up), ahead @ UP_BODY, right @ UP_BODY
 
 
 def facing_angle(forward: float, inward: float, rate: float, drag: float) -> float:
@@ -154,8 +151,8 @@ def orbits(track: Track, config: CircleConfig | None = None) -> list[tuple[str, 
             continue
         turned, seconds = abs(first.degrees), first.end - first.start
         long = turned >= config.orbit_deg and seconds >= config.orbit_s
-        quick = turned >= config.quick_deg and config.quick_s <= seconds < config.orbit_s
-        if (long or quick) and first.radius >= config.least_radius:
+        falling = track.rise(first.start, first.end) < -config.falls * seconds
+        if long and first.radius >= config.least_radius and not falling:
             found.append(("orbit", first.start, first.end))
         k += 1
     return found

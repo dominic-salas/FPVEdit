@@ -595,6 +595,7 @@ def picture_track(
         gravity=known(gravity),
         turned_gravity=known(turned),
         throttle=throttle,
+        closing=signals.approach,
         uptilt=found.uptilt,
     )
 
