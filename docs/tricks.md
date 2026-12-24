@@ -1,9 +1,20 @@
 # Tricks the app can name
 
-FPVEdit names a trick from how the camera turned, measured from the picture: the
-camera's pitch, yaw and roll rates (optical flow), the up direction where gravity was
-read (with the `ml` extra), and how fast the picture comes closer. It does not recognise
-tricks the way a person does, so the names say what the turn looked like.
+FPVEdit names a trick from how the quad turned and where it was pointing while it did. It
+follows the quad's attitude through the whole flight, cuts that into single turns, and
+looks for the row of tricks that explains the turns best (`trickreader`). Each trick is
+written down as its steps: which way it turns and how far, how hard, where the quad points
+before and after, and for some whether it loses height. The attitude comes from whatever the
+recording has:
+
+- **An action camera's gyro log**, when one sits beside the file. This is exact.
+- **The picture**, when there is no log: how the scene turns from frame to frame, and which
+  way is up from a gravity model (the `ml` extra). Without that extra, simpler rules look at
+  one turn at a time and know fewer names.
+- **Both cameras**, when the goggles and an action camera recorded the same flight. A log on
+  the camera then names the tricks in the goggles' recording too; without one, each moment is
+  read from the camera that saw it more clearly.
+- **The altitude on the goggles' screen**, where the OSD shows it.
 
 The names follow a public freestyle trick dictionary of 93 tricks. What each trick is
 was checked by a pilot against the dictionary's clips (taps are always with the bottom
@@ -44,36 +55,36 @@ on these same clips, so expect less on other footage.
 | 2 | Skating | Slides along just above the ground | not named |
 | 3 | Flips | Front and back flip in place | front flip, back flip |
 | 4 | Rolls | Roll left and right in place | roll |
-| 5 | Flat yaw spin | Full turn about the vertical, level | yaw spin (blur often leaves it "flip") |
-| 6 | Regular shove-it | Heads at an object and yaw spins a full turn over it | yaw spin (often "flip") |
+| 5 | Flat yaw spin | Full turn about the vertical, level | yaw spin |
+| 6 | Regular shove-it | Heads at an object and yaw spins a full turn over it | yaw spin |
 | 7 | Switch shove-it | The same, spinning the other way | yaw spin |
 | 8 | Dive | Drops straight down a face | not named |
-| 9 | Reverse dive | Stops over an object and drops through a hoop below, nose a little up, as if falling backwards | not named (sometimes a stray "flip") |
+| 9 | Reverse dive | Stops over an object and drops through a hoop below, nose a little up, as if falling backwards | not named |
 | 10 | Regular huck | Punches up over an object, upside down above it, finishes the roll coming down; lower than the object before and after | roll |
 | 11 | Switch huck | The same, rolling the other way | roll |
 | 12 | Stall | Rides up an object to the top of the climb and comes back down the same way, facing the same way | not named |
-| 13 | Wacky roll | Pitches up, a full roll, pitches back down | roll |
+| 13 | Wacky roll | Pitches up, a full roll, pitches back down | wacky roll, or roll |
 | 14 | Disarm roll regular | Roll with the motors cut | roll |
 | 15 | Disarm roll switch | The same the other way | roll |
 | 16 | Disarm back flip | Back flip with the motors cut | back flip |
 | 17 | Disarm front flip | Front flip with the motors cut | front flip |
-| 18 | Tornado dive | Rolls steadily while dropping | corkscrew, or tornado dive when slow and gravity sees the camera looking down |
+| 18 | Tornado dive | Rolls steadily while dropping | tornado dive (needs "up"), or roll and corkscrew when the camera is about level |
 | 19 | Power loop | Slow full loop over an object | power loop |
 | 20 | Sideways power loop | A power loop around an object on the roll stick, the top of the quad facing it all the way round | not named |
-| 21 | Split-S | Half roll then half back flip, reversing direction | roll |
-| 22 | Look back | Starts a front flip, stops upside down looking back at what it passed, then finishes the flip | front flip |
-| 23 | Flare stop | Pitches up hard to stop | not named (sometimes a combo by mistake) |
+| 21 | Split-S | Half roll then half back flip, reversing direction | split-S when it comes out lower, else roll |
+| 22 | Look back | Starts a front flip, stops upside down looking back at what it passed, then finishes the flip | look back, or front flip |
+| 23 | Flare stop | Pitches up hard to stop | not named |
 | 24 | Perch | Lands on top of something | perch (with a gyro log) |
 | 25 | Disarm perch | Perch with the motors cut | not named |
 | 26 | Gap | Flies through a small opening | roll when it rolls through |
 | 27 | Rail slide | Touches a rail and slides along it | not named |
 | 28 | Nose up wall tap | Rises and pitches up to slow down, taps the wall gently with the bottom of the quad | not named |
-| 29 | Nose down wall tap | Slows, turns its back to the wall nose down, taps it gently with the bottom of the quad | not named ("flip") |
+| 29 | Nose down wall tap | Slows, turns its back to the wall nose down, taps it gently with the bottom of the quad | not named (a roll in it is named roll) |
 | 30 | Regular wall tap | Turns a little towards a wall it flies along and taps it with the bottom of the quad | not named |
 | 31 | Switch wall tap | The same, mirrored | not named |
 | 32 | Inverted ceiling tap | Half flips upside down so the bottom of the quad taps a ceiling, then levels out | back flip |
-| 33 | Flip ceiling tap | Back flip whose top, upside down, taps a ceiling with the bottom of the quad | back flip (often double back flip) |
-| 34 | Roll ceiling tap | Roll whose middle, upside down, taps a ceiling with the bottom of the quad | roll (often a combo) |
+| 33 | Flip ceiling tap | Back flip whose top, upside down, taps a ceiling with the bottom of the quad | back flip |
+| 34 | Roll ceiling tap | Roll whose middle, upside down, taps a ceiling with the bottom of the quad | roll |
 | 35 | Bonk | A deliberate wall tap, much like a nose up wall tap | not named |
 | 36 | Wall ride regular | Flies along a wall on its side | not named |
 | 37 | Wall ride switch | The same the other way | not named |
@@ -81,11 +92,11 @@ on these same clips, so expect less on other footage.
 | 39 | Switch fakie wall ride | The same the other way | not named |
 | 40 | Wall ride rewind | Rides a wall, then goes back along about the same path facing the same way, like a rewound video | not named |
 | 41 | Skimming | Flies low over water or grass | not named |
-| 42 | Flippy-floppy | Quick half rolls back and forth | flip, roll |
+| 42 | Flippy-floppy | Quick half rolls back and forth | flippy-floppy, or its rolls and flips |
 | 43 | Tic-toc | Rocks side to side and really moves across: left, then right of the tree | tic-toc |
-| 44 | Rewind | Goes back the way it came still facing the same way, like a rewound video | roll |
-| 45 | Regular sideways rewind | Half a U-turn, then flicks back the way it came facing the same way, ending near the start | flip |
-| 46 | Switch sideways rewind | The same the other way | flip |
+| 44 | Rewind | Goes back the way it came still facing the same way, like a rewound video | not named |
+| 45 | Regular sideways rewind | Half a U-turn, then flicks back the way it came facing the same way, ending near the start | not named |
+| 46 | Switch sideways rewind | The same the other way | not named |
 | 47 | Cali slide | A disarmed skid with the quad facing sideways | not named |
 | 48 | Skidding | Disarms and slides along the ground | not named |
 | 49 | Prop skid | A skid that stays armed, pitching forward to push along | not named |
@@ -95,92 +106,78 @@ on these same clips, so expect less on other footage.
 | 53 | Knife edge | Flies on its side | not named |
 | 54 | Butter knife | A knife edge with the nose looking up | not named |
 | 55 | Knife edge roll | A roll timed so the quad is on its side as it passes through a narrow gap | roll |
-| 56 | Knife edge front flip | Knife edge through a gap, then a 360 pitch forward | front flip (often "flip") |
-| 57 | Knife edge back flip | Knife edge through a gap, then a 360 pitch backwards | back flip |
-| 58 | Regular orbit | Circles a pole or tree that stays in the middle | orbit (with a gyro log) |
-| 59 | Switch orbit | The same the other way | orbit (with a gyro log) |
-| 60 | Matty flip | A front power loop: over the object, pitching forward to reverse back through it | front flip |
-| 61 | Vanny roll | A half yaw to face backwards, then a reverse corkscrew | double roll |
-| 62 | Juicy flick | Flicks over an object on pitch until upside down looking back, then a half roll and a half yaw to face forwards | roll, laser flip |
-| 63 | Throw back | Climbs nose a little up and throttles to head backwards while levelling out; not a flip | front flip |
-| 64 | Immelmann | Half loop up then half roll level | not named |
-| 65 | Moonwalk | Back flip that stops upside down travelling backwards a while, then finishes: a stretched power loop | back flip |
-| 66 | Split-S reverse | Rolls upside down at a hoop, then pitches forward upright with throttle to carry on through it backwards, same height | laser flip |
+| 56 | Knife edge front flip | Knife edge through a gap, then a 360 pitch forward | knife edge front flip, or front flip |
+| 57 | Knife edge back flip | Knife edge through a gap, then a 360 pitch backwards | knife edge back flip, or back flip |
+| 58 | Regular orbit | Circles a pole or tree that stays in the middle | orbit |
+| 59 | Switch orbit | The same the other way | orbit |
+| 60 | Matty flip | A front power loop: over the object, pitching forward to reverse back through it | Matty flip, or front flip |
+| 61 | Vanny roll | A half yaw to face backwards, then a reverse corkscrew | Vanny roll |
+| 62 | Juicy flick | Flicks over an object on pitch until upside down looking back, then a half roll and a half yaw to face forwards | juicy flick, or laser flip when it runs together |
+| 63 | Throw back | Climbs nose a little up and throttles to head backwards while levelling out; not a flip | not named |
+| 64 | Immelmann | Half loop up then half roll level | Immelmann, or roll |
+| 65 | Moonwalk | Back flip that stops upside down travelling backwards a while, then finishes: a stretched power loop | moonwalk |
+| 66 | Split-S reverse | Rolls upside down at a hoop, then pitches forward upright with throttle to carry on through it backwards, same height | split-S reverse |
 | 67 | Reverse power loop | A power loop played backwards: backwards through the hoop, back over it, and backwards through again | not named |
-| 68 | Barrel roll | One turn of a corkscrew: a roll around a line | not named |
+| 68 | Barrel roll | One turn of a corkscrew: a roll around a line | barrel roll |
 | 69 | Corkscrew | Several barrel rolls with throttle, so the rolls are big | corkscrew |
-| 70 | Regular rodeo flip | On one forward arc: pitch up 180, yaw 90 left, 360 spin, yaw 90 left, pitch up 180 | rodeo flip with gravity, else laser flip |
-| 71 | Switch rodeo flip | The same, mirrored | rodeo flip with gravity, else laser flip |
-| 72 | Sick flip | Flips upside down, rolls upright and on round to upside down again, then finishes the flip | laser flip, flip |
-| 73 | Rubix cube | Flips upside down, a full roll there, then finishes the flip | laser flip (measures the same) |
-| 74 | Regular hurricane flip | Two rolls over an object, the second with a full yaw spin at the same time | laser flip (its turns run together) |
-| 75 | Switch hurricane flip | The same the other way | laser flip (its turns run together) |
-| 76 | Makita flip regular | Rolls onto its side (perpendicular to the ground), yaw spins there, rolls back | makita flip only with gravity |
-| 77 | Inward makita flip | The same spun the other way | makita flip only with gravity |
+| 70 | Regular rodeo flip | On one forward arc: pitch up 180, yaw 90 left, 360 spin, yaw 90 left, pitch up 180 | rodeo flip |
+| 71 | Switch rodeo flip | The same, mirrored | rodeo flip |
+| 72 | Sick flip | Flips upside down, rolls upright and on round to upside down again, then finishes the flip | sick flip |
+| 73 | Rubix cube | Flips upside down, a full roll there, then finishes the flip | Rubix cube |
+| 74 | Regular hurricane flip | Two rolls over an object, the second with a full yaw spin at the same time | hurricane flip, or a laser flip and a yaw spin |
+| 75 | Switch hurricane flip | The same the other way | hurricane flip, or a laser flip and a yaw spin |
+| 76 | Makita flip regular | Rolls onto its side (perpendicular to the ground), yaw spins there, rolls back | makita flip |
+| 77 | Inward makita flip | The same spun the other way | makita flip |
 | 78 | Laser flip | A rubix cube done fast, so the flip and roll run together | laser flip |
-| 79 | Switch laser flip | The same the other way | laser flip or flip |
-| 80 | Double flip Matty | A front flip over the object, then a stretched second flip reversing back through it | double front flip |
-| 81 | Roll Matty flip | A roll over the object, then a stretched flip reversing back through it | laser flip |
+| 79 | Switch laser flip | The same the other way | laser flip, or corkscrew when its turns come apart |
+| 80 | Double flip Matty | A front flip over the object, then a stretched second flip reversing back through it | double flip Matty, or front flip |
+| 81 | Roll Matty flip | A roll over the object, then a stretched flip reversing back through it | roll Matty flip, or a roll and a front flip |
 | 82 | Regular inverted yaw spin | Upside down, spins about the vertical | inverted yaw spin |
 | 83 | Switch inverted yaw spin | The same the other way | inverted yaw spin |
-| 84 | Inverted yaw tic-toc | Upside down, rocks back and forth in yaw | back flip, rodeo flip |
+| 84 | Inverted yaw tic-toc | Upside down, rocks back and forth in yaw | not named |
 | 85 | Double flip inverted yaw spin | Two flips then an inverted yaw spin | inverted yaw spin |
-| 86 | Trippy spin | A reverse orbit: circles a tree with the top of the quad facing it | trippy spin (with gravity) |
-| 87 | Trippy spin direction change | A reverse orbit that turns round and goes the other way | trippy spin (with gravity) |
-| 88 | Trippy spin front flip | A front flip thrown into a reverse orbit | trippy spin (with gravity) |
-| 89 | Trippy spin back flip | A back flip thrown into a reverse orbit | trippy spin (with gravity), back flip |
-| 90 | Trippy spin regular roll | A full roll thrown into a reverse orbit | trippy spin (with gravity) |
-| 91 | Trippy spin switch roll | The same rolling the other way | trippy spin (with gravity) |
-| 92 | Trippy spin figure 8 | A reverse orbit flown as a figure 8 round two trees | trippy spin (with gravity) |
+| 86 | Trippy spin | A reverse orbit: circles a tree with the top of the quad facing it | trippy spin |
+| 87 | Trippy spin direction change | A reverse orbit that turns round and goes the other way | trippy spin |
+| 88 | Trippy spin front flip | A front flip thrown into a reverse orbit | trippy spin, front flip |
+| 89 | Trippy spin back flip | A back flip thrown into a reverse orbit | trippy spin, back flip |
+| 90 | Trippy spin regular roll | A full roll thrown into a reverse orbit | trippy spin, roll |
+| 91 | Trippy spin switch roll | The same rolling the other way | trippy spin, roll |
+| 92 | Trippy spin figure 8 | A reverse orbit flown as a figure 8 round two trees | trippy spin |
 | 93 | Trippy spin hurricane flip | Dropped: not a real dictionary trick, by a pilot's call | not named |
 
-## With an action camera's gyro log
-
-A log beside the recording is read by `trickreader`: the quad's attitude, and from the
-accelerometer its throttle and its height over a few seconds. On top of the names above:
+## Tricks that need more than turns
 
 - **Yaw spin looking at the ground.** Flown mostly on the roll stick, but the quad turns
-  about the vertical and never goes over, so it is a yaw spin and not a roll. A slow steady
-  one is a tornado dive.
+  about the vertical and never goes upside down, so it is a yaw spin and not a roll.
+- **Tornado dive.** Rolls while it faces the ground and comes down. Where the height is known
+  it has to drop.
 - **Split-S.** The half roll and half flip must also lose height. Where the quad went counts
   for more than its degrees: a half roll that stops on its side and a short pull still make
-  one.
+  one. A half roll alone does not.
 - **Orbit.** The nose goes round at least 270 degrees one way, without a trick in it, while
-  the quad slides sideways with its nose towards the middle. The log shows the slide from how
-  the quad leans: a banked turn leans into the turn, an orbit towards the nose. An orbit one
-  way and then the other is a figure 8. What it circled is not seen, so sliding round an
-  empty middle reads the same, and regular and switch orbits are not told apart.
-- **Perch.** The quad sits dead still in the middle of a flight after a soft touchdown. A
-  landing with a new take-off soon after reads the same.
-- **Huck.** The log cannot see the object, so a huck is a roll.
+  the quad slides sideways with its nose towards the middle. A log shows the slide from how
+  the quad leans: a banked turn leans into the turn, an orbit towards the nose. The picture
+  shows it from what stays in the middle while the rest goes by. An orbit one way and then the
+  other is a figure 8. Regular and switch orbits are not told apart.
+- **Moonwalk.** A back flip that stays upside down a while, flying backwards, then finishes.
+- **Perch** (with a log). The quad sits dead still in the middle of a flight after a soft
+  touchdown. A landing with a new take-off soon after reads the same.
+- **Huck.** Nothing here sees the object, so a huck is a roll.
 
 ## What the camera cannot tell apart
 
-- **Position tricks.** Wall rides, taps, perches, skids, gaps, knife edges and orbits are
-  about where the quad is, not how it turns. The turn signals cannot see the wall or the
-  pole, so these stay unnamed. On the picture alone an orbit looks like a long, slow yaw
-  turn, which ordinary flying around a corner also does.
-- **Combos over several turns.** A flip and a roll in one turn is a laser flip. A slow
-  rubix cube (half flip, a roll, half flip) and a hurricane flip (a roll, then a roll with
-  a yaw spin) are made of several turns, so the app names their parts or calls the whole
-  a laser flip when the turns run together. A rodeo flip (pitch, roll and yaw at once)
-  needs gravity to separate the three axes.
-- **Roll against yaw.** Rolls and yaw spins differ mainly by how the up-tilted camera
-  mixes them.
-- **Makita flip.** A makita flip is a yaw spin flown with the quad on its side. The turn
-  alone looks like any yaw spin; only gravity read just before it, carried through the
-  turn, shows the quad was on its side. So a makita flip is named only with the gravity
-  model (the `ml` extra), and only when the quad yawed at least 270 degrees while its yaw
-  axis was more than 45 degrees from vertical. With an action camera's gyro log the
-  turn itself is exact and gravity is read only before yaw turns.
-- **Blur.** A fast yaw spin smears the picture, so the app often cannot follow it and
-  leaves a plain "flip". FlowFlight's score then names it after its strongest measured
-  axis (back or front flip, roll or yaw spin), so it never shows a bare "flip" and a
-  blurred back flip counts as the same trick as a clear one.
+- **Position tricks.** Wall rides, taps, skids, gaps and knife edges are about where the quad
+  is, not how it turns. Nothing here sees the wall or the gap, so these stay unnamed.
+- **Runs of turns.** A Rubix cube, a sick flip and a laser flip turn the same amount; the
+  pauses tell them apart, so one flown half fast can take another's name.
+- **A slow turn at the ground.** A yaw spin, a tornado dive, an orbit and a roll can all be
+  about one turn with the camera 45 degrees down. A few degrees decide the name, and without a
+  gyro log the picture is not that exact.
+- **Blur.** A fast turn at night smears the picture, and it then reads short or not at all.
 - **Lens width.** Turn angles are measured through an assumed lens width. A much wider
   lens than the default reads every turn larger, a narrower one smaller.
-- **Trippy spin or tornado dive.** Without the gravity model (the `ml` extra) both are
-  called a trippy spin.
+- **Trippy spin or tornado dive.** Both need to know which way is up. Without a gyro log or
+  the gravity model neither is named.
 
 ## Combos and replays
 

@@ -120,6 +120,12 @@ picture||2026-12-01 2:20.06
 picture||2026-11-30 0:51.99
 -0.15 1.47s 60/109/232 up .7>.5>.6 low .1 el 79 look -24 pk 373 sp -265
 +1.31 1.62s 14/83/112 up .6>.5>.6 low .4 el 81 look -20 pk 184 sp -135
+picture|yaw spin|2026-11-30 1:57.55, slow, seen by both cameras
+-1.05 2.92s 0/80/400 up .7>.4>.5 low -.02 el 72 look -26 pk 368 sp -392
+picture|back flip|2026-12-02 0:38.39, after a turn that does not come all the way round
+-0.22 0.85s 0/-275/0 up nan>nan>1 low nan el nan look nan pk 630 sp nan
++0.63 0.13s 45/-24/-14 up 1>.9>.5 low .5 el 20 look 10 pk 500 sp 0
++0.77 0.53s 266/0/0 up .5>.4>.9 low -.9 el 9 look 0 pk 1025 sp 0
 picture||2026-11-30 2:12.32, a dive after a half roll, still nose down after it
 -0.52 0.70s -64/-35/-60 up 1.0>1.0>.4 low .4 el 30 look 23 pk 347 sp 57
 +0.18 0.53s -4/23/-145 up .4>-.5>-.6 low -.6 el 58 look -72 pk 466 sp 129

@@ -44,7 +44,7 @@ from fpvedit.picture import Area
 FloatArray = NDArray[np.float64]
 Strip = NDArray[np.float32]
 
-VERSION = 3  # bump when the readings change (it names their cache)
+VERSION = 4  # bump when the readings change (it names their cache)
 FPS = 12.0  # throttle samples per second
 WIDTH, HEIGHT = 960, 720  # a 4:3 picture is read at this size (analog OSD: 32 px a character)
 SAMPLES = 150  # frames sampled to find the OSD elements
@@ -329,10 +329,10 @@ def _regular(rollovers: NDArray[np.int64]) -> list[int]:
 
 
 def learn_digits(timer: _Timer) -> tuple[float, NDArray[np.float32]] | None:
-    """Templates for 0-9 from a running timer, and how well they read it (0-2). The tens
-    digit rolling over means the last digit is 0, so that numbering stands unless another
-    fits clearly better (a short flight, with tens digits 0-2 only, cannot tell the
-    numberings apart by itself)."""
+    """Templates for 0-9 from a running timer, and how well they read it (0-3); None for
+    something that does not count the seconds. The tens digit rolling over means the last
+    digit is 0, so that numbering stands unless another fits clearly better (a short
+    flight, with tens digits 0-2 only, cannot tell the numberings apart by itself)."""
     regular = _regular(timer.rollovers)
     if not regular:
         return None
@@ -345,6 +345,12 @@ def learn_digits(timer: _Timer) -> tuple[float, NDArray[np.float32]] | None:
     if counts.min() == 0:
         return None
     by_phase /= counts[:, None, None]
+    # A clock's last digit is another one every second, and the same one every ten.
+    last = _norm(timer.last).reshape(len(timer.last), -1)
+    likest = (last @ _norm(by_phase).reshape(10, -1).T).argmax(axis=1)
+    counting = float((likest == (np.arange(len(last)) - r0) % 10).mean())
+    if counting < 0.5:
+        return None
     best: tuple[float, NDArray[np.float32]] | None = None
     tens = _norm(timer.tens).reshape(len(timer.tens), -1)
     rolled = np.isin(np.arange(1, len(timer.tens)), timer.rollovers)
@@ -353,6 +359,7 @@ def learn_digits(timer: _Timer) -> tuple[float, NDArray[np.float32]] | None:
         read = (tens @ _norm(temps).reshape(10, -1).T).argmax(axis=1)
         steps = np.diff(read)
         fit = float(np.where(rolled, steps % 6 == 1, steps == 0).mean() + (read <= 5).mean())
+        fit += counting
         if best is None or fit > best[0] + NUMBERING_MARGIN:
             best = (fit, temps)
     return best
@@ -422,10 +429,11 @@ class Digits:
 def digits_of(
     elements: list[Box], strips: dict[Box, NDArray[np.float32]], fps: int, m: Metrics
 ) -> Digits | None:
-    """The digits learned from the running timer; None without one."""
+    """The digits learned from the running timer (four digits and a colon, often with an icon
+    or a short word before them); None without one."""
     best: tuple[float, Digits] | None = None
     for box in elements:
-        if characters(box[2], m) not in (5, 6):
+        if not 5 <= characters(box[2], m) <= 8:
             continue
         timer = _timer(strips[box], fps, m)
         if timer is None or len(_regular(timer.rollovers)) < 2:

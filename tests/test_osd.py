@@ -235,6 +235,19 @@ def test_the_altitude_is_found_among_the_other_numbers_and_read(pitch: int, blin
     assert np.mean(np.abs(values[seen] - truth[seen]) < 0.06) >= 0.98
 
 
+def test_the_digits_come_from_the_clock_and_not_from_a_picture() -> None:
+    # Two of a pilot's flights: an icon before the clock, and a picture of a clock's width.
+    clip = HdClip(fps=int(FPS), altitude=True, icons=True)
+    frames = list(clip.frames())
+    read = osd.read_frames(frames, *osd.plan(frames[:: len(frames) // 150]))
+    assert read.altitude is not None
+    values = read.altitude.values
+    truth = np.array([clip.altitude_at(i / FPS) for i in range(len(values))])
+    seen = np.isfinite(values)
+    assert seen.mean() >= 0.75
+    assert np.mean(np.abs(values[seen] - truth[seen]) < 0.06) >= 0.98
+
+
 def test_other_numbers_are_not_taken_for_an_altitude() -> None:
     clip = HdClip(fps=int(FPS))  # a pack voltage with one decimal, and no altitude
     frames = list(clip.frames())

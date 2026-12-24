@@ -138,8 +138,10 @@ class HdClip:
         goggle: tuple[str, ...] = (),
         altitude: bool = False,
         blinks: bool = False,
+        icons: bool = False,
         seed: int = 0,
     ) -> None:
+        self.icons = icons  # one before each clock, and the pilot's own picture, top right
         self.altitude, self.blinks = altitude, blinks  # "A12.3m", under the cell's voltage
         self.width, self.height, self.fps = width, height, fps
         self.goggle = goggle  # the goggles' own status text: on every screen, always
@@ -157,6 +159,8 @@ class HdClip:
             rng.normal(0, 1, (height, 3 * width)).astype(np.float32), (0, 0), 6
         )
         texture = noise[:, width : 2 * width] / noise.std() * 32 + 100
+        dots = rng.random((8, 16)) > 0.5
+        self._picture = np.kron(dots, np.ones((8, 8))).astype(np.uint8) * 255
         self._scenery = np.tile(np.clip(texture, 30, 160), (1, 2)).astype(np.uint8)
 
     @property
@@ -202,7 +206,12 @@ class HdClip:
         else:
             flown = min(max(t - self.armed_from, 0.0), self.disarm - self.armed_from)
             grid.draw(frame, f"{self.throttle_at(t):3d}", 47, 14, right=True)
-            grid.draw(frame, f"{int(flown) // 60:02d}:{int(flown) % 60:02d}", 47, 16, right=True)
+            clock = f"{int(flown) // 60:02d}:{int(flown) % 60:02d}"
+            grid.draw(frame, "ON" + clock if self.icons else clock, 47, 16, right=True)
+            if self.icons:
+                frame[60 : 60 + len(self._picture), -200 : self._picture.shape[1] - 200] = (
+                    self._picture
+                )
             grid.draw(frame, "16.8V", 1, 17)
             grid.draw(frame, "RSSI 99", 1, 1)
             grid.draw(frame, "LQ 100", COLUMNS - 1, 0, right=True)

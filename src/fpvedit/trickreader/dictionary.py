@@ -79,6 +79,8 @@ class TrickDef:
     gap_s: float = 0.4  # longest gap between turns inside the trick, pauses aside
     drops: bool = False  # ends lower than it started (when the height is known)
     height_known: bool = False  # ... and it must be
+    # ... by the altitude on screen: a gyro log's own guess at it errs with the nose down.
+    height_read: bool = False
     # Which way the quad flies out: "same" as it came, or "back" (when up is known). It
     # tells a roll from a half roll and a pull, however the turns between were read. "any" is
     # neither; left empty, the trick's name says (see TRICKS).
@@ -228,7 +230,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
     # Without gravity, slow yaw may be an orbit or a carve: only a quick one is a spin.
     TrickDef(
         "yaw spin",
-        (Step("yaw", 360, 80, where="unseen", min_rate=250, more=True),),
+        (Step("yaw", 360, 65, where="unseen", min_rate=250, more=True, exact=True),),
     ),
     # Looking down at the ground, a spin is mostly roll stick. A steady slow one is a tornado
     # dive (a pilot's six peaked at 276-360 deg/s) unless it never tipped past its side;
@@ -249,7 +251,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
         ),
     ),
     TrickDef(
-        "yaw spin", (Step("spin", 360, 60, where="upright", min_rate=140, more=True, exact=True),)
+        "yaw spin", (Step("spin", 360, 60, where="upright", min_rate=135, more=True, exact=True),)
     ),
     # A roll with yaw in it, the camera's horizon going right round.
     TrickDef(
@@ -289,6 +291,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
         ),
         clean=False,
         drops=True,
+        height_read=True,
     ),
     # Going on for longer, it is an orbit unless it is seen to lose height or spins fast.
     TrickDef(
@@ -303,6 +306,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
         (Step("lens", 720, 120, exact=True, more=True, where="nose-down", min_rate=250),),
         clean=False,
         drops=True,
+        height_read=True,
     ),
     TrickDef(  # diving at the ground, it may spin as fast as it likes
         "tornado dive",

@@ -98,6 +98,9 @@ class DecodeConfig:
     # pilot named on 2026-12-08 read 0.74-0.96, his rolls 0.2 and less.
     spin_share: float = 0.65
     rolled_share: float = 0.4  # ... and a single roll seen as one is under this
+    # A spin that is to stay upright may still tip this far past its side (sine) when it turns
+    # slower than this (deg/s): any faster, and it is a tornado dive.
+    upright_slow: tuple[float, float] = (-0.2, 165.0)
     spin_upright: float = -0.2  # a spin more upside down than this is an inverted one
     inverted: float = -0.3  # cosine from level: a turn flown upside down is under this
     rolled_low: float = -0.3  # a roll about the lens must at least get this far over
@@ -329,7 +332,9 @@ def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     if step.where == "unseen":
         return not math.isfinite(group.elevation)
     if step.where == "upright":
-        return group.up_low >= 0.0 and not group.look >= config.look_up_deg
+        low, slower = config.upright_slow
+        low = low if group.mean_rate < slower else 0.0
+        return group.up_low >= low and not group.look >= config.look_up_deg
     if step.where == "straight down":
         return group.look <= config.straight_down_deg
     if step.where == "rolled":
@@ -666,7 +671,9 @@ def _heads(trick: TrickDef, change: float, config: DecodeConfig) -> bool:
 def _dropped(
     trick: TrickDef, track: Track | None, first: Stroke, last: Stroke, config: DecodeConfig
 ) -> bool:
-    rise = math.nan if track is None else track.rise(first.start, last.end)
+    if track is None or (trick.height_read and track.source == "gyro"):
+        return not trick.height_known
+    rise = track.rise(first.start, last.end)
     return rise <= -config.drop_m if math.isfinite(rise) else not trick.height_known
 
 
