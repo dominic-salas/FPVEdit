@@ -1117,6 +1117,13 @@ def test_the_shot_panel_is_no_wider_than_its_place(
         ("the image model could not run: C:\\Users\\me\\x.pt is missing", ""),
         ("the tricks' turns could not be measured: ffmpeg a failed (exit code 1):\nx", ""),
         ("rendering failed (exit code 1):\nC:\\x\\y.mp4: No space left on device", ""),
+        (
+            "a.ts: decoder reported problems (damaged or truncated recording?): [h264 @ 0x1] "
+            "error while decoding MB 3 4",
+            "a.ts: parts of it are damaged",
+        ),
+        ("a.ts: C:\\x\\y.bin failed (exit code 3)", "a.ts: something did not work"),
+        ("ffmpeg C:\\x\\a.mp4 failed (exit code 3)", "Something did not work"),
     ],
 )
 def test_a_reason_is_one_plain_sentence(note: str, said: str) -> None:
@@ -1150,6 +1157,7 @@ def test_an_unreadable_recording_is_explained_plainly_and_logged(
 
     caplog.set_level("INFO", logger="fpvedit")
     monkeypatch.setattr("fpvedit.scenery.available", lambda: False)
+    monkeypatch.setattr("fpvedit.attitude.available", lambda: False)
     bad = tmp_path / "Copy of 0021.mp4"
     bad.write_bytes(b"not a video")
     window = make_window()
@@ -1268,3 +1276,307 @@ def test_settings_shared_with_export_are_called_defaults(make_window: Callable[.
     window = make_window()
     settings = _texts(SettingsDialog(window._settings, None, window))
     assert "Default video encoding" in settings and "Default folder for montages" in settings
+
+
+# ----- found when the whole change was reviewed -----
+
+
+def test_adding_flights_does_not_leave_an_empty_review_behind(
+    make_window: Callable[..., Any], plan: MontagePlan, tmp_path: Path
+) -> None:
+    window = reviewing(make_window(), plan)
+    extra = tmp_path / "extra.mp4"
+    extra.write_bytes(b"x")
+    window._open_pilot()
+    window._add_flights([extra])
+    assert window._pages.currentIndex() == window.PILOT
+    window._open_edit()
+    assert window._pages.currentIndex() == window.CLIPS
+
+
+def test_done_leads_back_to_the_clips_when_the_montage_is_gone(
+    make_window: Callable[..., Any], plan: MontagePlan, tmp_path: Path
+) -> None:
+    window = reviewing(make_window(), plan)
+    window._rendered((tmp_path / "out.mp4", 10.0, 1.0, "the CPU"))
+    assert "Back to review" in window._done_back.text()
+    extra = tmp_path / "extra.mp4"
+    extra.write_bytes(b"x")
+    window.add_paths([extra])
+    window._go_to_step(3)
+    assert window._pages.currentIndex() == window.DONE
+    assert "Back to clips" in window._done_back.text()
+    window._done_back.click()
+    assert window._pages.currentIndex() == window.CLIPS
+
+
+@pytest.mark.parametrize("error", [OSError("gone"), "sqlite"])
+def test_flowflight_names_a_flight_whose_score_was_not_saved(
+    make_window: Callable[..., Any],
+    plan: MontagePlan,
+    monkeypatch: pytest.MonkeyPatch,
+    error: OSError | str,
+) -> None:
+    import sqlite3
+
+    window = make_window()
+    window._open_pilot()
+    window._add_flights([info.path for info in plan.infos])
+    wait(lambda: len(window._infos) == 2)
+    _analysed(window, plan, 0)
+    raised = sqlite3.OperationalError("locked") if isinstance(error, str) else error
+
+    def fail(*_: object, **__: object) -> int:
+        raise raised
+
+    monkeypatch.setattr(window._history, "record", fail)
+    _analysed(window, plan, 1)
+    text = window._pilot._status.text()
+    assert text.startswith(f"Could not save the score of {plan.infos[1].path.name}.")
+    assert "Already scored" not in text
+
+
+def test_a_trick_example_plays_only_while_it_is_seen(
+    make_window: Callable[..., Any], plan: MontagePlan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from fpvedit.media import MediaInfo
+
+    window = make_window()
+    save_flights(window, 2)
+    info: MediaInfo = plan.infos[0]
+    tricks = window._pilot._tricks
+    monkeypatch.setattr(tricks, "_info", lambda _flight: info)
+    played: list[bool] = []
+    monkeypatch.setattr(tricks._player, "play", lambda *_, **__: played.append(True))
+    window.show()
+    window._open_pilot()
+    window._pilot._toggle_tricks()
+    row = next(i for i, (_, seen) in enumerate(tricks._rows) if seen is not None)
+    tricks._list.setCurrentRow(row)
+    QApplication.processEvents()
+    assert played
+    window._show_page(window.CLIPS)
+    played.clear()
+    window._pilot.refresh()  # a flight was scored meanwhile
+    assert not played
+    window._show_page(window.PILOT)
+    assert played
+
+
+def test_dragging_two_clips_asks_once(
+    make_window: Callable[..., Any], plan: MontagePlan, tmp_path: Path, asked: Asked
+) -> None:
+    from PySide6.QtCore import QModelIndex
+    from PySide6.QtWidgets import QApplication
+
+    window = make_window()
+    extra = tmp_path / "extra.mp4"
+    extra.write_bytes(b"x")
+    window.add_paths([extra])
+    reviewing(window, plan)
+    window._shots.remove(0)
+    order = window.clip_paths()
+
+    def drag_two() -> None:  # Qt moves the rows one by one
+        model = window._clips.model()
+        assert model.moveRow(QModelIndex(), 0, QModelIndex(), 3)
+        assert model.moveRow(QModelIndex(), 0, QModelIndex(), 3)
+        for _ in range(3):
+            QApplication.processEvents()
+
+    drag_two()
+    assert asked.times == 1 and window.clip_paths() == order
+    asked.keep = False
+    drag_two()
+    assert asked.times == 2 and window._current_shots() == ()
+
+
+@pytest.mark.parametrize(
+    ("words", "said"),
+    [
+        ("No space left on device", "disk is full"),
+        ("Permission denied", "Access to a file was refused"),
+    ],
+)
+def test_a_failed_export_says_what_the_pilot_can_fix(
+    make_window: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, words: str, said: str
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: shown.append(args[2]))
+    make_window()._failed(f"rendering failed (exit code 1):\nC:\\x\\y.mp4: {words}")
+    assert said in shown[0] and "exit code" not in shown[0] and ":\\" not in shown[0]
+
+
+def test_a_flight_added_again_from_its_new_place_updates_its_card(
+    make_window: Callable[..., Any], plan: MontagePlan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = make_window()
+    window._open_pilot()
+    window._add_flights([plan.infos[0].path])
+    wait(lambda: window._infos)
+    _analysed(window, plan, 0)
+    refreshed: list[bool] = []
+    monkeypatch.setattr(window._pilot, "refresh", lambda: refreshed.append(True))
+    window._add_flights([plan.infos[0].path])
+    assert window._pilot._status.text() == "Already scored." and refreshed
+
+
+def test_a_flight_read_the_second_time_is_no_longer_called_unreadable() -> None:
+    from fpvedit.app.model import FlightImport
+
+    a, b = Path("a.ts"), Path("b.ts")
+    flights = FlightImport(1)
+    flights.add([a, b])
+    flights.waiting.remove(a)
+    flights.unreadable.append(a.name)
+    flights.add([a])
+    assert "Could not read" not in flights.text()
+
+
+def test_label_tricks_names_the_folder_it_searched(
+    make_window: Callable[..., Any], plan: MontagePlan, tmp_path: Path
+) -> None:
+    import shutil
+
+    flights = tmp_path / "All flights"
+    for number, day in enumerate(("2026-11-29", "2026-12-03")):
+        folder = flights / f"{day} imported"
+        folder.mkdir(parents=True)
+        shutil.copy(plan.infos[number].path, folder)
+    window = make_window()
+    window._settings.clip_folder = folder
+    window.open_labeling()
+    assert window._label._added.text() == "Added the 2 newest recordings in All flights."
+
+
+def test_the_last_line_removed_says_how_to_bring_it_back(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = reviewing(make_window(), plan)
+    window._choose_mode(True)
+    review = window._review
+    for _ in range(len(window._current_shots())):
+        review._selected = 0
+        review.remove_selected()
+    assert review._message.text() == "Line removed. Ctrl+Z brings it back."
+
+
+def test_a_wrong_drop_on_review_stays_there_and_says_so(
+    make_window: Callable[..., Any], plan: MontagePlan, tmp_path: Path
+) -> None:
+    window = reviewing(make_window(), plan)
+    song = tmp_path / "song.mp3"
+    song.write_bytes(b"x")
+    _drop(window, song)
+    assert window._pages.currentIndex() == window.REVIEW
+    assert "No recordings" in window._review._message.text()
+
+
+def test_an_empty_montage_is_not_called_silent() -> None:
+    from fpvedit.app.review import describe_music
+
+    assert describe_music([], 0.0, False) == "No music."
+
+
+def test_a_varying_frame_rate_says_what_to_do() -> None:
+    from fpvedit.app.plain import plain
+
+    note = "a.ts has a variable frame rate and was left out; convert it first"
+    assert "convert it to a constant frame rate" in plain(note)
+
+
+def test_closing_as_the_work_ends_still_closes_everything(
+    make_window: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QMessageBox
+
+    class Ending:
+        """Work that has ended by the time the window has handled its events."""
+
+        waited = False
+
+        def cancel(self) -> None:
+            QTimer.singleShot(0, window._task_finished)
+
+        def wait(self) -> None:
+            self.waited = True
+
+        def deleteLater(self) -> None:
+            pass
+
+    yes = QMessageBox.StandardButton.Yes
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: yes)
+    window = make_window()
+    window._task = task = Ending()
+    assert _closes(window)
+    assert task.waited
+
+
+@pytest.mark.parametrize("chooser", ["add", "finder"])
+def test_cancel_closes_the_chooser_of_an_empty_montage(
+    make_window: Callable[..., Any], plan: MontagePlan, chooser: str
+) -> None:
+    window = reviewing(make_window(), plan)
+    review = window._review
+    for _ in range(len(plan.shots)):
+        review._selected = 0
+        review.remove_selected()
+    before = review._side.currentIndex()
+    if chooser == "add":
+        review._open_chooser("add")
+    else:
+        review._open_finder()
+    assert review._side.currentIndex() != before
+    review._close_chooser()
+    assert review._side.currentIndex() == before
+    assert not review._video.playing
+
+
+def test_forward_is_forgotten_once_the_clips_change(
+    make_window: Callable[..., Any],
+    plan: MontagePlan,
+    pick_folder: Callable[[Path | str], Folder],
+) -> None:
+    window = make_window()
+    window.add_paths([info.path for info in plan.infos])
+    folder = pick_folder("")
+    window._open_rating()
+    window._go_back()
+    assert window._pages.currentIndex() == window.CLIPS
+    window._clips.selectAll()
+    window._remove_clips()
+    window._go_forward()
+    assert folder.times == 0 and window._pages.currentIndex() == window.CLIPS
+
+
+def test_a_tooltip_shows_the_name_as_it_is() -> None:
+    from PySide6.QtGui import QTextDocument
+    from PySide6.QtWidgets import QApplication
+
+    from fpvedit.app.widgets import Caption
+
+    _ = QApplication.instance() or QApplication([])
+    caption = Caption()
+    caption.show_words("Now", "Tom's & <b>Al</b>.mp4")
+
+    tip = caption.toolTip()
+    assert tip.startswith("<")  # so Qt reads it as rich text
+    shown = QTextDocument()
+    shown.setHtml(tip)
+    assert "Tom's & <b>Al</b>.mp4" in shown.toPlainText()
+
+
+def test_a_flight_added_twice_is_counted_once() -> None:
+    from fpvedit.app.model import FlightImport
+
+    a, b = Path("a.ts"), Path("b.ts")
+    flights = FlightImport(1)
+    flights.add([a, b])
+    flights.waiting.remove(b)
+    flights.add([a, b])
+    assert flights.text() == "Reading 1 of 2"

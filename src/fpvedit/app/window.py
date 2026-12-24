@@ -87,7 +87,7 @@ from fpvedit.app.logs import start_logging
 from fpvedit.app.look import BRAND, DotTitle, StatusDot, app_icon, icon_pixmap
 from fpvedit.app.model import FlightImport, ShotList, lines_montage
 from fpvedit.app.pilotpage import PilotPage
-from fpvedit.app.plain import plain, reason
+from fpvedit.app.plain import failure, plain, reason
 from fpvedit.app.ratepage import RatePage
 from fpvedit.app.review import ReviewPage, describe_music
 from fpvedit.app.settings import AppSettings
@@ -324,6 +324,10 @@ class MainWindow(QMainWindow):
         self._forget_close.setInterval(CLOSE_WAIT_MS)
         self._forget_close.timeout.connect(self._close_cancelled)
         self._clip_order: list[Path] = []  # of the clips the montage was made from
+        self._order_moved = QTimer(self)
+        self._order_moved.setSingleShot(True)
+        self._order_moved.setInterval(0)
+        self._order_moved.timeout.connect(self._ask_about_order)
         self._saved_music: tuple[AudioFile, ...] = ()  # as the montage was made or exported
         self.setWindowTitle(f"{self._product.name} {__version__}")
         self.setWindowIcon(app_icon())
@@ -688,9 +692,8 @@ class MainWindow(QMainWindow):
         of_montage = finished.page == self.REVIEW
         self._done_text.setText(finished.text)
         self._done_path.setText(f"Saved to  {finished.path}")
-        self._done_back.setText(
-            "←  Back to review" if of_montage else f"←  Back to {FLOWFLIGHT.label}"
-        )
+        back = "review" if self._reviewable() else "clips"
+        self._done_back.setText(f"←  Back to {back if of_montage else FLOWFLIGHT.label}")
         self._new_montage_button.setVisible(of_montage)
         self._show_page(self.DONE)
 
@@ -698,7 +701,7 @@ class MainWindow(QMainWindow):
         if self._finished is not None and self._finished.page == self.PILOT:
             self._open_pilot()
         else:
-            self._show_page(self.REVIEW)
+            self._show_page(self.REVIEW if self._reviewable() else self.CLIPS)
 
     def _flight_video_done(self) -> bool:
         """The Done page shows a video made on the FlowFlight page."""
@@ -894,8 +897,9 @@ class MainWindow(QMainWindow):
             self._forward_pages.append(page)
 
     def _go_forward(self) -> None:
+        left = self._forward_pages[:-1]
         if self._forward_pages and self._move_to(self._forward_pages[-1]):
-            self._forward_pages.pop()
+            self._forward_pages = left
 
     def _move_to(self, page: int) -> bool:
         """Go to a page the way its own button does, so the state is the same."""
@@ -1059,7 +1063,7 @@ class MainWindow(QMainWindow):
             self._show_import()
             return
         listed = {clip_key(path) for path in self.clip_paths()}
-        before = flights.scored
+        read = False
         for key in list(flights.waiting):
             state = self._analysis.state(key)
             if key not in listed:
@@ -1072,9 +1076,14 @@ class MainWindow(QMainWindow):
             elif state.result.clip is None or state.result.clip.cuts is None:
                 flights.unusable.append(key.name)
             else:
-                flights.scored += self._save_scores([state.result.clip], flights.batch)
+                new = self._save_scores([state.result.clip], flights.batch)
+                if new is None:
+                    flights.unsaved.append(key.name)
+                else:
+                    flights.scored += new
             flights.waiting.remove(key)
-        if flights.scored != before and self._pilot is not None:
+            read = True
+        if read and self._pilot is not None:
             self._pilot.refresh()
         self._show_import()
 
@@ -1088,9 +1097,9 @@ class MainWindow(QMainWindow):
         self._settings.score_flights = True
         self._score_import()
 
-    def _save_scores(self, clips: Sequence[Clip], batch: int | None = None) -> int:
+    def _save_scores(self, clips: Sequence[Clip], batch: int | None = None) -> int | None:
         """Score analysed recordings and add them to the pilot's history; returns how many
-        were new there."""
+        were new there, or None when they could not all be saved."""
         if self._history is None or not self._settings.score_flights:
             return 0
         scored = [
@@ -1098,7 +1107,6 @@ class MainWindow(QMainWindow):
             for clip in clips
             if clip.cuts is not None
         ]
-        new = 0
         try:
             new = self._history.record(scored, batch=batch)
             for clip in clips:
@@ -1110,6 +1118,7 @@ class MainWindow(QMainWindow):
                     self._history.set_combos(clip.info.path, combos)
         except (OSError, sqlite3.Error) as error:
             logging.getLogger("fpvedit.app").warning("could not save flight scores: %s", error)
+            return None
         return new
 
     def _streak_sounds(self) -> tuple[Path, ...]:
@@ -1322,8 +1331,12 @@ class MainWindow(QMainWindow):
         files = video_files(paths)
         if paths and not files and not stay:
             where = paths[0].name if len(paths) == 1 and paths[0].is_dir() else "what you added"
-            self._show_page(self.CLIPS)
-            self._say_on_clips(f"No recordings (.ts or .mp4) in {where}.")
+            said = f"No recordings (.ts or .mp4) in {where}."
+            if self._on_review():
+                self._review.say(said)
+            else:
+                self._show_page(self.CLIPS)
+                self._say_on_clips(said)
         if not files:
             return False
         known = {clip_key(p) for p in self.clip_paths()}
@@ -1388,14 +1401,14 @@ class MainWindow(QMainWindow):
             return
         said = ""
         if newest or not self._clips.count():
-            latest = self._newest_recordings()
+            folder = self._recordings_folder()
+            latest = self._newest_recordings(folder)
             if not latest and not self._clips.count():
                 self._label_folder()
                 return
             before = self._clips.count()
             self.add_paths(latest)
             count = self._clips.count() - before
-            folder = self._settings.clip_folder
             if count and folder is not None:
                 newest_ones = "newest recording" if count == 1 else f"{count} newest recordings"
                 said = f"Added the {newest_ones} in {folder.name}."
@@ -1416,16 +1429,20 @@ class MainWindow(QMainWindow):
         stands for its camera recording."""
         return without_camera_twins(self.clip_paths())
 
-    def _newest_recordings(self) -> list[Path]:
-        """The latest recordings in the folder clips were last added from (or in the
-        folders inside it), to label when no clips are on step 1; none when it is gone.
-        When that folder is one dated import ("2026-11-29 imported ..."), the imports
-        next to it count too, so the newest flights are found whichever was opened last."""
+    def _recordings_folder(self) -> Path | None:
+        """The folder clips were last added from. When that is one dated import
+        ("2026-11-29 imported ..."), the folder of all imports, so the newest flights are
+        found whichever was opened last."""
         folder = self._settings.clip_folder
+        if folder is not None and _DATED.match(folder.name) and folder.is_dir():
+            return folder.parent
+        return folder
+
+    def _newest_recordings(self, folder: Path | None) -> list[Path]:
+        """The latest recordings in ``folder`` or the folders inside it, to label when no
+        clips are on step 1; none when it is gone."""
         if folder is None or not folder.is_dir():
             return []
-        if _DATED.match(folder.name) and folder.parent != folder:
-            folder = folder.parent
         try:  # the folder itself and the folders in it (one per import)
             folders = [folder, *(p for p in folder.iterdir() if p.is_dir())]
             found = sorted(video_files(folders), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -1517,7 +1534,7 @@ class MainWindow(QMainWindow):
     def _clips_moved(self) -> None:
         """A clip was dragged to another place in the list."""
         if self._edited():
-            QTimer.singleShot(0, self, self._ask_about_order)  # once the drag is over
+            self._order_moved.start()  # asks once the drag, which may be of several, is over
         else:
             self._clips_changed()
 
@@ -1535,6 +1552,7 @@ class MainWindow(QMainWindow):
 
     def _clips_changed(self) -> None:
         self._say_on_clips("")  # it was about the clips as they were
+        self._forward_pages.clear()
         if self._plan is not None:
             self._plan = None
             self._shots = self._montage_shots = self._line_shots = None
@@ -1542,6 +1560,8 @@ class MainWindow(QMainWindow):
             self._set_notes(())
             self._clip_notes.clear()
             self._review.set_montage((), None)
+            if self._edit_page in (self.REVIEW, self.DONE):
+                self._edit_page = self.CLIPS  # there is nothing to go back to
         self._refresh()
 
     def _show_source(self, item: QListWidgetItem, path: Path) -> None:
@@ -2086,9 +2106,7 @@ class MainWindow(QMainWindow):
     def _failed(self, message: str) -> None:
         self._show_page(self._task_page)
         if message != "Cancelled.":
-            if "exit code" in message:  # FFmpeg's own words, which are in the log
-                message = "The video could not be made. Menu, Open the log folder has the details."
-            QMessageBox.warning(self, "Something went wrong", message)
+            QMessageBox.warning(self, "Something went wrong", failure(message))
 
     def _task_finished(self) -> None:
         if self._task is not None:
@@ -2124,10 +2142,11 @@ class MainWindow(QMainWindow):
             self._anahd.request_close()
             event.ignore()
             return
-        if self._task is not None:
-            self._task.cancel()
+        task = self._task  # it may end, and be forgotten, while the events are handled
+        if task is not None:
+            task.cancel()
             QApplication.processEvents()
-            self._task.wait()
+            task.wait()
         QApplication.instance().removeEventFilter(self)  # type: ignore[union-attr]
         self._settings.geometry = self.saveGeometry()
         self._analysis.shutdown()

@@ -225,20 +225,29 @@ class FlightImport:
 
     batch: int  # they are one import in the history
     waiting: list[Path] = dataclasses.field(default_factory=list)
-    total: int = 0
+    added: set[Path] = dataclasses.field(default_factory=set)
     scored: int = 0  # new in the history
     unreadable: list[str] = dataclasses.field(default_factory=list)
     unusable: list[str] = dataclasses.field(default_factory=list)  # read, but no flying in it
+    unsaved: list[str] = dataclasses.field(default_factory=list)  # not in the history
+
+    @property
+    def total(self) -> int:
+        return len(self.added)
 
     def add(self, paths: Sequence[Path]) -> None:
         new = [path for path in paths if path not in self.waiting]
         self.waiting += new
-        self.total += len(new)
+        self.added.update(new)
+        for path in new:  # it may work this time
+            for names in (self.unreadable, self.unusable, self.unsaved):
+                if path.name in names:
+                    names.remove(path.name)
 
     def drop(self, path: Path) -> None:
         """``path`` was taken off the list before it was read."""
         self.waiting.remove(path)
-        self.total -= 1
+        self.added.discard(path)
 
     def text(self) -> str:
         """How far it is, and the recordings that got no score."""
@@ -249,6 +258,11 @@ class FlightImport:
             parts.append(f"Could not read {', '.join(self.unreadable)}.")
         if self.unusable:
             parts.append(f"No flying found in {', '.join(self.unusable)}.")
+        if self.unsaved:
+            parts.append(
+                f"Could not save the score of {', '.join(self.unsaved)}. "
+                "Menu, Open the log folder has the details."
+            )
         if not parts and self.total and not self.scored:
             parts.append("Already scored.")
         return "   ".join(parts)

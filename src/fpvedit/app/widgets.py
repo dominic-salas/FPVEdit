@@ -77,7 +77,7 @@ class Caption(QLabel):
     def show_words(self, lead: str, words: str = "", colour: str = "") -> None:
         """``lead``, a square in ``colour`` if there is one, then ``words``."""
         self._lead, self._words, self._colour = lead, words, colour
-        self.setToolTip(html.escape(self._joined()) if words else "")
+        self.setToolTip(f"<span>{html.escape(self._joined())}</span>" if words else "")
         self.updateGeometry()
         self._fit()
 

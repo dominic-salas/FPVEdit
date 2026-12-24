@@ -102,7 +102,7 @@ Settings > Clear my ratings empty them.
 - **A clip is left out**: recordings with no flying in them (a bench test, a quad on a desk)
   give no shots, and recordings with a variable frame rate (phone or screen captures) are
   refused; convert them first with `ffmpeg -i in.mp4 -fps_mode cfr -r 60 out.mp4`.
-- **Export is slow**: without an NVIDIA GPU (or with Settings > Video encoding set to CPU)
+- **Export is slow**: without an NVIDIA GPU (or with Settings > Default video encoding set to CPU)
   the video is encoded on the CPU, which takes longer.
 - **Something went wrong**: the app says so in one sentence and keeps the details in its log.
   Menu > Open the log folder, and attach `fpvedit.log` to a

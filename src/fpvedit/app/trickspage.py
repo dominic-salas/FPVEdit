@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -99,6 +100,11 @@ class TricksPanel(QWidget):
         if self._rows[kept] != looking_at or not self._playing():
             self._select(kept)  # else its example goes on playing
 
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._playing():
+            self._select(self._list.currentRow())
+
     def _playing(self) -> bool:
         return self._player is not None and self._player.playing
 
@@ -125,6 +131,8 @@ class TricksPanel(QWidget):
         self._where.setText(
             f"Your best one: {seen.flight.name} at {int(start // 60)}:{int(start % 60):02d}"
         )
+        if not self.isVisible():
+            return  # it plays once it is seen
         info = self._info(seen.flight)
         if self._player is None or info is None:
             return

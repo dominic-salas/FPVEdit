@@ -279,7 +279,7 @@ def describe_music(tracks: Sequence[AudioFile], montage: float, sound: bool) -> 
     if any of them has ``sound``."""
     if not tracks:
         heard = "You will hear the recordings' own sound." if sound else "The montage is silent."
-        return f"No music. {heard}"
+        return f"No music. {heard}" if montage else "No music."
     music = sum(track.duration for track in tracks)
     if music > montage + 0.05:
         return f"{timecode(music)} of music, cut and faded out at {timecode(montage)}"
@@ -983,12 +983,14 @@ class ReviewPage(QWidget):
         noun = self._noun()
         self._overview_total.setText(f"{plural(len(shots), noun)}, {timecode(total)}")
         self._refresh_music()
+        undoable = self._shots is not None and self._shots.can_undo
+        none_found = self._lines_mode and not shots and not undoable
         self._heading_summary.setText(
             self._no_lines
-            if self._lines_mode and not shots
+            if none_found
             else f"{plural(len(shots), noun)}, {timecode(total)} long. {self._summary}"
         )
-        if self._lines_mode and not shots:
+        if none_found:
             self._say(self._no_lines)
         self._show_time()
         self._show_editor()
@@ -1119,6 +1121,10 @@ class ReviewPage(QWidget):
         right, answered = self._mine.names_right()
         self._say(f"Noted. {right} of {answered} trick names right so far.")
         self._show_editor()
+
+    def say(self, text: str) -> None:
+        """Show ``text`` beside the montage until the next message."""
+        self._say(text)
 
     def _say(self, text: str) -> None:
         self._message.setText(text)
@@ -1306,17 +1312,21 @@ class ReviewPage(QWidget):
         """After an edit: tell the window, redraw, and play from ``play_from``."""
         self.changed.emit()
         if not self._current():
-            self._pause_all()
-            self._video.clear_picture()
-            self._position = 0.0
-            self._nothing_plays()
-            self.refresh()
+            self._show_empty()
             return
         if self._mode == "shot" and self._selected is not None:
             self.refresh()
             self._loop_selected()
         else:
             self._play_montage(min(play_from, max(0.0, self._total() - 0.05)))
+
+    def _show_empty(self) -> None:
+        """There is no shot left: nothing plays and the overview is open."""
+        self._pause_all()
+        self._video.clear_picture()
+        self._position = 0.0
+        self._nothing_plays()
+        self.refresh()
 
     def _moved(self, index: int, gap: int) -> None:
         if self._shots is None or self._choosing is not None:
@@ -1474,7 +1484,10 @@ class ReviewPage(QWidget):
             return
         self._choosing = None
         self._mode = "montage"
-        self._play_montage(self._position)
+        if self._current():
+            self._play_montage(self._position)
+        else:
+            self._show_empty()
 
     def _alternative_selected(self, row: int) -> None:
         if 0 <= row < len(self._alts):
