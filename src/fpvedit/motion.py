@@ -173,7 +173,7 @@ class MotionEstimator:
     def _turn(self, a: FloatArray, b: FloatArray) -> _Turn | None:
         if len(a) < self.config.min_points:
             return None
-        fit = _solve_rotation(a, b, self.inlier, self.config.ransac_iterations, self.rng)
+        fit = solve_rotation(a, b, self.inlier, self.config.ransac_iterations, self.rng)
         return None if fit is None else _Turn(fit[0], len(a), fit[1], fit[2])
 
     def _confidence(self, turn: _Turn) -> float:
@@ -241,7 +241,7 @@ def _kabsch(a: FloatArray, b: FloatArray) -> FloatArray:
     return np.asarray(vt.T @ np.diag([1.0, 1.0, sign]) @ u.T, dtype=np.float64)
 
 
-def _solve_rotation(
+def solve_rotation(
     a: FloatArray, b: FloatArray, threshold: float, iterations: int, rng: np.random.Generator
 ) -> tuple[FloatArray, int, float] | None:
     """Robust rotation with b ~ R a: (R, inlier count, rms residual in radians)."""

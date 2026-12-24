@@ -552,7 +552,7 @@ def read_gravity(
     are cached in ``cache_dir`` (`GRAVITY_CACHE_NAME`); the model loads only if needed."""
     asked = [Wanted(*one) for one in wanted]
     cache_file = cache_dir / GRAVITY_CACHE_NAME if cache_dir is not None else None
-    cache = _load(cache_file)
+    cache = load_cache(cache_file)
 
     def missing(one: Wanted) -> list[float]:
         return [t for t in one.times if _key(one.info, t, one.turned) not in cache]
@@ -595,11 +595,11 @@ def read_gravity(
                         read(batch)
                 if done - saved >= 50:
                     saved = done
-                    _save(cache_file, cache)  # a cancelled run keeps what it read
+                    save_cache(cache_file, cache)  # a cancelled run keeps what it read
         for batch in held.values():
             if batch:
                 read(batch)
-        _save(cache_file, cache)
+        save_cache(cache_file, cache)
     result = []
     for one in asked:
         found: dict[float, Gravity | None] = {}
@@ -614,7 +614,8 @@ def read_gravity(
     return result
 
 
-def _load(path: Path | None) -> dict[str, Any]:
+def load_cache(path: Path | None) -> dict[str, Any]:
+    """The readings kept in ``path``; none when it is missing or damaged."""
     if path is None or not path.is_file():
         return {}
     try:
@@ -624,7 +625,7 @@ def _load(path: Path | None) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def _save(path: Path | None, cache: dict[str, Any]) -> None:
+def save_cache(path: Path | None, cache: dict[str, Any]) -> None:
     if path is None:
         return
     try:

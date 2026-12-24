@@ -42,6 +42,18 @@ BoolArray = NDArray[np.bool_]
 
 GravityReading = tuple[float, tuple[float, float, float], float]  # s, up (camera), unsure deg
 
+
+@dataclass(frozen=True)
+class SameScene:
+    """Two pictures, one before and one after a fast turn, that show the same scene: how the
+    camera turned from one to the other, whole turns left out."""
+
+    start: float  # s, the first picture
+    end: float
+    turned: tuple[float, float, float]  # rotation vector, deg: scene points, camera axes
+    unsure: float  # deg
+
+
 UP_BODY = np.array([0.0, -1.0, 0.0])  # the quad's own up (y points down)
 NOSE_BODY = np.array([0.0, 0.0, 1.0])
 
@@ -112,6 +124,9 @@ class TrackConfig:
     fastest: float = 1200.0
     fastest_spread: float = 100.0
     fast_s: float = 0.1
+    # Two pictures of one scene either side of a turn (`returned`) are believed when taking
+    # the turning to them costs less than this.
+    same_cost: float = 4.0
     passes: int = 3  # of settling the readings and correcting the turning by them
     known_deg: float = 25.0  # up is known where the readings together are this sure
     flow_reads: float = FLOW_READS
@@ -678,6 +693,95 @@ def corrected(
     return out
 
 
+def _rotation(vector: FloatArray) -> FloatArray:
+    """The matrix of a rotation vector (deg)."""
+    size = math.radians(float(np.linalg.norm(vector)))
+    if size < 1e-9:
+        return np.eye(3)
+    x, y, z = np.radians(vector) / size
+    cross = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+    return np.asarray(np.eye(3) + math.sin(size) * cross + (1 - math.cos(size)) * cross @ cross)
+
+
+def _vector(rotation: FloatArray) -> FloatArray:
+    """The rotation vector (deg) of a matrix."""
+    size = math.acos(float(np.clip((np.trace(rotation) - 1.0) / 2.0, -1.0, 1.0)))
+    skew = np.array(
+        [
+            rotation[2, 1] - rotation[1, 2],
+            rotation[0, 2] - rotation[2, 0],
+            rotation[1, 0] - rotation[0, 1],
+        ]
+    )
+    if size > 3.1:  # near a half turn the skew part vanishes: the axis is in the even part
+        even = (rotation + np.eye(3)) / 2.0
+        axis = even[:, int(np.argmax(np.diag(even)))]
+        axis = axis / max(float(np.linalg.norm(axis)), 1e-9)
+        return np.asarray(math.degrees(size) * axis * (1.0 if axis @ skew >= 0 else -1.0))
+    if size < 1e-6:
+        return np.zeros(3)
+    return np.asarray(math.degrees(size) / (2.0 * math.sin(size)) * skew)
+
+
+def returned(
+    rates: FloatArray,
+    rate_hz: float,
+    drift: Drift,
+    scenes: Sequence[SameScene],
+    uptilt: float,
+    config: TrackConfig,
+) -> FloatArray:
+    """``rates`` corrected so that each two pictures of the same scene are the turn apart that
+    they show. They cannot tell a whole turn from none, so of all the turnings that end there
+    (the read one scaled, and a steady turning added), the likeliest is taken: a spin read as
+    280 degrees that comes back to the same view was one of 360. Two pictures that no likely
+    turning takes to each other only look alike, and are left out."""
+    out = rates.copy()
+    onto = body_from_camera(np.eye(3), uptilt).T
+    for scene in sorted(scenes, key=lambda one: one.start - one.end):  # the longest first
+        first, last = round(scene.start * rate_hz), round(scene.end * rate_hz)
+        if first < 0 or last >= len(rates) or last - first < 2:
+            continue
+        piece = out[first:last]
+        seconds = (last - first) / rate_hz
+        want = onto @ _rotation(np.asarray(scene.turned)) @ onto.T
+        turned = max(float(drift.turned[last] - drift.turned[first]), 1e-9)
+        unseen = float(drift.unseen[last] - drift.unseen[first]) / turned
+        walk = math.sqrt(float(drift.walked[last] - drift.walked[first]) + scene.unsure**2)
+        walk = max(walk, config.strays_share * turned) / seconds
+        top = float(drift.speed[first : last + 1].max())
+        best: tuple[float, FloatArray] | None = None
+        for scale in SCALES:
+            over = scale * turned / max(float(drift.read[last] - drift.read[first]), 1e-9) - 1.0
+            cost = (
+                over / (config.short_share + config.short_unsure * unseen**3)
+                if over > 0
+                else (over / config.strays_share) ** 2 / 2.0
+            )
+            fast = max(0.0, scale * top - max(top, config.fastest)) / config.fastest_spread
+            cost += fast**2 / 2.0
+            if cost > config.same_cost:
+                continue
+            added = np.zeros(3)
+            for _ in range(4):
+                turning = piece * scale + added
+                whole = _matrices(_orientations(np.vstack([turning, turning[-1:]]), rate_hz))
+                # What is left to turn at the end, spread over the stretch in body axes there.
+                left = _vector(whole[-1].T @ want.T)
+                if float(np.linalg.norm(left)) < 0.5:
+                    break
+                slope = np.mean(whole[-1].T @ whole[:-1], axis=0)
+                added = added + np.linalg.lstsq(slope, left / seconds, rcond=0.05)[0]
+            else:
+                continue
+            cost += float(added @ added) / (2 * walk**2)
+            if cost <= config.same_cost and (best is None or cost < best[0]):
+                best = cost, turning
+        if best is not None:
+            out[first:last] = best[1]
+    return out
+
+
 def through_blur(
     rotation: FloatArray, confidence: FloatArray, fps: float, config: TrackConfig
 ) -> FloatArray:
@@ -704,6 +808,7 @@ def from_picture(
     confidence: FloatArray | None = None,
     gravity: Sequence[GravityReading] = (),
     turned_gravity: Sequence[GravityReading] = (),
+    scenes: Sequence[SameScene] = (),
     throttle: FloatArray | None = None,
     uptilt: float = 0.0,
     config: TrackConfig | None = None,
@@ -747,8 +852,10 @@ def from_picture(
     ordered = [readings[index] for index in sorted(readings)]
     everywhere = np.arange(count)
     up = np.full((count, 3), np.nan)
+    read = rates
+    if scenes:
+        rates = returned(rates, fps, Drift.of(rates, sure, fps, config), scenes, uptilt, config)
     if ordered:
-        read = rates
         for _ in range(config.passes):
             world = _matrices(_orientations(rates, fps))
             drift = Drift.of(rates, sure, fps, config, read)
@@ -760,6 +867,9 @@ def from_picture(
                 for one, there in zip(settled, smooth, strict=True)
             ]
             rates = corrected(rates, fps, drift, anchors, config)
+        if scenes:
+            drift = Drift.of(rates, sure, fps, config, read)
+            rates = returned(rates, fps, drift, scenes, uptilt, config)
         world = _matrices(_orientations(rates, fps))
         drift = Drift.of(rates, sure, fps, config, read)
         settled = settle(world, drift, ordered, config)

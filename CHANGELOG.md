@@ -14,6 +14,9 @@
 - **Fast turns are measured in full.** A snapped flip or roll used to read well short of what it
   turned. It is now measured a second time with the picture turned back by the first answer.
   Recordings are measured again once after this update.
+- **A spin that comes back to the same view went all the way round.** The app compares the
+  sharpest pictures just before and just after each fast turn. Where both show the same scene,
+  it knows how the camera is turned now against before, however blurred the turn itself was.
 - **Moonwalks, Vanny rolls, juicy flicks, sick flips and Rubix cubes** are told apart from the
   flips and rolls they are made of, by the pauses in them and by where the quad ended up.
 - **Which way is up, without a gyro log.** Recordings with no gyro log now get their "up"

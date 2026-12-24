@@ -216,6 +216,23 @@ _WRITTEN: tuple[TrickDef, ...] = (
         ),
         clean=False,
     ),
+    # Drawn out this long, it is one without a push too, as a pilot's on 2026-12-03 was.
+    TrickDef(
+        "corkscrew",
+        (
+            Step(
+                "roll",
+                600,
+                190,
+                more=True,
+                exact=True,
+                min_rate=100,
+                where="rolled",
+                seconds=(2.2, INF),
+            ),
+        ),
+        clean=False,
+    ),
     # Three turns or more without a stop are a corkscrew however fast.
     TrickDef(
         "corkscrew",
@@ -482,7 +499,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
         "Vanny roll",
         (
             Step("pitch", 180, 55, stray=130.0),
-            Step("roll", 600, 190, push="high", slow=1.2, more=True, exact=True, where="rolled"),
+            Step("roll", 600, 190, more=True, exact=True, where="rolled"),
         ),
     ),
     TrickDef(

@@ -17,7 +17,13 @@ from dataclasses import dataclass, replace
 import numpy as np
 from numpy.typing import NDArray
 
-from fpvedit.trickreader.track import GravityReading, Track, TrackConfig, from_picture
+from fpvedit.trickreader.track import (
+    GravityReading,
+    SameScene,
+    Track,
+    TrackConfig,
+    from_picture,
+)
 
 FloatArray = NDArray[np.float64]
 
@@ -34,6 +40,7 @@ class View:
     throttle: FloatArray | None = None  # percent per frame; NaN unread
     uptilt: float = 0.0
     climb: FloatArray | None = None  # m/s upwards per frame, from the altitude on screen
+    scenes: Sequence[SameScene] = ()  # the same view before and after a turn (`comeback`)
 
     def track(self, config: TrackConfig | None = None) -> Track:
         track = from_picture(
@@ -42,6 +49,7 @@ class View:
             confidence=self.confidence,
             gravity=self.gravity,
             turned_gravity=self.turned_gravity,
+            scenes=self.scenes,
             throttle=self.throttle,
             uptilt=self.uptilt,
             config=config,
@@ -122,6 +130,10 @@ def together(own: View, other: View, shift: float, config: ViewConfig | None = N
             found.append((seconds - shift, (x, y, z), spread))
         return found
 
+    def scene(one: SameScene) -> SameScene:
+        x, y, z = (float(v) for v in onto @ np.asarray(one.turned))
+        return replace(one, start=one.start - shift, end=one.end - shift, turned=(x, y, z))
+
     def shown(own_values: FloatArray | None, values: FloatArray | None) -> FloatArray | None:
         return moved(values, math.nan) if own_values is None and values is not None else own_values
 
@@ -135,4 +147,5 @@ def together(own: View, other: View, shift: float, config: ViewConfig | None = N
         ),
         throttle=shown(own.throttle, other.throttle),
         climb=shown(own.climb, other.climb),
+        scenes=[*own.scenes, *map(scene, other.scenes)],
     )

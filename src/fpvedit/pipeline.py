@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from fpvedit import __version__, attitude, gyro, osd
+from fpvedit import __version__, attitude, comeback, gyro, osd
 from fpvedit.analysis import Analysis, AnalysisConfig, analysis_document, analyze, cache_path
 from fpvedit.combo import Combo, ComboRun, score_combos
 from fpvedit.errors import (
@@ -101,6 +101,7 @@ from fpvedit.source import AUTO, Source, SourceKind
 from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
 from fpvedit.trickreader.cameras import View, together
+from fpvedit.trickreader.strokes import strokes
 from fpvedit.trickreader.track import GravityReading, Track
 from fpvedit.tricks import (
     PATTERNS,
@@ -990,6 +991,15 @@ def measure_turns(
             plain, between, turned = through_all[clip.index]
             views[clip.index] = picture_view(cuts, {**gravity, **plain, **between}, turned, found)
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
+    infos = {clip.index: clip.info for clip, _ in clips}
+    turns = {i: comeback.turns_to_check(strokes(view.track())) for i, view in views.items()}
+    scenes = comeback.find_all(
+        tools, [(infos[i], turns[i]) for i in views], cache_dir=cache_dir, progress=progress
+    )
+    views = {
+        i: dataclasses.replace(view, scenes=same)
+        for (i, view), same in zip(views.items(), scenes, strict=True)
+    }
     for index, track in picture_tracks(views, measured, plan.pairs).items():
         signals = dataclasses.replace(measured[index].signals, track=track)
         measured[index] = dataclasses.replace(measured[index], signals=signals)
