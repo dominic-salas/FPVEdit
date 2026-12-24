@@ -182,7 +182,12 @@ class LabelPage(QWidget):
         column = QVBoxLayout(self)
         column.setContentsMargins(40, 20, 40, 16)
         column.setSpacing(10)
-        column.addWidget(_label("Which trick is this?", "heading"))
+        self._added = _label()  # the recordings opening this page put on the clip list
+        top = QHBoxLayout()
+        top.addWidget(_label("Which trick is this?", "heading"))
+        top.addStretch(1)
+        top.addWidget(self._added)
+        column.addLayout(top)
         column.addWidget(self._progress)
         self._busy = BusyBar()  # moves while clips are analysed, so nothing looks stuck
         column.addWidget(self._busy)
@@ -243,6 +248,9 @@ class LabelPage(QWidget):
             self._next()
         else:
             self._show_progress()
+
+    def say_added(self, text: str) -> None:
+        self._added.setText(text)
 
     def set_waiting(self, waiting: bool, share: float = 0.0, text: str = "") -> None:
         """Whether clips are still being analysed, how much of them is done (0-1) and a

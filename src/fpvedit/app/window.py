@@ -502,6 +502,11 @@ class MainWindow(QMainWindow):
         zone.addWidget(intro)
         zone.addSpacing(24)
         zone.addLayout(buttons)
+        self._empty_message = QLabel()  # what `_say_on_clips` says when there are no clips
+        self._empty_message.setProperty("role", "muted")
+        self._empty_message.setVisible(False)
+        zone.addSpacing(16)
+        zone.addWidget(self._empty_message)
         zone.addStretch(3)
 
         # With clips: the list in playing order, and one next step.
@@ -864,6 +869,7 @@ class MainWindow(QMainWindow):
             self.REVIEW: self.CLIPS,
             self.DONE: self.REVIEW,
             self.RATE: self.CLIPS,
+            self.LABEL: self.CLIPS,
             self.PILOT: self.CLIPS,
         }.get(page)
 
@@ -896,6 +902,8 @@ class MainWindow(QMainWindow):
                 self._show_done(self._finished)
             elif page == self.RATE:
                 self._open_rating()
+            elif page == self.LABEL:
+                self.open_labeling()
             elif self._product.modes and before == self.HOME:
                 self._open_edit()
             else:
@@ -1278,12 +1286,19 @@ class MainWindow(QMainWindow):
 
     def add_paths(self, paths: list[Path], *, stay: bool = False) -> bool:
         """Add the recordings in ``paths`` that are not on the list yet, and show the list
-        unless ``stay``; False when the pilot kept their montage instead."""
+        unless ``stay``; False when there are none or the pilot kept their montage."""
         if self._busy():
+            return False
+        files = video_files(paths)
+        if paths and not files and not stay:
+            where = paths[0].name if len(paths) == 1 and paths[0].is_dir() else "what you added"
+            self._show_page(self.CLIPS)
+            self._say_on_clips(f"No recordings (.ts or .mp4) in {where}.")
+        if not files:
             return False
         known = {clip_key(p) for p in self.clip_paths()}
         new = []
-        for path in video_files(paths):
+        for path in files:
             if clip_key(path) not in known:
                 known.add(clip_key(path))
                 new.append(path)
@@ -1331,20 +1346,33 @@ class MainWindow(QMainWindow):
         if not name:
             return
         self._settings.clip_folder = Path(name)
+        before = self._clips.count()
         if self.add_paths([Path(name)]):
-            self.open_labeling()
+            added = plural(self._clips.count() - before, "recording")
+            self._show_labeling(f"Added {added} from {Path(name).name}.")
 
     def open_labeling(self, newest: bool = False) -> None:
         """The label screen: tricks of the clips on step 1, one at a time (with ``newest``,
         or when step 1 is empty, the latest recordings are added first)."""
         if self._busy():
             return
+        said = ""
         if newest or not self._clips.count():
             latest = self._newest_recordings()
             if not latest and not self._clips.count():
                 self._label_folder()
                 return
+            before = self._clips.count()
             self.add_paths(latest)
+            count = self._clips.count() - before
+            folder = self._settings.clip_folder
+            if count and folder is not None:
+                newest_ones = "newest recording" if count == 1 else f"{count} newest recordings"
+                said = f"Added the {newest_ones} in {folder.name}."
+        self._show_labeling(said)
+
+    def _show_labeling(self, added: str) -> None:
+        self._label.say_added(added)
         for path in self._label_paths():
             info = self._infos.get(clip_key(path))
             if info is not None:
@@ -1565,8 +1593,9 @@ class MainWindow(QMainWindow):
         shown = list(notes[:3])
         if len(notes) > len(shown):
             shown.append(f"...and {len(notes) - len(shown)} more (hover a clip for its own).")
-        self._clips_message.setText("\n".join([text, *shown]) if text else "")
-        self._clips_message.setVisible(bool(text))
+        for message in (self._clips_message, self._empty_message):
+            message.setText("\n".join([text, *shown]) if text else "")
+            message.setVisible(bool(text))
 
     def _find_shots(self) -> None:
         """Wait for the clips' background analysis to finish, then pick the shots."""
@@ -1589,9 +1618,7 @@ class MainWindow(QMainWindow):
         if self._busy():
             return
         if not self._clips.count():
-            QMessageBox.information(
-                self, "Rate shots", "Add some clips first; their shots will come up to rate."
-            )
+            self._rate_folder()
             return
         for path in self.clip_paths():
             info = self._infos.get(clip_key(path))

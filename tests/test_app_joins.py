@@ -882,3 +882,111 @@ def test_a_drop_or_shortcut_while_working_says_why(
     event = QDragEnterEvent(QPoint(5, 5), copy, data, left, Qt.KeyboardModifier.NoModifier)
     window.dragEnterEvent(event)
     assert window._work_hint.text() == "Finish or cancel finding shots first"
+
+
+# ----- step 8: Back and Forward, and one way into Rate shots and Label tricks -----
+
+
+class Folder:
+    """Stands in for the folder picker."""
+
+    def __init__(self, name: Path | str) -> None:
+        self.name = str(name)
+        self.times = 0
+
+    def __call__(self, *_: object) -> str:
+        self.times += 1
+        return self.name
+
+
+@pytest.fixture
+def pick_folder(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path | str], Folder]:
+    from PySide6.QtWidgets import QFileDialog
+
+    def pick(name: Path | str) -> Folder:
+        folder = Folder(name)
+        monkeypatch.setattr(QFileDialog, "getExistingDirectory", folder)
+        return folder
+
+    return pick
+
+
+def test_back_and_forward_reach_label_tricks(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = make_window()
+    window.add_paths([info.path for info in plan.infos])
+    window.open_labeling()
+    window._go_back()
+    assert window._pages.currentIndex() == window.CLIPS
+    window._go_forward()
+    assert window._pages.currentIndex() == window.LABEL
+
+
+@pytest.mark.parametrize("way", ["first page", "menu", "shortcut"])
+def test_rate_shots_without_clips_asks_for_a_folder(
+    make_window: Callable[..., Any],
+    plan: MontagePlan,
+    pick_folder: Callable[[Path | str], Folder],
+    way: str,
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    asked_for = pick_folder(plan.infos[0].path.parent)
+    window = make_window()
+    window._show_page(window.CLIPS)
+    if way == "first page":
+        window._quick_rate.click()
+    elif way == "menu":
+        window._rate_action.trigger()
+    else:
+        window.show()
+        window.activateWindow()
+        QApplication.processEvents()
+        QTest.keyClick(window, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
+    assert asked_for.times == 1
+    assert window._pages.currentIndex() == window.RATE
+    assert len(window.clip_paths()) == len(plan.infos)
+
+
+def test_label_tricks_says_what_it_added(
+    make_window: Callable[..., Any], plan: MontagePlan, pick_folder: Callable[[Path | str], Folder]
+) -> None:
+    folder = plan.infos[0].path.parent
+    window = make_window()
+    window._settings.clip_folder = folder
+    window.open_labeling()
+    said = f"Added the 2 newest recordings in {folder.name}."
+    assert window._label._added.text() == said
+    window._show_page(window.CLIPS)
+    window.open_labeling()  # nothing added this time
+    assert window._label._added.text() == ""
+
+    other = make_window()
+    other._settings.clip_folder = folder / "gone"
+    pick_folder(folder)
+    other.open_labeling()
+    assert other._label._added.text() == f"Added 2 recordings from {folder.name}."
+
+
+@pytest.mark.parametrize("action", ["rate", "label", "add"])
+def test_a_folder_without_recordings_says_so_and_asks_once(
+    make_window: Callable[..., Any],
+    tmp_path: Path,
+    pick_folder: Callable[[Path | str], Folder],
+    action: str,
+) -> None:
+    empty = tmp_path / "holiday"
+    empty.mkdir()
+    asked_for = pick_folder(empty)
+    window = make_window()
+    window.show()
+    window._show_page(window.CLIPS)
+    slots = {"rate": window._open_rating, "label": window.open_labeling}
+    slots.get(action, window._choose_folder)()
+    assert asked_for.times == 1
+    assert window._pages.currentIndex() == window.CLIPS
+    assert window._empty_message.isVisible()
+    assert window._empty_message.text() == "No recordings (.ts or .mp4) in holiday."
