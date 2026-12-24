@@ -487,7 +487,7 @@ class _Fitter:
         for end in range(start, min(len(strokes), start + 4)):
             if end > start:
                 gap = strokes[end].start - strokes[end - 1].end
-                if gap > config.join_gap_s:
+                if gap > min(config.join_gap_s, step.pause_s):
                     break
             group = _group(strokes, start, end, config.core)
             size = float(np.linalg.norm(group.vector))

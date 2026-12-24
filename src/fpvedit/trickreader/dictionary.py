@@ -68,6 +68,7 @@ class Step:
     # then its degrees may be off by ``stray``.
     over_by: float = 1.3
     stray: float = 90.0
+    pause_s: float = INF  # its parts pause no longer than this between them
 
 
 @dataclass(frozen=True)
@@ -363,7 +364,8 @@ _WRITTEN: tuple[TrickDef, ...] = (
         "Rubix cube",
         (
             Step("pitch", 180, 50),
-            Step("roll", 360, 70),
+            # Stopping halfway round, upright, makes it a sick flip.
+            Step("roll", 360, 70, pause_s=0.2),
             Step("pitch", 180, 50, sign="same 1"),
         ),
     ),
@@ -490,7 +492,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
         clean=False,
     ),
     # Rocking back and forth.
-    *_rocking("tic-toc", Step("roll", 110, 50), 1, 6, edge=Step("roll", 60, 35), gap_s=1.5),
+    *_rocking("tic-toc", Step("roll", 95, 55), 1, 6, edge=Step("roll", 60, 35), gap_s=1.5),
     *_rocking("tic-toc", Step("roll", 110, 50, min_rate=130), 4, 8, gap_s=1.5),  # already rocking
     *_rocking("flippy-floppy", Step("roll", 180, 50, min_rate=230), 2, 6, gap_s=0.6),
 )
