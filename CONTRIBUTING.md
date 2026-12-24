@@ -6,7 +6,7 @@ Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 
 Use the [issue templates](https://github.com/dominic-salas/FPVEdit/issues/new/choose). For
 bugs, say what you did, what you expected and what happened, and attach the log (in the
-app: Menu > Show the log file). Please do not attach your recordings unless you are happy
+app: Menu > Open the log folder). Please do not attach your recordings unless you are happy
 for them to be public; a description of the footage (goggles/DVR, resolution, frame rate,
 .ts or .mp4, with or without OSD) is usually enough.
 

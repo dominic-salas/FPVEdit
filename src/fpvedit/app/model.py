@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 
 from fpvedit.lines import Line, LinesConfig, pick_lines
 from fpvedit.montage import CutMap, Shot, shot_at, strength
@@ -49,6 +50,7 @@ class ShotList:
         """``durations`` gives each clip's analysed length, which trims stay inside;
         ``cuts`` what a shot marked by hand in each clip needs (`mark`)."""
         self._shots = tuple(shots)
+        self._saved = tuple(shots)  # as it was made or last exported
         self._proposed = tuple(shots)  # what the app picked, to compare the edit against
         self._candidates = tuple(candidates)
         self._durations = dict(durations)
@@ -92,6 +94,14 @@ class ShotList:
     @property
     def duration(self) -> float:
         return sum(shot.duration for shot in self._shots)
+
+    @property
+    def edited(self) -> bool:
+        """Whether the pilot changed it since it was made or last exported."""
+        return self._shots != self._saved
+
+    def note_saved(self) -> None:
+        self._saved = self._shots
 
     @property
     def can_undo(self) -> bool:
@@ -207,6 +217,55 @@ class ShotList:
                 result.append((shot, "marked" if shot in self._marked else "added"))
         result.extend((s, "removed") for s in gone)
         return result
+
+
+@dataclasses.dataclass
+class FlightImport:
+    """Recordings added on the FlowFlight page, until each has its score."""
+
+    batch: int  # they are one import in the history
+    waiting: list[Path] = dataclasses.field(default_factory=list)
+    added: set[Path] = dataclasses.field(default_factory=set)
+    scored: int = 0  # new in the history
+    unreadable: list[str] = dataclasses.field(default_factory=list)
+    unusable: list[str] = dataclasses.field(default_factory=list)  # read, but no flying in it
+    unsaved: list[str] = dataclasses.field(default_factory=list)  # not in the history
+
+    @property
+    def total(self) -> int:
+        return len(self.added)
+
+    def add(self, paths: Sequence[Path]) -> None:
+        new = [path for path in paths if path not in self.waiting]
+        self.waiting += new
+        self.added.update(new)
+        for path in new:  # it may work this time
+            for names in (self.unreadable, self.unusable, self.unsaved):
+                if path.name in names:
+                    names.remove(path.name)
+
+    def drop(self, path: Path) -> None:
+        """``path`` was taken off the list before it was read."""
+        self.waiting.remove(path)
+        self.added.discard(path)
+
+    def text(self) -> str:
+        """How far it is, and the recordings that got no score."""
+        parts = []
+        if self.waiting:
+            parts.append(f"Reading {self.total - len(self.waiting) + 1} of {self.total}")
+        if self.unreadable:
+            parts.append(f"Could not read {', '.join(self.unreadable)}.")
+        if self.unusable:
+            parts.append(f"No flying found in {', '.join(self.unusable)}.")
+        if self.unsaved:
+            parts.append(
+                f"Could not save the score of {', '.join(self.unsaved)}. "
+                "Menu, Open the log folder has the details."
+            )
+        if not parts and self.total and not self.scored:
+            parts.append("Already scored.")
+        return "   ".join(parts)
 
 
 def _stars(shot: Shot) -> float:

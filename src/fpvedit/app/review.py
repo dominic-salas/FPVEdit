@@ -21,13 +21,13 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QMenu,
     QPushButton,
-    QSlider,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -49,7 +49,7 @@ from fpvedit.app.myratings import MyRatings
 from fpvedit.app.preview import PREVIEW_HEIGHT, PreviewView, Segment
 from fpvedit.app.settings import AppSettings
 from fpvedit.app.timeline import Block, Timeline, clip_colour, rating_colour, stars_text
-from fpvedit.app.widgets import button, plural, timecode
+from fpvedit.app.widgets import Caption, SeekSlider, button, plural, scrolling, timecode
 from fpvedit.errors import FPVEditError
 from fpvedit.lines import Line, LineEnd
 from fpvedit.media import MUSIC_SUFFIXES, AudioFile, MediaInfo, Tools, probe_audio
@@ -58,6 +58,7 @@ from fpvedit.trickbook import PICKS
 
 THUMB_HEIGHT = 144  # grabbed once, drawn at timeline, list and panel sizes
 TRIM_STEPS = (-0.5, 0.5)
+SEARCH_STEP_S = 5.0  # what Left and Right move in a searched recording
 SIDE_WIDTH = 360
 FULL_SCREEN_HEIGHT = 720  # decoded picture height in full screen
 # The controls under the player: a key (coloured like the button it matches) and what
@@ -263,9 +264,9 @@ class FullScreen(QWidget):
 
     closing = Signal()
 
-    def __init__(self) -> None:
+    def __init__(self, title: str) -> None:
         super().__init__(None, Qt.WindowType.Window)
-        self.setWindowTitle("FPVEdit")
+        self.setWindowTitle(title)
         self.layout_ = QVBoxLayout(self)
         self.layout_.setContentsMargins(32, 24, 32, 20)
 
@@ -274,10 +275,16 @@ class FullScreen(QWidget):
         super().closeEvent(event)
 
 
-def describe_music(tracks: Sequence[AudioFile], montage: float) -> str:
-    """How the music fits the montage, in one line."""
+def describe_music(tracks: Sequence[AudioFile], montage: float, sound: bool) -> str:
+    """How the music fits the montage, in one line; without music the exported video keeps
+    the recordings' own sound, if any of them has ``sound``. The preview never plays it."""
     if not tracks:
-        return "No music. The montage is silent."
+        heard = (
+            "The exported video keeps the recordings' own sound; the preview in Review has none."
+            if sound
+            else "The montage is silent."
+        )
+        return f"No music. {heard}" if montage else "No music."
     music = sum(track.duration for track in tracks)
     if music > montage + 0.05:
         return f"{timecode(music)} of music, cut and faded out at {timecode(montage)}"
@@ -323,6 +330,9 @@ class ReviewPage(QWidget):
         self._loader = ThumbnailLoader(tools, self)
         self._loader.ready.connect(self._thumbnail_ready)
         self._loader.start()
+        self.app_name = "FPVEdit"  # the title of the full-screen window
+        # Whether these shots have sound; the window knows which are shown from a camera file.
+        self.has_sound: Callable[[Sequence[Shot]], bool] = self._recorded_sound
         self._build(tools)
 
     # ----- layout -----
@@ -336,15 +346,13 @@ class ReviewPage(QWidget):
         tint(self._play, PLAY_COLOUR)
         self._play.setFixedWidth(96)
         self._time = label(role="data")
-        self._now = QLabel()
+        self._now = Caption()
         self._now.setProperty("role", "caption")
-        self._now.setTextFormat(Qt.TextFormat.RichText)
         transport = QHBoxLayout()
         transport.setSpacing(12)
         transport.addWidget(self._play)
         transport.addWidget(self._time)
-        transport.addStretch(1)
-        transport.addWidget(self._now)
+        transport.addWidget(self._now, 1)
         self._full_button = button("⛶  Full screen", self.toggle_full_screen)
         tint(self._full_button, FULL_SCREEN_COLOUR)
         transport.addWidget(self._full_button)
@@ -375,17 +383,26 @@ class ReviewPage(QWidget):
         stage_column.addLayout(legend_row)
 
         self._side = QStackedWidget()
-        self._side.addWidget(self._build_overview())
+        self._side.addWidget(scrolling(self._build_overview()))
         self._side.addWidget(self._build_editor())
         self._side.addWidget(self._build_chooser())
         self._side.addWidget(self._build_finder())
-        self._side.setFixedWidth(SIDE_WIDTH)
+        self._message = label()  # above whichever panel is open
+        self._message.setWordWrap(True)
+        self._message.hide()
+        side = QWidget()
+        side.setFixedWidth(SIDE_WIDTH)
+        side_column = QVBoxLayout(side)
+        side_column.setContentsMargins(0, 0, 0, 0)
+        side_column.setSpacing(12)
+        side_column.addWidget(self._message)
+        side_column.addWidget(self._side, 1)
 
         body = QHBoxLayout()
         self._body = body
         body.setSpacing(28)
         body.addWidget(stage, 1)
-        body.addWidget(self._side)
+        body.addWidget(side)
 
         self._heading_summary = label(role="muted")
         self._heading_summary.setWordWrap(True)
@@ -423,8 +440,6 @@ class ReviewPage(QWidget):
 
     def _build_overview(self) -> QWidget:
         self._overview_total = label(role="hero")
-        self._message = label()
-        self._message.setWordWrap(True)
         self._music_list = QListWidget()
         self._music_list.currentRowChanged.connect(lambda _: self._refresh_music_buttons())
         self._music_fit = label()
@@ -448,8 +463,12 @@ class ReviewPage(QWidget):
         column.addWidget(label("The montage", "section"))
         column.addWidget(self._overview_total)
         column.addWidget(label("Timeline colours", "section"))
-        self._legend_hint = label(role="hint")
-        column.addWidget(self._legend_hint)
+        self._colours = QComboBox()
+        self._colours.addItem("By rating", True)
+        self._colours.addItem("By recording", False)
+        self._colours.setCurrentIndex(0 if self._settings.colour_by_rating else 1)
+        self._colours.activated.connect(self._choose_colours)
+        column.addWidget(self._colours)
         column.addWidget(self._legend)
         self._add_button = button("+  Add a shot", lambda: self._open_chooser("add"))
         column.addWidget(self._add_button)
@@ -464,10 +483,12 @@ class ReviewPage(QWidget):
         column.addWidget(self._music_list)
         column.addWidget(self._music_fit)
         column.addLayout(music_buttons)
-        column.addSpacing(18)
-        column.addWidget(self._message)
         column.addStretch(1)
         return panel
+
+    def _choose_colours(self, _: int) -> None:
+        self._settings.colour_by_rating = bool(self._colours.currentData())
+        self.refresh()
 
     def _build_editor(self) -> QWidget:
         self._shot_number = label()
@@ -476,20 +497,21 @@ class ReviewPage(QWidget):
         self._shot_source.setProperty("role", "data")
         self._shot_source.setTextFormat(Qt.TextFormat.RichText)
         self._shot_source.setWordWrap(True)
-        trims = QHBoxLayout()
+        self._trims: dict[tuple[bool, str], QPushButton] = {}  # by end and word
+        trims = QGridLayout()  # the start above the end, as wide as the panel allows
         trims.setSpacing(6)
         for end in (False, True):
-            trims.addWidget(label("End" if end else "Start"))
+            trims.addWidget(label("Trim end" if end else "Trim start"), int(end), 0)
             for step in TRIM_STEPS:
-                trim = button(f"{step:+g} s", functools.partial(self._trim, end, step))
+                word = "Longer" if (step > 0) == end else "Shorter"
+                trim = button(word, functools.partial(self._trim, end, step))
+                self._trims[end, word] = trim
                 trim.setToolTip(
-                    f"{'Lengthen' if (step > 0) == end else 'Shorten'} the shot at its "
+                    f"Make the shot {word.lower()} at its "
                     f"{'end' if end else 'start'} by {abs(step):g} s"
                 )
-                trims.addWidget(trim)
-            if not end:
-                trims.addSpacing(10)
-        trims.addStretch(1)
+                trims.addWidget(trim, int(end), 1 if word == "Longer" else 2)
+        trims.setColumnStretch(3, 1)
         self._loop_button = button("↻  Loop this shot", self._toggle_loop)
         self._loop_button.setToolTip("Play only this shot, again and again")
         actions = QHBoxLayout()
@@ -514,11 +536,16 @@ class ReviewPage(QWidget):
         column.addWidget(self._shot_number)
         column.addWidget(self._shot_title)
         self._name_row = QWidget()
-        naming = QHBoxLayout(self._name_row)
-        naming.setContentsMargins(0, 0, 0, 0)
+        teaching = QVBoxLayout(self._name_row)
+        teaching.setContentsMargins(0, 0, 0, 0)
+        teaching.setSpacing(6)
+        naming = QHBoxLayout()
         naming.setSpacing(6)
-        self._name_question = label("Right name?")
-        naming.addWidget(self._name_question)
+        self._name_question = label("Teach the app: right name?")
+        self._name_question.setWordWrap(True)
+        self._name_question.setToolTip("Counts like your answers in Label tricks")
+        teaching.addWidget(self._name_question)
+        teaching.addLayout(naming)
         yes = button("Yes", lambda: self._answer_name("yes"))
         yes.setToolTip("The trick's name is right")
         naming.addWidget(yes)
@@ -572,13 +599,17 @@ class ReviewPage(QWidget):
         mine.addStretch(1)
         column.addLayout(mine)
         column.addSpacing(6)
-        column.addWidget(label("Trim", "section"))
         column.addLayout(trims)
         column.addSpacing(6)
         column.addLayout(actions)
         column.addStretch(1)
-        column.addLayout(steps)
-        return panel
+        editor = QWidget()  # the way to the next shot stays in sight while the rest scrolls
+        whole = QVBoxLayout(editor)
+        whole.setContentsMargins(0, 0, 0, 0)
+        whole.setSpacing(10)
+        whole.addWidget(scrolling(panel), 1)
+        whole.addLayout(steps)
+        return editor
 
     def _build_chooser(self) -> QWidget:
         self._chooser_title = label(role="section")
@@ -604,7 +635,7 @@ class ReviewPage(QWidget):
     def _build_finder(self) -> QWidget:
         self._find_clip = QComboBox()
         self._find_clip.currentIndexChanged.connect(self._find_clip_changed)
-        self._find_slider = QSlider(Qt.Orientation.Horizontal)
+        self._find_slider = SeekSlider()
         self._find_slider.sliderMoved.connect(self._find_scrub)
         self._find_slider.sliderReleased.connect(lambda: self._play_clip(self._find_at))
         self._find_time = label(role="data")
@@ -621,9 +652,9 @@ class ReviewPage(QWidget):
         buttons.addStretch(1)
         buttons.addWidget(mark)
         hint = label(
-            "Play a whole recording. When the moment you want is on screen, press M or "
-            "Mark a shot here: a shot is built around it, cut in calm moments. FPVEdit "
-            "learns from what you mark.",
+            "Play a whole recording. Click along the bar, or press Left and Right to move "
+            "5 s. When the moment you want is on screen, press M or Mark a shot here: a shot "
+            "is built around it, cut in calm moments. FPVEdit learns from what you mark.",
             "hint",
         )
         hint.setWordWrap(True)
@@ -665,6 +696,8 @@ class ReviewPage(QWidget):
         self._choosing = None
         self._side.setCurrentIndex(0)
         self._video.clear_picture()
+        self._say("")  # it was about the montage before
+        self._nothing_plays()
         self.refresh()
 
     @property
@@ -721,7 +754,7 @@ class ReviewPage(QWidget):
     def enter_full_screen(self) -> None:
         if self._full_screen is not None or not self._current():
             return
-        window = FullScreen()
+        window = FullScreen(self.app_name)
         self._add_shortcuts(window)
         self._body.removeWidget(self._stage)
         window.layout_.addWidget(self._stage)
@@ -774,7 +807,8 @@ class ReviewPage(QWidget):
             try:
                 self._music.append(probe_audio(self._tools, Path(name)))
             except FPVEditError as exc:
-                problems.append(str(exc))
+                log.warning("could not add music: %s", exc)
+                problems.append(f"{Path(name).name} cannot be read as music")
         self._say("; ".join(problems) if problems else "")
         self._music_changed(len(self._music) - 1)
 
@@ -810,7 +844,7 @@ class ReviewPage(QWidget):
         self._music_list.setFixedHeight(min(len(self._music), 5) * 34 + 6)
         if self._music:
             self._music_list.setCurrentRow(min(max(keep, 0), len(self._music) - 1))
-        fit = describe_music(self._music, self._total())
+        fit = describe_music(self._music, self._total(), self.has_sound(self._current()))
         if self._music and self._music_preview.ffplay is None:
             fit += " (not heard in this preview: ffplay was not found)"
         self._music_fit.setText(fit)
@@ -888,6 +922,9 @@ class ReviewPage(QWidget):
     def _total(self) -> float:
         return sum(shot.duration for shot in self._current())
 
+    def _recorded_sound(self, shots: Sequence[Shot]) -> bool:
+        return any(self._info(shot).audio is not None for shot in shots)
+
     def _info(self, shot: Shot) -> MediaInfo:
         return self._infos[shot.clip]
 
@@ -940,12 +977,12 @@ class ReviewPage(QWidget):
                     colour=rating_colour(stars) if by_rating else None,
                 )
             )
+        self._colours.setVisible(not self._lines_mode)  # lines are not rated
         self._timeline.set_blocks(blocks)
         self._timeline.set_selected(self._selected if self._mode != "preview" else None)
         self._timeline.set_position(self._position)
         used = sorted({shot.clip for shot in shots})
         if by_rating:
-            self._legend_hint.setText("Rating in this montage")
             self._legend.setText(
                 "  ".join(
                     f"<span style='color:{rating_colour(n)}'>■</span> {n}★" for n in range(1, 6)
@@ -953,7 +990,6 @@ class ReviewPage(QWidget):
                 + "<br>5★ is the top fifth of these shots (tricks, passes, speed)"
             )
         else:
-            self._legend_hint.setText("One colour per recording")
             self._legend.setText(
                 "<br>".join(
                     f"<span style='color:{clip_colour(clip)}'>■</span> "
@@ -964,12 +1000,14 @@ class ReviewPage(QWidget):
         noun = self._noun()
         self._overview_total.setText(f"{plural(len(shots), noun)}, {timecode(total)}")
         self._refresh_music()
+        undoable = self._shots is not None and self._shots.can_undo
+        none_found = self._lines_mode and not shots and not undoable
         self._heading_summary.setText(
             self._no_lines
-            if self._lines_mode and not shots
+            if none_found
             else f"{plural(len(shots), noun)}, {timecode(total)} long. {self._summary}"
         )
-        if self._lines_mode and not shots:
+        if none_found:
             self._say(self._no_lines)
         self._show_time()
         self._show_editor()
@@ -1003,7 +1041,7 @@ class ReviewPage(QWidget):
         if asked is not None:
             answer = self._mine.answer(path, asked.time)
             self._name_question.setText(
-                f"Right name? ({asked.name})"
+                f"Teach the app: right name? ({asked.name})"
                 if answer is None
                 else f"You said: {'right' if answer == 'yes' else answer}"
             )
@@ -1078,7 +1116,7 @@ class ReviewPage(QWidget):
             f"Shot {index + 1}: you gave {stars}★ (app: {rating(shot, shots)}★). "
             f"{count} shot{'s' if count != 1 else ''} rated; the next Find shots learns from them."
         )
-        self._now.setText(f"You rated shot {index + 1}  {stars_text(stars)}")
+        self._now.show_words(f"You rated shot {index + 1}  {stars_text(stars)}")
         self._show_editor()
 
     def _answer_name(self, answer: str) -> None:
@@ -1101,8 +1139,13 @@ class ReviewPage(QWidget):
         self._say(f"Noted. {right} of {answered} trick names right so far.")
         self._show_editor()
 
+    def say(self, text: str) -> None:
+        """Show ``text`` beside the montage until the next message."""
+        self._say(text)
+
     def _say(self, text: str) -> None:
         self._message.setText(text)
+        self._message.setVisible(bool(text))
 
     # ----- thumbnails -----
 
@@ -1173,6 +1216,11 @@ class ReviewPage(QWidget):
         else:
             self._loop_selected()
 
+    def _nothing_plays(self) -> None:
+        """The button and the caption of an empty player."""
+        self._now.show_words("")
+        self._show_play_state()
+
     def _show_play_state(self) -> None:
         playing = self._video.playing
         self._play.setText("❚❚  Pause" if playing else "▶  Play")
@@ -1199,10 +1247,10 @@ class ReviewPage(QWidget):
         shots = self._current()
         shot = shots[index]
         state = "Looping" if looping else "Now"
-        self._now.setText(
-            f"{state}  {index + 1} of {len(shots)}   "
-            f"<span style='color:{clip_colour(shot.clip)}'>■</span> "
-            f"{self._name(shot)}   {headline(shot)}"
+        self._now.show_words(
+            f"{state} {index + 1} of {len(shots)}",
+            f"{self._name(shot)}   {headline(shot)}",
+            clip_colour(shot.clip),
         )
 
     def _show_time(self) -> None:
@@ -1262,6 +1310,9 @@ class ReviewPage(QWidget):
         self.refresh()
 
     def _step_shot(self, step: int) -> None:
+        if self._choosing == "find":
+            self._skip_in_recording(step * SEARCH_STEP_S)
+            return
         shots = self._current()
         if not shots or self._choosing is not None:
             return
@@ -1281,16 +1332,21 @@ class ReviewPage(QWidget):
         """After an edit: tell the window, redraw, and play from ``play_from``."""
         self.changed.emit()
         if not self._current():
-            self._pause_all()
-            self._video.clear_picture()
-            self._position = 0.0
-            self.refresh()
+            self._show_empty()
             return
         if self._mode == "shot" and self._selected is not None:
             self.refresh()
             self._loop_selected()
         else:
             self._play_montage(min(play_from, max(0.0, self._total() - 0.05)))
+
+    def _show_empty(self) -> None:
+        """There is no shot left: nothing plays and the overview is open."""
+        self._pause_all()
+        self._video.clear_picture()
+        self._position = 0.0
+        self._nothing_plays()
+        self.refresh()
 
     def _moved(self, index: int, gap: int) -> None:
         if self._shots is None or self._choosing is not None:
@@ -1401,7 +1457,7 @@ class ReviewPage(QWidget):
         self._mode = "clip"
         segment = Segment(self._infos[clip], 0.0, self._shots.clip_duration(clip))
         self._play_video([segment], 0, seconds)
-        self._now.setText(f"Searching   {self._infos[clip].path.name}")
+        self._now.show_words("Searching", self._infos[clip].path.name)
         self._show_play_state()
 
     def _toggle_clip(self) -> None:
@@ -1418,6 +1474,14 @@ class ReviewPage(QWidget):
         self._find_moved(tenths / 10)
         self._video.show_frame(self._infos[clip], self._find_at)
         self._show_play_state()
+
+    def _skip_in_recording(self, seconds: float) -> None:
+        """Move through the searched recording; it keeps playing, or stays paused."""
+        playing = self._video.playing
+        end = self._find_slider.maximum() / 10
+        self._find_scrub(round(min(end, max(0.0, self._find_at + seconds)) * 10))
+        if playing:
+            self._play_clip(self._find_at)
 
     def _find_moved(self, seconds: float) -> None:
         clip = self._searched()
@@ -1448,17 +1512,20 @@ class ReviewPage(QWidget):
             return
         self._choosing = None
         self._mode = "montage"
-        self._play_montage(self._position)
+        if self._current():
+            self._play_montage(self._position)
+        else:
+            self._show_empty()
 
     def _alternative_selected(self, row: int) -> None:
         if 0 <= row < len(self._alts):
             shot = self._alts[row]
             self._mode = "preview"
             self._play_video([Segment(self._info(shot), shot.start, shot.end)], loop=True)
-            self._now.setText(
-                f"Preview, not in the montage   "
-                f"<span style='color:{clip_colour(shot.clip)}'>■</span> "
-                f"{self._name(shot)}   {headline(shot)}"
+            self._now.show_words(
+                "Preview, not in the montage",
+                f"{self._name(shot)}   {headline(shot)}",
+                clip_colour(shot.clip),
             )
             self._show_play_state()
 

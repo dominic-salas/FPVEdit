@@ -138,6 +138,8 @@ class DotTitle(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
+        if not self.isEnabled():
+            painter.setOpacity(0.35)
         solid = self._cell <= SOLID_CELL  # separate dots this small read as an optical illusion
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, not solid)
         painter.setPen(Qt.PenStyle.NoPen)
