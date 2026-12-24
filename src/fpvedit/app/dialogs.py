@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from fpvedit import __version__
 from fpvedit.app.myratings import MyRatings
-from fpvedit.app.settings import AppSettings
+from fpvedit.app.settings import MOST_STARS, AppSettings
 from fpvedit.media import INSTALL_HINT
 
 CACHE_PATTERN = "*.measurements.npz"
@@ -47,6 +47,13 @@ def clear_cache(folder: Path | None) -> int:
     return removed
 
 
+def _heading(text: str) -> QLabel:
+    heading = QLabel(text)
+    heading.setProperty("role", "section")
+    heading.setContentsMargins(0, 12, 0, 0)  # apart from the group above
+    return heading
+
+
 class SettingsDialog(QDialog):
     def __init__(
         self,
@@ -60,30 +67,18 @@ class SettingsDialog(QDialog):
         self._settings = settings
         self._ratings = ratings
         self._cache_dir = cache_dir
-        self._folder = settings.output_folder
 
         self._encoder = QComboBox()
         self._encoder.addItem("NVIDIA GPU when available, else CPU", "auto")
         self._encoder.addItem("CPU only", "cpu")
         self._encoder.setCurrentIndex(max(0, self._encoder.findData(settings.encoder)))
 
-        self._folder_label = QLabel()
-        choose = QPushButton("Choose…")
-        choose.clicked.connect(self._choose_folder)
-        beside = QPushButton("Beside the first clip")
-        beside.clicked.connect(lambda: self._set_folder(None))
-        folder_row = QHBoxLayout()
-        folder_row.addWidget(self._folder_label, 1)
-        folder_row.addWidget(choose)
-        folder_row.addWidget(beside)
-        self._set_folder(self._folder)
-
         self._cache_label = QLabel()
-        clear = QPushButton("Clear")
-        clear.clicked.connect(self._clear_cache)
+        self._clear = QPushButton("Clear…")
+        self._clear.clicked.connect(self._clear_cache)
         cache_row = QHBoxLayout()
         cache_row.addWidget(self._cache_label, 1)
-        cache_row.addWidget(clear)
+        cache_row.addWidget(self._clear)
         self._show_cache()
 
         buttons = QDialogButtonBox(
@@ -93,26 +88,24 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
 
         form = QFormLayout(self)
-        form.addRow("Default video encoding", self._encoder)
-        self._rating = QCheckBox("Colour shots on the timeline by rating (1-5) instead of by clip")
-        self._rating.setChecked(settings.colour_by_rating)
-        form.addRow("Review", self._rating)
-        self._score = QCheckBox("Score my flights and keep my history in FlowFlight")
+        form.addRow(_heading("Export"))
+        form.addRow("Video encoding", self._encoder)
+        form.addRow(_heading("FlowFlight"))
+        self._score = QCheckBox("Score my flights and keep my history")
         self._score.setChecked(settings.score_flights)
-        form.addRow("FlowFlight", self._score)
-        self._learn = QCheckBox(
-            "Leave out shots I'd likely dislike, as learned from my ratings and edits "
-            "(from the next montage on)"
-        )
+        form.addRow("Scores", self._score)
+        form.addRow(_heading("My ratings"))
+        self._learn = QCheckBox("Leave out shots I'd likely dislike, from the next montage on")
+        self._learn.setToolTip("Learned from your ratings and edits")
         self._learn.setChecked(settings.learn_taste)
         self._min_stars = QComboBox()
-        for stars in range(2, 6):
-            self._min_stars.addItem(f"predicted below {stars} stars", stars)
+        for stars in range(2, MOST_STARS + 1):
+            self._min_stars.addItem(f"Shots predicted below {stars} stars", stars)
         self._min_stars.setCurrentIndex(max(0, self._min_stars.findData(settings.min_stars)))
         self._min_stars.setEnabled(settings.learn_taste)
         self._learn.toggled.connect(self._min_stars.setEnabled)
-        form.addRow("My ratings", self._learn)
-        form.addRow("Leave out shots", self._min_stars)
+        form.addRow("Taste", self._learn)
+        form.addRow("Leave out", self._min_stars)
         self._ratings_label = QLabel()
         self._forget = QPushButton("Clear my ratings…")
         self._forget.clicked.connect(self._clear_ratings)
@@ -121,29 +114,28 @@ class SettingsDialog(QDialog):
         ratings_row.addWidget(self._forget)
         self._show_ratings()
         form.addRow("Saved ratings", ratings_row)
-        form.addRow("Default folder for montages", folder_row)
+        form.addRow(_heading("Storage"))
         form.addRow("Saved measurements", cache_row)
         form.addRow(buttons)
 
-    def _set_folder(self, folder: Path | None) -> None:
-        self._folder = folder
-        self._folder_label.setText(str(folder) if folder else "the first clip's folder")
-
-    def _choose_folder(self) -> None:
-        start = str(self._folder or "")
-        name = QFileDialog.getExistingDirectory(self, "Save montages in", start)
-        if name:
-            self._set_folder(Path(name))
-
     def _show_cache(self) -> None:
-        megabytes = cache_size(self._cache_dir) / 1e6
+        size = cache_size(self._cache_dir)
+        megabytes = size / 1e6
+        self._clear.setEnabled(size > 0)
         self._cache_label.setText(
             f"{megabytes:.0f} MB (makes finding shots in the same clips again take seconds)"
         )
 
     def _clear_cache(self) -> None:
-        clear_cache(self._cache_dir)
-        self._show_cache()
+        answer = QMessageBox.question(
+            self,
+            "Clear saved measurements",
+            "Delete the saved measurements now? Finding shots in clips you have used before "
+            "takes as long as the first time again. Your recordings and scores are kept.",
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            clear_cache(self._cache_dir)
+            self._show_cache()
 
     def _show_ratings(self) -> None:
         count = self._ratings.count if self._ratings is not None else 0
@@ -161,7 +153,7 @@ class SettingsDialog(QDialog):
             self,
             "Clear my ratings",
             f"Forget all {self._ratings.count} of your shot ratings and what your edits "
-            "taught? What was learned from them goes too. This cannot be undone.",
+            "taught? What was learned from them goes too. This happens now and cannot be undone.",
         )
         if answer == QMessageBox.StandardButton.Yes:
             try:
@@ -172,11 +164,9 @@ class SettingsDialog(QDialog):
 
     def _save(self) -> None:
         self._settings.encoder = str(self._encoder.currentData())
-        self._settings.colour_by_rating = self._rating.isChecked()
         self._settings.score_flights = self._score.isChecked()
         self._settings.learn_taste = self._learn.isChecked()
         self._settings.min_stars = int(self._min_stars.currentData())
-        self._settings.output_folder = self._folder
         self.accept()
 
 
@@ -236,7 +226,6 @@ def ask_for_ffmpeg(parent: QWidget | None, name: str) -> Path | None:
 class ExportChoice:
     path: Path
     replace: bool  # the user agreed to replace an existing file
-    encoder: str
     open_folder: bool
     vertical: bool = False  # 9:16 for phones
     score_overlay: bool = False  # trick names and combo points drawn over the shots
@@ -275,10 +264,6 @@ class ExportDialog(QDialog):
         name_row = QHBoxLayout()
         name_row.addWidget(self._name, 1)
         name_row.addWidget(QLabel(".mp4"))
-        self._encoder = QComboBox()
-        self._encoder.addItem("NVIDIA GPU when available, else CPU", "auto")
-        self._encoder.addItem("CPU only", "cpu")
-        self._encoder.setCurrentIndex(max(0, self._encoder.findData(settings.encoder)))
         self._shape = QComboBox()
         self._shape.addItem("As recorded (landscape)", False)
         self._shape.addItem("Vertical 1080x1920 (the middle of the picture)", True)
@@ -307,7 +292,6 @@ class ExportDialog(QDialog):
         form.addRow("Shape", self._shape)
         form.addRow("", self._length_note)
         self._show_length_note()
-        form.addRow("Encoding", self._encoder)
         form.addRow("Music", music_label)
         form.addRow("", self._score)
         form.addRow("", self._open)
@@ -339,14 +323,12 @@ class ExportDialog(QDialog):
             if answer != QMessageBox.StandardButton.Yes:
                 return
             replace = True
-        encoder = str(self._encoder.currentData())
         if self._remember(folder):
             self._settings.output_folder = folder
-        self._settings.encoder = encoder
         self._settings.open_folder_after_export = self._open.isChecked()
         vertical = bool(self._shape.currentData())
         self._settings.vertical_export = vertical
         score = self._score.isChecked()
         self._settings.score_overlay = score
-        self.choice = ExportChoice(path, replace, encoder, self._open.isChecked(), vertical, score)
+        self.choice = ExportChoice(path, replace, self._open.isChecked(), vertical, score)
         self.accept()

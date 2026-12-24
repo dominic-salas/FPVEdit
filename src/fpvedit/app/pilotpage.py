@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -49,7 +50,15 @@ from fpvedit.history import (
 )
 from fpvedit.media import Tools
 
-CONDITIONS = (("All flights", None), ("Daylight", "daylight"), ("Low light", "low light"))
+CONDITIONS = (("Any light", None), ("Daylight", "daylight"), ("Low light", "low light"))
+PARTS = (  # of a score: its field, its name and what it says
+    ("difficulty", "Difficulty", "How much you flip, roll and spin per minute"),
+    ("variety", "Variety", "How many different turns you use, and how evenly"),
+    ("linking", "Linking", "How often one turn follows the last without a long gap"),
+    ("continuity", "Continuity", "How much of the flight has no idling or long lulls"),
+    ("smoothness", "Smoothness", "How clean the turning is, without shakes and corrections"),
+)
+SCORED_IN = {"difficulty": "Freestyle", "variety": "Freestyle", "linking": "Freestyle"}
 LABEL_WIDTH = 96
 LIST_HEIGHT = 240  # its own, so the list scrolls inside the page that scrolls
 
@@ -61,9 +70,9 @@ def _label(text: str = "", role: str = "eyebrow") -> QLabel:
 
 
 VIEWS = (
-    ("All flights, newest first", None),
-    ("Leaderboard: freestyle", "freestyle"),
-    ("Leaderboard: flow", "flow"),
+    ("Newest first", None),
+    ("Best freestyle first", "freestyle"),
+    ("Best flow first", "flow"),
 )
 
 
@@ -287,16 +296,9 @@ class PilotPage(QWidget):
         self._card_scores = _label("", "stat")
         self._reason = _label("", "hint")
         self._reason.setWordWrap(True)
-        self._bars: dict[str, PartBar] = {
-            key: PartBar(name)
-            for key, name in (
-                ("difficulty", "Difficulty"),
-                ("variety", "Variety"),
-                ("linking", "Linking"),
-                ("continuity", "Continuity"),
-                ("smoothness", "Smoothness"),
-            )
-        }
+        self._bars = {key: PartBar(name) for key, name, _ in PARTS}
+        for key, _, meaning in PARTS:
+            self._bars[key].setToolTip(f"{meaning}. Part of {SCORED_IN.get(key, 'Flow')}.")
         self._facts = _label("", "hint")
         self._facts.setWordWrap(True)
         self._combo = _label("", "stat")
@@ -319,6 +321,10 @@ class PilotPage(QWidget):
         self._anyway = QPushButton("Count it anyway")
         self._anyway.clicked.connect(self._toggle_anyway)
         self._anyway.hide()
+        self._remove = QPushButton("Remove flight…")
+        self._remove.setToolTip("Takes it out of your history. The recording is not deleted.")
+        self._remove.clicked.connect(self._ask_remove)
+        self._remove.hide()
         self._share = QPushButton("Save score card")
         self._share.setToolTip("Saves a picture to post if you want to. Nothing is uploaded.")
         self._share.clicked.connect(self._choose_card_file)
@@ -345,6 +351,7 @@ class PilotPage(QWidget):
         card_layout.addWidget(self._facts)
         card_layout.addWidget(self._combo)
         card_layout.addWidget(self._combo_chain)
+        card_layout.addWidget(self._remove, 0, Qt.AlignmentFlag.AlignLeft)
         card_layout.addStretch(1)
 
         rows = QVBoxLayout()
@@ -531,6 +538,7 @@ class PilotPage(QWidget):
         self._show_combo(flight)
         self._anyway.setVisible(bool(flight.disqualified))
         self._share.setVisible(flight.counts)
+        self._remove.show()
         self._anyway.setText("Stop counting it" if flight.count_anyway else "Count it anyway")
 
     def _show_combo(self, flight: Flight) -> None:
@@ -570,6 +578,7 @@ class PilotPage(QWidget):
         self._facts.setText("")
         self._anyway.hide()
         self._share.hide()
+        self._remove.hide()
         for bar in self._bars.values():
             bar.hide()
 
@@ -583,7 +592,7 @@ class PilotPage(QWidget):
 
     def save_card(self, path: Path) -> bool:
         """The selected flight's card as a picture, without the buttons on it."""
-        every = (self._anyway, self._share, self._replay, self._clip)
+        every = (self._anyway, self._share, self._replay, self._clip, self._remove)
         buttons = [b for b in every if b.isVisible()]
         for item in buttons:
             item.hide()
@@ -596,6 +605,20 @@ class PilotPage(QWidget):
         for item in buttons:
             item.show()
         return saved
+
+    def _ask_remove(self) -> None:
+        flight = self._current
+        if flight is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Remove flight",
+            f"Remove {flight.name} from your flights? Its scores no longer count. The "
+            "recording itself is not deleted; adding it here again scores it again.",
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._history.remove(flight.id)
+            self.refresh()
 
     def _toggle_anyway(self) -> None:
         if self._current is not None:

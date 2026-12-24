@@ -6,7 +6,7 @@ import html
 from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QResizeEvent
+from PySide6.QtGui import QHideEvent, QMouseEvent, QResizeEvent, QWheelEvent
 from PySide6.QtWidgets import (
     QFrame,
     QLabel,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -121,6 +122,47 @@ def scrolling(content: QWidget) -> QScrollArea:
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     area.setWidget(content)
     return area
+
+
+class SeekSlider(QSlider):
+    """A slider that jumps to where it is clicked and can be dragged on from there."""
+
+    def __init__(self) -> None:
+        super().__init__(Qt.Orientation.Horizontal)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # the page's own keys move the video
+
+    def _go_to(self, event: QMouseEvent) -> None:
+        share = event.position().x() / max(1, self.width() - 1)
+        span = self.maximum() - self.minimum()
+        there = self.minimum() + round(min(1.0, max(0.0, share)) * span)
+        if there == self.sliderPosition():
+            self.sliderMoved.emit(there)  # Qt says nothing, but the video must stop here
+        self.setSliderPosition(there)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.setSliderDown(True)  # so that `sliderMoved` is sent
+            self._go_to(event)
+        else:
+            event.ignore()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        event.ignore()  # it would move the handle without the video
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        super().hideEvent(event)
+        if self.isSliderDown():  # hidden during a drag, so no release will come
+            self.blockSignals(True)
+            self.setSliderDown(False)
+            self.blockSignals(False)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self.isSliderDown():
+            self._go_to(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.isSliderDown():
+            self.setSliderDown(False)  # sends `sliderReleased`
 
 
 def restyle(widget: QWidget, name: str, value: object) -> None:

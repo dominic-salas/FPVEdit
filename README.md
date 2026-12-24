@@ -39,7 +39,8 @@ never touched.
 3. **Your montage**: the shots play one after another. Click a shot on the timeline to loop
    it; trim its start or end, remove it, drag it to a new place, swap it for another shot
    from the same clip, or add any shot from any clip. Drag the playhead to scan through.
-   Add background music if you like; without it you hear the recordings' own sound. Ctrl+Z undoes.
+   Add background music if you like; without it the exported video keeps the
+   recordings' own sound, which the preview does not play. Ctrl+Z undoes.
    If you have edited the montage, the app asks before anything starts it again.
 4. **Export**: an H.264 MP4, as recorded (landscape) or **vertical 1080x1920 for Reels, Shorts
    and TikTok** (the middle of each shot, filling the screen). Your recordings are never changed.
@@ -95,14 +96,14 @@ Everything runs on your computer. Nothing is uploaded and there is no account or
 Your ratings, saved measurements and log are kept in `%LOCALAPPDATA%\FPVEdit`
 (Linux: `~/.local/share/FPVEdit`) and settings in the registry under
 `HKEY_CURRENT_USER\Software\FPVEdit`. Settings > Saved measurements > Clear and
-Settings > Clear my ratings empty them.
+Settings > Clear my ratings empty them. FlowFlight > Remove flight takes one flight out of your scores.
 
 ## Troubleshooting
 
 - **A clip is left out**: recordings with no flying in them (a bench test, a quad on a desk)
   give no shots, and recordings with a variable frame rate (phone or screen captures) are
   refused; convert them first with `ffmpeg -i in.mp4 -fps_mode cfr -r 60 out.mp4`.
-- **Export is slow**: without an NVIDIA GPU (or with Settings > Default video encoding set to CPU)
+- **Export is slow**: without an NVIDIA GPU (or with Settings > Video encoding set to CPU)
   the video is encoded on the CPU, which takes longer.
 - **Something went wrong**: the app says so in one sentence and keeps the details in its log.
   Menu > Open the log folder, and attach `fpvedit.log` to a

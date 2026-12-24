@@ -470,7 +470,10 @@ def test_without_music_the_recordings_are_heard_or_nothing(
 
     window = make_window()
     window._settings.output_folder = tmp_path / "out"
-    heard = "No music. You will hear the recordings' own sound."
+    heard = (
+        "No music. The exported video keeps the recordings' own sound; "
+        "the preview in Review has none."
+    )
     silent = "No music. The montage is silent."
     track = AudioStream(1, "aac", 48000, 2)
     for audio, said in ((track, heard), (None, silent)):
@@ -923,7 +926,7 @@ def test_back_and_forward_reach_label_tricks(
     assert window._pages.currentIndex() == window.LABEL
 
 
-@pytest.mark.parametrize("way", ["first page", "menu", "shortcut"])
+@pytest.mark.parametrize("way", ["menu", "shortcut"])
 def test_rate_shots_without_clips_asks_for_a_folder(
     make_window: Callable[..., Any],
     plan: MontagePlan,
@@ -937,9 +940,7 @@ def test_rate_shots_without_clips_asks_for_a_folder(
     asked_for = pick_folder(plan.infos[0].path.parent)
     window = make_window()
     window._show_page(window.CLIPS)
-    if way == "first page":
-        window._quick_rate.click()
-    elif way == "menu":
+    if way == "menu":
         window._rate_action.trigger()
     else:
         window.show()
@@ -1091,11 +1092,28 @@ def test_the_shot_panel_is_no_wider_than_its_place(
     review._name_row.show()
     review._name_question.setText("Teach the app: right name? (inverted yaw spin)")
     QApplication.processEvents()
-    area = review._side.currentWidget()
-    assert isinstance(area, QScrollArea)
+    area = review._side.currentWidget().findChild(QScrollArea)
+    assert area is not None
     inside = area.widget()
     assert inside is not None
     assert inside.minimumSizeHint().width() <= area.viewport().width()
+
+
+def test_the_shot_panels_buttons_are_in_sight_on_a_small_screen(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    window = reviewing(make_window(), plan)
+    window._show_page(window.REVIEW)
+    window.resize(1280, 672)  # a 1080p screen at 150%
+    window.show()
+    review = window._review
+    review._picked(0, 0.1)
+    review._name_row.show()
+    QApplication.processEvents()
+    for step in (review._previous, review._next, review._swap_button):
+        assert step.visibleRegion().boundingRect() == step.rect()
 
 
 # ----- step 10: plain messages -----
@@ -1265,17 +1283,6 @@ def test_clear_my_ratings_is_off_when_there_are_none(
     monkeypatch.setattr(QMessageBox, "question", lambda *_, **__: QMessageBox.StandardButton.Yes)
     dialog._forget.click()
     assert not dialog._forget.isEnabled()
-
-
-# ----- step 12 -----
-
-
-def test_settings_shared_with_export_are_called_defaults(make_window: Callable[..., Any]) -> None:
-    from fpvedit.app.dialogs import SettingsDialog
-
-    window = make_window()
-    settings = _texts(SettingsDialog(window._settings, None, window))
-    assert "Default video encoding" in settings and "Default folder for montages" in settings
 
 
 # ----- found when the whole change was reviewed -----
@@ -1580,3 +1587,265 @@ def test_a_flight_added_twice_is_counted_once() -> None:
     flights.waiting.remove(b)
     flights.add([a, b])
     assert flights.text() == "Reading 1 of 2"
+
+
+# ----- the review of every control -----
+
+
+def _finding(window: Any) -> Any:
+    """The review page with the search for a missed shot open and nothing playing."""
+    review = window._review
+    review._open_finder()
+    review._pause_all()
+    return review
+
+
+def test_a_click_on_the_search_slider_moves_the_video(
+    make_window: Callable[..., Any], plan: MontagePlan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    window = reviewing(make_window(), plan)
+    window.show()
+    review = _finding(window)
+    QApplication.processEvents()
+    played: list[float] = []
+    monkeypatch.setattr(review, "_play_clip", played.append)
+    slider = review._find_slider
+    there = QPoint(round(slider.width() * 0.7), slider.height() // 2)
+    QTest.mouseClick(slider, Qt.MouseButton.LeftButton, pos=there)
+    length = slider.maximum() / 10
+    assert review._find_at == pytest.approx(0.7 * length, abs=0.05 * length)
+    assert played == [review._find_at]
+
+
+def test_the_arrow_keys_move_through_the_searched_recording(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = reviewing(make_window(), plan)
+    review = _finding(window)
+    review._find_moved(0.0)
+    review._step_shot(1)
+    assert review._find_at == 5.0
+    review._step_shot(-1)
+    review._step_shot(-1)
+    assert review._find_at == 0.0
+    for _ in range(100):
+        review._step_shot(1)
+    assert review._find_at == pytest.approx(review._find_slider.maximum() / 10)
+
+
+def test_a_flight_can_be_removed_from_the_history(
+    make_window: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    window = make_window()
+    save_flights(window, 3)
+    window._open_pilot()
+    pilot = window._pilot
+    gone = pilot._current
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+    asked: list[str] = []
+
+    def answer(_parent: object, _title: str, text: str, *_: object) -> object:
+        asked.append(text)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+    pilot._remove.click()
+    assert len(window._history.flights()) == 3
+    pilot._remove.click()
+    assert gone.id not in [flight.id for flight in window._history.flights()]
+    assert len(window._history.flights()) == 2
+    assert gone.name in asked[0] and "recording itself is not deleted" in asked[0]
+
+
+def test_the_score_card_picture_leaves_out_the_remove_button(
+    make_window: Callable[..., Any], tmp_path: Path
+) -> None:
+    window = make_window()
+    save_flights(window, 1)
+    with window._history._db as db:
+        db.execute("UPDATE flights SET disqualified = ''")
+    window._open_pilot()
+    pilot = window._pilot
+    seen: list[bool] = []
+    grab = pilot._card.grab
+
+    def watched(area: Any) -> Any:
+        seen.append(pilot._remove.isHidden())
+        return grab(area)
+
+    pilot._card.grab = watched
+    window.show()
+    assert pilot.save_card(tmp_path / "card.png")
+    assert seen == [True] and not pilot._remove.isHidden()
+
+
+def test_settings_keep_only_what_is_not_asked_elsewhere(make_window: Callable[..., Any]) -> None:
+    from fpvedit.app.dialogs import ExportDialog, SettingsDialog
+
+    window = make_window()
+    settings = _texts(SettingsDialog(window._settings, None, window))
+    for heading in ("Export", "FlowFlight", "My ratings", "Storage"):
+        assert heading in settings.split("\n")
+    assert "Video encoding" in settings
+    assert "folder" not in settings and "timeline" not in settings
+    export = _texts(ExportDialog(Path("m.mp4"), window._settings, "", window))
+    assert "Save in" in export and "Encoding" not in export
+
+
+def test_timeline_colours_are_chosen_beside_their_legend(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = reviewing(make_window(), plan)
+    review = window._review
+    assert review._colours.currentText() == "By rating" and "★" in review._legend.text()
+    review._colours.setCurrentIndex(1)
+    review._colours.activated.emit(1)
+    assert not window._settings.colour_by_rating
+    assert plan.infos[0].path.name in review._legend.text()
+
+
+def test_the_first_page_only_asks_for_clips(make_window: Callable[..., Any]) -> None:
+    from PySide6.QtWidgets import QPushButton
+
+    window = make_window()
+    names = [b.text() for b in window._drop_zone.findChildren(QPushButton)]
+    assert names == ["Add clips", "Add a folder"]
+
+
+def test_flowflight_dropdowns_say_what_they_choose(make_window: Callable[..., Any]) -> None:
+    pilot = make_window()._pilot
+    light = [pilot._filter.itemText(i) for i in range(pilot._filter.count())]
+    order = [pilot._view.itemText(i) for i in range(pilot._view.count())]
+    assert light == ["Any light", "Daylight", "Low light"]
+    assert order == ["Newest first", "Best freestyle first", "Best flow first"]
+    assert all(bar.toolTip() for bar in pilot._bars.values())
+
+
+def test_trim_buttons_say_longer_or_shorter(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = reviewing(make_window(), plan)
+    review = window._review
+    review._picked(0, 0.0)
+    before = review._current()[0].duration
+    review._trims[False, "Shorter"].click()
+    assert review._current()[0].duration == pytest.approx(before - 0.5)
+    review._trims[False, "Longer"].click()
+    assert review._current()[0].duration == pytest.approx(before)
+    review._trims[True, "Shorter"].click()
+    assert review._current()[0].duration == pytest.approx(before - 0.5)
+
+
+def test_the_stars_limit_stops_at_four(make_window: Callable[..., Any]) -> None:
+    from fpvedit.app.dialogs import SettingsDialog
+
+    window = make_window()
+    window._settings.min_stars = 5  # as an older version could save it
+    limits = SettingsDialog(window._settings, None, window)._min_stars
+    assert [limits.itemData(i) for i in range(limits.count())] == [2, 3, 4]
+    assert limits.currentData() == window._settings.min_stars == 4
+
+
+def test_the_menu_turns_off_what_would_do_nothing(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = make_window()
+    menu = window._menu_button.menu()
+    items = {action.text(): action for action in menu.actions()}
+    undo, remove = items["Undo"], items["Remove all clips"]
+    menu.aboutToShow.emit()
+    assert not undo.isEnabled() and not remove.isEnabled()
+    menu.aboutToHide.emit()
+    assert undo.isEnabled()  # or Ctrl+Z would stay off
+    reviewing(window, plan)
+    menu.aboutToShow.emit()
+    assert remove.isEnabled() and not undo.isEnabled()
+    window._review._picked(0, 0.0)
+    window._review.remove_selected()
+    menu.aboutToShow.emit()
+    assert undo.isEnabled()
+    window._open_pilot()
+    menu.aboutToShow.emit()
+    assert not undo.isEnabled()
+
+
+def test_clearing_measurements_asks_first(
+    make_window: Callable[..., Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from fpvedit.app.dialogs import SettingsDialog
+
+    window = make_window()
+    cache = tmp_path / "measured"
+    cache.mkdir()
+    assert not SettingsDialog(window._settings, cache, window)._clear.isEnabled()
+    kept = cache / "a.measurements.npz"
+    kept.write_bytes(b"x" * 100)
+    dialog = SettingsDialog(window._settings, cache, window)
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: answers.pop(0))
+    dialog._clear.click()
+    assert kept.exists()
+    dialog._clear.click()
+    assert not kept.exists() and not dialog._clear.isEnabled()
+
+
+def test_adding_listed_clips_again_says_so(
+    make_window: Callable[..., Any], plan: MontagePlan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = make_window()
+    paths = [info.path for info in plan.infos]
+    monkeypatch.setattr(window, "_pick_clips", lambda: paths)
+    window._choose_clips()
+    assert not window._clips_message.text()
+    window._choose_clips()
+    assert "already on the list" in window._clips_message.text()
+    reviewing(window, plan)
+    window._choose_clips()
+    assert window._pages.currentIndex() == window.REVIEW
+    assert "already on the list" in window._review._message.text()
+
+
+def test_clips_dropped_on_the_list_again_say_so(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    window = make_window()
+    paths = [info.path for info in plan.infos]
+    window._clips.dropped.emit(paths)
+    window._clips.dropped.emit(paths)
+    assert "already on the list" in window._clips_message.text()
+
+
+def test_the_search_slider_is_let_go_when_it_is_hidden(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    window = reviewing(make_window(), plan)
+    window.show()
+    review = _finding(window)
+    slider = review._find_slider
+    assert slider.focusPolicy() == Qt.FocusPolicy.NoFocus  # the page's own keys move the video
+    QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=QPoint(100, slider.height() // 2))
+    assert slider.isSliderDown()
+    review.mark_here()
+    assert not slider.isVisible() and not slider.isSliderDown()
+
+
+def test_clearing_ratings_in_settings_updates_the_open_shot(
+    make_window: Callable[..., Any], plan: MontagePlan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = reviewing(make_window(), plan)
+    drawn: list[bool] = []
+    monkeypatch.setattr("fpvedit.app.window.SettingsDialog.exec", lambda _: 0)
+    monkeypatch.setattr(window._review, "refresh", lambda: drawn.append(True))
+    window._open_settings()
+    assert drawn

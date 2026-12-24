@@ -22,7 +22,20 @@
   change it.
 - **AnaHD** shows that it is opening, and if it never appears the page says so and offers to try
   again. What it printed is kept in the log.
-- Without music, Review and Export now say that you will hear the recordings' own sound.
+- Without music, Review and Export now say that the exported video keeps the recordings' own
+  sound, and that the preview has none.
+- **Remove a flight** from your FlowFlight history, such as a test clip. The recording is not
+  deleted, and the flight stays away until you add it to FlowFlight again.
+- **Find a missed shot**: click anywhere along the bar to go there, or press Left and Right to
+  move 5 s.
+- **Controls where you use them.** Timeline colours are chosen beside their legend in Review,
+  the save folder only when exporting and the video encoding only in Settings, which is now in
+  four groups. The first page only asks for clips; Rate shots and Label tricks are under Menu
+  and on the clips page.
+- **Clearer words.** Trim buttons say Longer and Shorter, the FlowFlight lists say what they
+  choose, and hovering a part of a score explains it. Adding recordings that are already listed
+  says so, clearing saved measurements asks first, and the menu turns off what would do nothing.
+- Leaving out shots by predicted stars stops at 4: "below 5" left out nearly everything.
 - **Mouse side buttons.** The Back and Forward buttons on the side of the mouse (and the Back and
   Forward keys) now work in FPVEdit and okFPV. Back does what the page's own back control does:
   Review goes to Clips (first closing an open shot editor, chooser or finder panel), Done to

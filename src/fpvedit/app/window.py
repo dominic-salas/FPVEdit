@@ -492,15 +492,6 @@ class MainWindow(QMainWindow):
         buttons.setSpacing(8)
         buttons.addWidget(button("Add clips", self._choose_clips, primary=True))
         buttons.addWidget(button("Add a folder", self._choose_folder))
-        buttons.addSpacing(24)
-        self._quick_rate = button("★  Rate shots", self._rate_folder)
-        self._quick_rate.setToolTip("Pick a folder of recordings and rate their shots, no montage")
-        buttons.addWidget(self._quick_rate)
-        self._quick_label = button("Label tricks", lambda: self.open_labeling())
-        self._quick_label.setToolTip(
-            "Name the tricks in your latest recordings, so the app learns your names"
-        )
-        buttons.addWidget(self._quick_label)
         buttons.addStretch(1)
         zone = QVBoxLayout(self._drop_zone)
         zone.setContentsMargins(72, 48, 72, 48)
@@ -521,7 +512,7 @@ class MainWindow(QMainWindow):
 
         # With clips: the list in playing order, and one next step.
         self._clips = ClipList()
-        self._clips.dropped.connect(self.add_paths)
+        self._clips.dropped.connect(self._add_chosen)
         self._clips.source_chosen.connect(self._set_clip_source)
         self._clips.model().rowsMoved.connect(lambda *_: self._clips_moved())
         self._clips_summary = eyebrow()
@@ -750,15 +741,19 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         menu.setToolTipsVisible(True)
         self._menu_button.setMenu(menu)
+        menu.aboutToShow.connect(self._refresh_menu)
+        menu.aboutToHide.connect(self._refresh_controls)  # the shortcuts work again
         if self._product.modes:
             menu.addAction(self._theme_action)
             menu.addSeparator()
         open_key, undo_key = QKeySequence.StandardKey.Open, QKeySequence.StandardKey.Undo
         menu.addAction(action("Add clips…", self._choose_clips, open_key, idle=True))
         menu.addAction(action("Add a folder of clips…", self._choose_folder, idle=True))
-        menu.addAction(action("Remove all clips", self._clear_clips, idle=True))
+        self._remove_all_action = action("Remove all clips", self._clear_clips, idle=True)
+        menu.addAction(self._remove_all_action)
         menu.addSeparator()
-        menu.addAction(action("Undo", self._undo, undo_key, idle=True))
+        self._undo_action = action("Undo", self._undo, undo_key, idle=True)
+        menu.addAction(self._undo_action)
         menu.addSeparator()
         menu.addAction(action("Settings…", self._open_settings, "Ctrl+,"))
         self._rate_action = action("Rate shots…", self._open_rating, "Ctrl+R", idle=True)
@@ -775,6 +770,14 @@ class MainWindow(QMainWindow):
         menu.addAction(action(f"About {self._product.name}", self._about))
         menu.addSeparator()
         menu.addAction(action("Quit", self.close, QKeySequence.StandardKey.Quit))
+
+    def _refresh_menu(self) -> None:
+        """Turn off what would do nothing, while the menu is open."""
+        if self._busy():
+            return  # these are off already, and say why
+        self._remove_all_action.setEnabled(self._clips.count() > 0)
+        undoable = self._shots is not None and self._shots.can_undo
+        self._undo_action.setEnabled(self._on_review() and undoable)
 
     def _busy_reason(self) -> str:
         """Why something cannot be done now, or nothing when it can."""
@@ -1099,7 +1102,8 @@ class MainWindow(QMainWindow):
 
     def _save_scores(self, clips: Sequence[Clip], batch: int | None = None) -> int | None:
         """Score analysed recordings and add them to the pilot's history; returns how many
-        were new there, or None when they could not all be saved."""
+        were new there, or None when they could not all be saved. With ``batch`` the pilot
+        added them on the FlowFlight page, which brings back a flight they had removed."""
         if self._history is None or not self._settings.score_flights:
             return 0
         scored = [
@@ -1108,7 +1112,7 @@ class MainWindow(QMainWindow):
             if clip.cuts is not None
         ]
         try:
-            new = self._history.record(scored, batch=batch)
+            new = self._history.record(scored, batch=batch, again=batch is not None)
             for clip in clips:
                 if clip.cuts is not None and clip.lines:
                     longest = max(line.duration for line in clip.lines)
@@ -1230,7 +1234,7 @@ class MainWindow(QMainWindow):
         if self._pages.currentIndex() == self.PILOT:
             self._add_flights(paths)
         else:
-            self.add_paths(paths)
+            self._add_chosen(paths)
 
     def clip_paths(self) -> list[Path]:
         return [Path(self._clips.item(i).data(PATH)) for i in range(self._clips.count())]
@@ -1331,12 +1335,7 @@ class MainWindow(QMainWindow):
         files = video_files(paths)
         if paths and not files and not stay:
             where = paths[0].name if len(paths) == 1 and paths[0].is_dir() else "what you added"
-            said = f"No recordings (.ts or .mp4) in {where}."
-            if self._on_review():
-                self._review.say(said)
-            else:
-                self._show_page(self.CLIPS)
-                self._say_on_clips(said)
+            self._say_here(f"No recordings (.ts or .mp4) in {where}.")
         if not files:
             return False
         known = {clip_key(p) for p in self.clip_paths()}
@@ -1360,6 +1359,24 @@ class MainWindow(QMainWindow):
                 self._show_page(self.CLIPS)
         return True
 
+    def _add_chosen(self, paths: list[Path]) -> None:
+        """`add_paths` for what the pilot picked or dropped; says so when nothing is new."""
+        listed = {clip_key(path) for path in self.clip_paths()}
+        files = video_files(paths)
+        if files and not self._busy() and all(clip_key(path) in listed for path in files):
+            said = "That recording is" if len(files) == 1 else "Those recordings are"
+            self._say_here(f"{said} already on the list.")
+        else:
+            self.add_paths(paths)
+
+    def _say_here(self, text: str) -> None:
+        """Show ``text`` in Review when it is open, else on the clips page."""
+        if self._on_review():
+            self._review.say(text)
+        else:
+            self._show_page(self.CLIPS)
+            self._say_on_clips(text)
+
     def _pick_clips(self) -> list[Path]:
         start = str(self._settings.clip_folder or "")
         names, _ = QFileDialog.getOpenFileNames(
@@ -1370,7 +1387,7 @@ class MainWindow(QMainWindow):
         return [Path(n) for n in names]
 
     def _choose_clips(self) -> None:
-        self.add_paths(self._pick_clips())
+        self._add_chosen(self._pick_clips())
 
     def _rate_folder(self) -> None:
         """Straight to rating: the clips of a folder (the last one used is offered first)."""
@@ -1487,7 +1504,7 @@ class MainWindow(QMainWindow):
         return share, f"{text}   {left}" if left else text
 
     def _choose_folder(self) -> None:
-        self.add_paths(self._pick_folder())
+        self._add_chosen(self._pick_folder())
 
     def _pick_folder(self) -> list[Path]:
         start = str(self._settings.clip_folder or "")
@@ -1957,7 +1974,8 @@ class MainWindow(QMainWindow):
         self._open_after = choice.open_folder
         self._refresh_output()
         plan, shots = self._plan, self._shots.shots
-        tools, force, device, vertical = self._tools, self._force, choice.encoder, choice.vertical
+        tools, force, vertical = self._tools, self._force, choice.vertical
+        device = self._settings.encoder
         score_overlay = choice.score_overlay
         sounds = self._streak_sounds()
         try:
@@ -2167,9 +2185,8 @@ class MainWindow(QMainWindow):
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self._settings, self._cache_dir, self, self._review.ratings)
         dialog.exec()  # ratings may have been cleared even if it was cancelled
-        self._refresh_output()
         self._score_import()  # scoring may have been turned on or off
-        self._review.refresh()  # the timeline colours may have changed
+        self._review.refresh()  # the open shot shows its rating and name
 
     def _open_data(self) -> None:
         base = data_folder()
