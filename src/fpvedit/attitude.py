@@ -44,6 +44,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from fpvedit.errors import FPVEditError
+from fpvedit.highlights import RULES_SCALE
 from fpvedit.media import NO_WINDOW, MediaInfo, Tools
 from fpvedit.motion import Lens
 from fpvedit.osd import glyph_pixels
@@ -99,10 +100,9 @@ class AttitudeConfig:
     # On its side: the quad's yaw axis within this cosine of level (more than 45 degrees
     # from straight up or down).
     side_cos: float = 0.71
-    # The rates given show about this share of a fast turn (`highlights.RULES_SCALE`): they
-    # are scaled up by it where gravity could not settle the angle, such as a makita flip,
-    # whose net turn is about the vertical.
-    flow_reads: float = 0.67
+    # The rates given show this share of a fast turn: they are scaled up by it where gravity
+    # could not settle the angle, such as a makita flip, whose net turn is about the vertical.
+    flow_reads: float = RULES_SCALE
 
 
 @dataclass(frozen=True)

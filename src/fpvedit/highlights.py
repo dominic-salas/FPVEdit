@@ -166,10 +166,13 @@ def time_mask(count: int, fps: float, start: float, end: float) -> BoolArray:
 
 
 # The rules here and in `montage`, `combo`, `scoring` and `tricks` had their turning thresholds
-# set on a flow that read about two thirds of a true turn (against two gyro logs: 0.66, 0.78
-# and 0.70 of pitch, yaw and roll by day, 0.56, 0.72 and 0.61 at night). Turning is measured
-# true now, from the picture as from a gyro log, so it is put in that scale for them.
-RULES_SCALE = 0.67
+# set on a flow that read less than a true turn (against two gyro logs: 0.66, 0.78 and 0.70 of
+# pitch, yaw and roll by day, 0.56, 0.72 and 0.61 at night) and took some flying past things for
+# turning. Turning is measured true now, from the picture as from a gyro log, so it is put in a
+# scale for them. On 7 recordings 0.75 finds as many flips as the old flow did (124, not 122)
+# and the same 19 of the 21 tricks a pilot named there. On 16, with 76 named tricks and 11
+# moments that are no trick, 0.67 finds 57 and 4 of them, 0.75 finds 61 and 4, 0.85 66 and 7.
+RULES_SCALE = 0.75
 
 
 def true_share(measurements: Measurements) -> FloatArray:

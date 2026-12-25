@@ -88,6 +88,7 @@ from fpvedit.app.look import BRAND, DotTitle, StatusDot, app_icon, icon_pixmap
 from fpvedit.app.model import FlightImport, ShotList, lines_montage
 from fpvedit.app.pilotpage import PilotPage
 from fpvedit.app.plain import failure, plain, reason
+from fpvedit.app.preview import PreviewView
 from fpvedit.app.ratepage import RatePage
 from fpvedit.app.review import ReviewPage, describe_music
 from fpvedit.app.settings import AppSettings
@@ -2170,6 +2171,8 @@ class MainWindow(QMainWindow):
         self._analysis.shutdown()
         self._reader.stop()
         self._review.shutdown()
+        for view in self.findChildren(PreviewView):  # on any page: a running one ends in a crash
+            view.shutdown()
         super().closeEvent(event)
 
     def _close_cancelled(self) -> None:

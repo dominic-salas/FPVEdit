@@ -244,7 +244,8 @@
   than a star rating. The taste is always learned now; Settings > My ratings only decides
   whether shots predicted low are left out.
 - Shots offered to add or swap come in the order of your predicted stars.
-- Closing the window while a frame of a recording is being read no longer ends in a crash.
+- Closing the window while a video plays, or while a frame of a recording is being read, no
+  longer ends in a crash.
 
 ## 1.1.0 (2026-10-22)
 

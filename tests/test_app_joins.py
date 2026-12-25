@@ -1865,6 +1865,22 @@ def test_closing_waits_for_the_frame_being_read(
     assert not stills.isRunning() and asked == [1.0]
 
 
+def test_closing_stops_a_video_playing_on_any_page(
+    make_window: Callable[..., Any], plan: MontagePlan
+) -> None:
+    from fpvedit.app.preview import PreviewView, Segment
+
+    window = reviewing(make_window(), plan)
+    views = window.findChildren(PreviewView)
+    assert len(views) >= 3  # Review, Rate shots and Label tricks
+    for view in views:
+        view.play([Segment(plan.infos[0], 0.0, 10.0)], loop=True)
+    players = [view._playback for view in views]
+    wait(lambda: all(player.isRunning() for player in players))
+    window.close()
+    assert not any(view.playing for view in views)
+
+
 def test_clearing_ratings_in_settings_updates_the_open_shot(
     make_window: Callable[..., Any], plan: MontagePlan, monkeypatch: pytest.MonkeyPatch
 ) -> None:
