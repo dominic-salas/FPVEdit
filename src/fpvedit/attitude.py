@@ -99,9 +99,9 @@ class AttitudeConfig:
     # On its side: the quad's yaw axis within this cosine of level (more than 45 degrees
     # from straight up or down).
     side_cos: float = 0.71
-    # The flow reads about this share of a fast turn (measured against a gyro,
-    # `gyro.PICTURE_SCALE`): its rates are scaled up by it where gravity could not settle
-    # the angle, such as a makita flip, whose net turn is about the vertical.
+    # The rates given show about this share of a fast turn (`highlights.RULES_SCALE`): they
+    # are scaled up by it where gravity could not settle the angle, such as a makita flip,
+    # whose net turn is about the vertical.
     flow_reads: float = 0.67
 
 

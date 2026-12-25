@@ -17,11 +17,10 @@ The log has its own clock and its own axes, so two things are found before it is
   night flight) the camera model's usual offset is used.
 
 The gyro then replaces the flow's turning rates frame by frame (each frame gets the mean
-rate between it and the frame before, as the flow measures). The app's other turn rules
-(where a flip is, a tic-toc's rocking, a trippy spin, where a cut may fall) were tuned on
-the flow, which reads about two thirds of the true angle, so the gyro's rates are put in
-that same scale (`PICTURE_SCALE`) and those rules keep their meaning. The fast turns
-themselves are measured whole from the true rates (`attitude.Attitude`, as gravity would),
+rate between it and the frame before, as the flow measures), and the app's other turn rules
+(where a flip is, a tic-toc's rocking, a trippy spin, where a cut may fall) see both in the
+scale they were tuned in (`highlights.RULES_SCALE`). The fast turns themselves are measured
+whole from the true rates (`attitude.Attitude`, as gravity would),
 so trick names come from the real angle (`tricks.name_measured`).
 
 Gyroflow's GCSV format: https://docs.gyroflow.xyz/app/technical-details/gcsv-format
@@ -39,6 +38,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from fpvedit.attitude import Attitude, AttitudeConfig, Turn, estimate_uptilt, fast_turns
+from fpvedit.highlights import RULES_SCALE, true_share
 from fpvedit.measure import Measurements
 from fpvedit.motion import CONFIDENCE, PITCH, ROLL
 from fpvedit.trickreader.track import Track, from_gyro
@@ -48,6 +48,7 @@ Mapping3 = tuple[tuple[int, int], tuple[int, int], tuple[int, int]]
 
 GYRO_SUFFIX = ".gcsv"
 HEADER_LIMIT = 64  # a GCSV header is a few lines; more without data is not a GCSV
+LOG_LIMIT = 500_000_000  # bytes; an hour of a camera's 1 kHz log is well under this
 CLIP_SHARE = 0.995  # a raw reading this close to the 16-bit limit is a clipped one
 
 # Camera axes (x right, y down, z forward) as (log column, sign), by (id, orientation).
@@ -63,12 +64,6 @@ KNOWN_OFFSETS: dict[str, float] = {"thumb2": 0.040}
 # way round: at rest it read as looking down in 7 of 8 logs though it is mounted looking
 # up, and the gyro agreed better with them turned round (2026-12-23).
 KNOWN_ACCEL_SIGNS: dict[str, tuple[float, float, float]] = {"thumb2": (-1.0, 1.0, -1.0)}
-
-
-# What the flow reads of a true turn: the picture's turning against the gyro's, fitted on
-# the two Thumb 2 flights, came to 0.66, 0.78 and 0.70 (pitch, yaw, roll; day) and 0.56,
-# 0.72 and 0.61 (night). The turn rules' thresholds are in the flow's scale.
-PICTURE_SCALE = 0.67
 
 
 MOST_SKIPPED = 0.01  # a log with more damaged lines than this share is not trusted
@@ -131,6 +126,7 @@ class GyroSync:
     drift: float  # s per s of recording
     match: float  # mean per-axis correlation with the picture's turning (NaN: not checked)
     windows: int  # stretches that agreed (0: the camera's usual offset was used)
+    beyond: int = 0  # stretches that would fit best further out than any offset tried
 
     def offset_at(self, seconds: float) -> float:
         return self.offset + self.drift * seconds
@@ -151,6 +147,8 @@ def gyro_log_path(video: Path) -> Path | None:
 def read_gyro_log(path: Path) -> GyroLog:
     """Read a Gyroflow GCSV log (``t,gx,gy,gz[,...]`` with its scales in the header)."""
     try:
+        if path.stat().st_size > LOG_LIMIT:
+            raise GyroLogError(f"{path.name} is too big to be a recording's gyro log")
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError as exc:
         raise GyroLogError(f"{path.name} could not be read ({exc})") from exc
@@ -216,7 +214,29 @@ def read_gyro_log(path: Path) -> GyroLog:
 
 
 def _camera_axes(rates: FloatArray, axes: Mapping3) -> FloatArray:
-    return np.stack([sign * rates[:, column] for column, sign in axes], axis=1)
+    return np.stack([sign * rates[..., column] for column, sign in axes], axis=-1)
+
+
+class _Turning:
+    """A log's turning, added up once and then read off for any frames and offsets."""
+
+    def __init__(self, log: GyroLog) -> None:
+        middle = 0.5 * (log.rates[1:] + log.rates[:-1])  # trapezoids
+        turned = np.cumsum(middle * np.diff(log.times)[:, None], axis=0)
+        self._times = log.times
+        self._turned = np.vstack([np.zeros((1, 3)), turned])
+
+    def rates(
+        self, frames: range, fps: float, offsets: FloatArray | float, drift: float = 0.0
+    ) -> tuple[FloatArray, NDArray[np.bool_]]:
+        """Mean deg/s about the log's own axes over each of ``frames``, and whether the log
+        covers it, for every one of ``offsets`` (its shape comes first in the results)."""
+        times = (np.arange(frames.start, frames.stop + 1) - 1) / fps
+        edges = times - (np.asarray(offsets, dtype=np.float64)[..., None] + drift * times)
+        at = np.stack([np.interp(edges, self._times, column) for column in self._turned.T], -1)
+        widths = np.maximum(np.diff(edges, axis=-1), 1e-9)
+        covered = (edges[..., :-1] >= self._times[0]) & (edges[..., 1:] <= self._times[-1])
+        return np.diff(at, axis=-2) / widths[..., None], covered
 
 
 def frame_rates(
@@ -227,30 +247,26 @@ def frame_rates(
     Frame k gets the mean rate the log shows between frames k-1 and k (row 0: from one
     frame before it), the log's time being the frame's time less the offset there.
     """
-    rates = _camera_axes(log.rates, axes)
-    steps = np.diff(log.times)
-    middle = 0.5 * (rates[1:] + rates[:-1])  # trapezoids
-    turned = np.vstack([np.zeros((1, 3)), np.cumsum(middle * steps[:, None], axis=0)])
-    frame_times = (np.arange(count + 1) - 1) / fps
-    edges = frame_times - (offset + drift * frame_times)
-    at = np.stack([np.interp(edges, log.times, turned[:, a]) for a in range(3)], axis=1)
-    widths = np.diff(edges)
-    result = np.diff(at, axis=0) / np.maximum(widths, 1e-9)[:, None]
-    covered = (edges[:-1] >= log.times[0]) & (edges[1:] <= log.times[-1])
-    return result, covered
+    rates, covered = _Turning(log).rates(range(count), fps, offset, drift)
+    return _camera_axes(rates, axes), covered
+
+
+def _alike(gyro: FloatArray, flow: FloatArray, trusted: NDArray[np.bool_]) -> FloatArray:
+    """How alike (correlation) each axis of ``gyro`` (rows) and of ``flow`` (columns) turn
+    over the ``trusted`` frames; NaN where either stands still or there are too few."""
+    if trusted.sum() < 10:
+        return np.full((3, 3), np.nan)
+    a, b = gyro[trusted], flow[trusted]
+    a, b = a - a.mean(axis=0), b - b.mean(axis=0)
+    spread_a, spread_b = a.std(axis=0), b.std(axis=0)
+    spread_a[spread_a < 1e-6] = np.nan
+    spread_b[spread_b < 1e-6] = np.nan
+    return a.T @ b / len(a) / np.outer(spread_a, spread_b)
 
 
 def _match(gyro: FloatArray, flow: FloatArray, trusted: NDArray[np.bool_]) -> float:
     """Mean per-axis correlation of two (frames, 3) rate series over ``trusted`` frames."""
-    if trusted.sum() < 10:
-        return math.nan
-    scores = []
-    for axis in range(3):
-        a, b = gyro[trusted, axis], flow[trusted, axis]
-        if a.std() < 1e-6 or b.std() < 1e-6:
-            return math.nan
-        scores.append(float(np.corrcoef(a, b)[0, 1]))
-    return float(np.mean(scores))
+    return float(np.mean(np.diag(_alike(gyro, flow, trusted))))
 
 
 def _trusted_flow(measurements: Measurements, config: GyroConfig) -> NDArray[np.bool_]:
@@ -272,20 +288,19 @@ def find_axes(
     trusted = _trusted_flow(measurements, config)
     fps, count = measurements.fps, len(measurements)
     offsets = np.arange(config.search_s[0], config.search_s[1] + 1e-9, 4 * config.coarse_step_s)
+    turning = _Turning(log)
+    alike = []  # per offset, how the log's columns turn like the picture's axes
+    for offset in offsets:
+        rates, covered = turning.rates(range(count), fps, float(offset))
+        alike.append(_alike(rates, flow, trusted & covered))
+    tables = np.stack(alike)
     scored: list[tuple[float, Mapping3]] = []
     for order in itertools.permutations(range(3)):
         for signs in itertools.product((1, -1), repeat=3):
             axes: Mapping3 = tuple(zip(order, signs, strict=True))  # type: ignore[assignment]
-            best = max(
-                (
-                    _match(gyro, flow, trusted & covered)
-                    for gyro, covered in (
-                        frame_rates(log, axes, count, fps, float(o)) for o in offsets
-                    )
-                ),
-                key=lambda s: -1.0 if math.isnan(s) else s,
-            )
-            scored.append((-1.0 if math.isnan(best) else best, axes))
+            matches = np.mean([s * tables[:, c, a] for a, (c, s) in enumerate(axes)], axis=0)
+            told = matches[np.isfinite(matches)]
+            scored.append((float(told.max()) if len(told) else -1.0, axes))
     scored.sort(key=lambda item: item[0], reverse=True)
     (top, axes), (second, _) = scored[0], scored[1]
     if top < config.axes_min_match or top - second < config.axes_margin:
@@ -302,35 +317,40 @@ def sync(
     fps, count = measurements.fps, len(measurements)
     flow = np.nan_to_num(measurements.motion[:, PITCH : ROLL + 1])
     trusted = _trusted_flow(measurements, config)
-    low, high = config.search_s
-    coarse = np.arange(low, high + 1e-9, config.coarse_step_s)
-    series = {float(o): frame_rates(log, axes, count, fps, float(o)) for o in coarse}
+    coarse = np.arange(config.search_s[0], config.search_s[1] + 1e-9, config.coarse_step_s)
+    around = np.arange(-config.coarse_step_s, config.coarse_step_s + 1e-9, config.fine_step_s)
+    turning = _Turning(log)
     width = max(10, round(config.window_s * fps))
     found: list[tuple[float, float, float]] = []  # (middle s, offset, match)
+    beyond = 0
     for start in range(0, max(1, count - width // 2), width):
         part = slice(start, min(count, start + width))
         if trusted[part].mean() < config.min_frames:
             continue
-        best, best_offset = -1.0, math.nan
-        for offset, (gyro, covered) in series.items():
-            score = _match(gyro[part], flow[part], (trusted & covered)[part])
-            if not math.isnan(score) and score > best:
-                best, best_offset = score, offset
-        if best < config.min_match:
+
+        def told(offsets: FloatArray, part: slice = part) -> FloatArray:
+            rates, covered = turning.rates(range(part.start, part.stop), fps, offsets)
+            gyro = _camera_axes(rates, axes)
+            fits = [
+                _match(g, flow[part], trusted[part] & c) for g, c in zip(gyro, covered, strict=True)
+            ]
+            return np.nan_to_num(np.array(fits, dtype=np.float64), nan=-1.0)
+
+        scores = told(coarse)
+        best = int(scores.argmax())
+        if scores[best] < config.min_match:
             continue
-        step = config.fine_step_s
-        for offset in np.arange(
-            best_offset - config.coarse_step_s, best_offset + 1e-9 + config.coarse_step_s, step
-        ):
-            gyro, covered = frame_rates(log, axes, count, fps, float(offset))
-            score = _match(gyro[part], flow[part], (trusted & covered)[part])
-            if not math.isnan(score) and score > best:
-                best, best_offset = score, float(offset)
+        if best in (0, len(coarse) - 1):  # it still rises there: the true offset is further out
+            beyond += 1
+            continue
+        fine = coarse[best] + around
+        scores = told(fine)
+        best = int(scores.argmax())
         middle = (part.start + (part.stop - part.start) / 2) / fps
-        found.append((middle, best_offset, best))
+        found.append((middle, float(fine[best]), float(scores[best])))
     if not found:
         usual = KNOWN_OFFSETS.get(log.camera, 0.0)
-        return GyroSync(axes, usual, 0.0, math.nan, 0)
+        return GyroSync(axes, usual, 0.0, math.nan, 0, beyond)
     middles = np.array([f[0] for f in found])
     offsets = np.array([f[1] for f in found])
     matches = np.array([f[2] for f in found])
@@ -342,7 +362,8 @@ def sync(
         else:
             offset = float(np.median(offsets))
     gyro, covered = frame_rates(log, axes, count, fps, offset, drift)
-    return GyroSync(axes, offset, drift, _match(gyro, flow, trusted & covered), len(found))
+    match = _match(gyro, flow, trusted & covered)
+    return GyroSync(axes, offset, drift, match, len(found), beyond)
 
 
 def coverage(measurements: Measurements, log: GyroLog, sync_: GyroSync) -> NDArray[np.bool_]:
@@ -355,13 +376,13 @@ def coverage(measurements: Measurements, log: GyroLog, sync_: GyroSync) -> NDArr
 
 def with_gyro(measurements: Measurements, log: GyroLog, sync_: GyroSync) -> Measurements:
     """``measurements`` with the turning rates read from the gyro wherever the log covers
-    the frame, in the flow's scale (`PICTURE_SCALE`). Speed, approach and how sure the
-    picture's motion fit was stay the picture's: the gyro cannot see them."""
+    the frame, as the picture would read them (`true_share`). Speed, approach and how sure
+    the picture's motion fit was stay the picture's: the gyro cannot see them."""
     rates, covered = frame_rates(
         log, sync_.axes, len(measurements), measurements.fps, sync_.offset, sync_.drift
     )
     motion = measurements.motion.copy()
-    motion[covered, PITCH : ROLL + 1] = PICTURE_SCALE * rates[covered]
+    motion[covered, PITCH : ROLL + 1] = true_share(measurements) * rates[covered]
     return replace(measurements, motion=motion)
 
 
@@ -398,15 +419,15 @@ def gyro_attitude(
     *,
     covered: NDArray[np.bool_] | None = None,
 ) -> Attitude:
-    """Every fast turn of gyro ``rotation`` (deg/s: pitch, yaw, roll, in the flow's scale
-    as `with_gyro` leaves it), measured whole: the angle and axis are what the gyro turned
-    through, so each is a checked turn.
+    """Every fast turn of gyro ``rotation`` (deg/s: pitch, yaw, roll, in `RULES_SCALE`),
+    measured whole: the angle and axis are what the gyro turned through, so each is a
+    checked turn.
 
     ``covered`` marks the frames the log covers (`coverage`); a turn reaching outside them
     was read from the picture, not the gyro, so it is left out here and named from the
     picture as on any clip."""
     config = config or GyroConfig()
-    rotation = np.nan_to_num(rotation) / PICTURE_SCALE
+    rotation = np.nan_to_num(rotation) / RULES_SCALE
     spans = _widened(rotation, fast_turns(rotation, fps, attitude_config), fps, config)
     turns = []
     for start, end in spans:

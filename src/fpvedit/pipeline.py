@@ -36,7 +36,7 @@ from fpvedit.errors import (
     OutputExistsError,
 )
 from fpvedit.flight import FlightConfig, runs
-from fpvedit.highlights import Interval, Selection, SelectionConfig
+from fpvedit.highlights import RULES_SCALE, Interval, Selection, SelectionConfig
 from fpvedit.learned import LearnedNames
 from fpvedit.lines import Line, LinesConfig, find_lines, no_lines_message, pick_lines
 from fpvedit.measure import MeasureConfig, Measurements
@@ -63,7 +63,7 @@ from fpvedit.montage import (
     find_moments,
     pick_shots,
 )
-from fpvedit.motion import READS, USUAL_READS
+from fpvedit.motion import READS
 from fpvedit.overlay import (
     VERTICAL,
     OverlayConfig,
@@ -597,7 +597,7 @@ def picture_view(
         throttle = np.interp(times, source, signals.throttle.values, left=np.nan, right=np.nan)
 
     view = View(
-        signals.rotation,
+        signals.rotation / RULES_SCALE,
         cuts.fps,
         signals.confidence,
         gravity=known_readings(gravity),
@@ -605,7 +605,7 @@ def picture_view(
         ground=[] if onto is None else off_the_ground(onto, signals.confidence, cuts.fps),
         throttle=throttle,
         climb=climbing(signals.altitude, count, cuts.fps),
-        reads=USUAL_READS if signals.lens is None else READS,
+        reads=READS,
     )
     tilt, _ = tilt_of(view.turning, view.confidence, view.fps)
     return dataclasses.replace(view, uptilt=tilt)
@@ -1038,7 +1038,7 @@ def measure_turns(
     for (clip, cuts), gravity in zip(clips, readings, strict=True):
         logged = cuts.signals.attitude
         if logged is not None and logged.source == "gyro":
-            rates = np.nan_to_num(cuts.signals.rotation) / gyro.PICTURE_SCALE
+            rates = np.nan_to_num(cuts.signals.rotation) / RULES_SCALE
             found = attitude.with_side_yaw(logged, rates, cuts.fps, gravity)
         else:
             found = attitude.measure(cuts.signals.rotation, cuts.fps, gravity)
@@ -1319,6 +1319,9 @@ def gyro_measurements(
         note = f"{path.name}'s axes do not match the picture; {fallback}"
         return measurements, None, [note], None
     fit = gyro.sync(log, axes, measurements)
+    if fit.beyond > fit.windows:
+        note = f"{path.name} does not line up with the picture (is it another flight's log?)"
+        return measurements, None, [f"{note}; {fallback}"], None
     how = (
         f"lined up with the picture at {fit.offset * 1000:+.0f} ms"
         if fit.windows

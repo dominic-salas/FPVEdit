@@ -17,7 +17,6 @@ from fpvedit import attitude, gyro
 from fpvedit.attitude import Attitude, Turn
 from fpvedit.combo import find_tricks
 from fpvedit.gyro import (
-    PICTURE_SCALE,
     GyroLogError,
     frame_rates,
     gyro_attitude,
@@ -26,10 +25,11 @@ from fpvedit.gyro import (
     sync,
     with_gyro,
 )
+from fpvedit.highlights import RULES_SCALE
 from fpvedit.measure import Measurements
 from fpvedit.media import Tools
 from fpvedit.montage import CutMap, Moment, MomentKind, MontageConfig, Shot
-from fpvedit.motion import CONFIDENCE, PITCH, ROLL
+from fpvedit.motion import CONFIDENCE, PITCH, ROLL, USUAL_READS
 from fpvedit.pairing import Alignment, Pair
 from fpvedit.pipeline import (
     Clip,
@@ -97,14 +97,14 @@ def true_turning(seconds: float, seed: int = 0) -> np.ndarray:
 
 def picture_of(rates: np.ndarray, frames: int, offset: float) -> Measurements:
     """Measurements whose flow turning is the true ``rates`` (500 Hz) as frames show it:
-    two thirds of the size, frame k showing the log ``offset`` seconds earlier."""
+    a little short through the usual lens, frame k showing the log ``offset`` seconds earlier."""
     times = np.arange(len(rates)) / RATE_HZ
     middle = 0.5 * (rates[1:] + rates[:-1])
     turned = np.vstack([np.zeros((1, 3)), np.cumsum(middle / RATE_HZ, axis=0)])
     edges = (np.arange(frames + 1) - 1) / FPS - offset
     at = np.stack([np.interp(edges, times, turned[:, a]) for a in range(3)], axis=1)
     motion = np.zeros((frames, 6))
-    motion[:, PITCH : ROLL + 1] = PICTURE_SCALE * np.diff(at, axis=0) * FPS
+    motion[:, PITCH : ROLL + 1] = np.array(USUAL_READS) * np.diff(at, axis=0) * FPS
     motion[:, CONFIDENCE] = 0.9
     motion[0] = np.nan
     zeros = np.zeros(frames)
@@ -152,6 +152,15 @@ def test_a_broken_log_is_refused_with_the_reason(tmp_path: Path, text: str, prob
         read_gyro_log(path)
 
 
+def test_a_file_far_too_big_for_a_log_is_not_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = write_log(tmp_path / "a.gcsv", np.zeros((1000, 3)))
+    monkeypatch.setattr(gyro, "LOG_LIMIT", 1000)
+    with pytest.raises(GyroLogError, match="too big"):
+        read_gyro_log(path)
+
+
 def test_the_log_beside_a_recording_is_found_whatever_its_case(tmp_path: Path) -> None:
     video = tmp_path / "Thumb2_0018.MP4"
     video.write_bytes(b"")
@@ -183,6 +192,15 @@ def test_the_log_is_lined_up_with_the_picture(tmp_path: Path, offset: float) -> 
     assert found.windows >= 2
     assert found.offset_at(30.0) == pytest.approx(offset, abs=0.004)
     assert found.match > 0.95
+
+
+def test_a_log_that_starts_too_far_from_the_picture_is_not_forced_to_fit(tmp_path: Path) -> None:
+    rates = true_turning(60.0)
+    # Slow turning, as in cruising: half a second off still looks alike at the search's edge.
+    slow = np.stack([np.convolve(axis, np.ones(500) / 500, "same") for axis in rates.T], axis=1)
+    log = read_gyro_log(write_log(tmp_path / "a.gcsv", slow))
+    found = sync(log, THUMB2, picture_of(slow, round(59 * FPS), 0.5))
+    assert found.windows == 0 and found.beyond >= 2
 
 
 def test_a_slow_clock_drift_is_followed(tmp_path: Path) -> None:
@@ -241,7 +259,7 @@ def test_turns_are_measured_whole_with_their_slow_start_and_finish() -> None:
     turn(rotation, 2.0, 0, 360, 0.9)  # back flip
     turn(rotation, 5.0, 2, -720, 1.4)  # double roll
     turn(rotation, 9.0, 0, -260, 0.8)  # three quarters of a front flip
-    found = gyro_attitude(PICTURE_SCALE * rotation, FPS)
+    found = gyro_attitude(RULES_SCALE * rotation, FPS)
     assert found.source == "gyro"
     degrees = [round(t.degrees) for t in found.turns]
     assert degrees == pytest.approx([360, 720, 260], abs=6)  # the slow ends counted too
@@ -254,7 +272,7 @@ def test_turns_are_measured_whole_with_their_slow_start_and_finish() -> None:
 def test_a_flip_finished_by_levelling_out_slowly_is_still_whole() -> None:
     rotation = np.zeros((300, 3))
     turn(rotation, 1.0, 0, 300, 0.6)  # the pilot levels out the last 60 degrees slowly
-    found = gyro_attitude(PICTURE_SCALE * rotation, FPS)
+    found = gyro_attitude(RULES_SCALE * rotation, FPS)
     assert [t.whole for t in found.turns] == [1]
 
 
@@ -271,7 +289,7 @@ def test_turns_the_log_does_not_cover_are_left_to_the_picture() -> None:
     turn(rotation, 9.0, 0, 240, 0.9)  # after the log ended: a flip the picture read short
     covered = np.zeros(900, dtype=bool)
     covered[:450] = True
-    found = gyro_attitude(PICTURE_SCALE * rotation, FPS, covered=covered)
+    found = gyro_attitude(RULES_SCALE * rotation, FPS, covered=covered)
     assert [round(t.start) for t in found.turns] == [2]  # never scaled up as if exact
 
 

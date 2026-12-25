@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -7,14 +9,16 @@ from flight_fixtures import Timeline
 from fpvedit.errors import NoFlightContentError
 from fpvedit.flight import detect_flight
 from fpvedit.highlights import (
+    RULES_SCALE,
     CutReason,
+    MotionSummary,
     Selection,
     SelectionMode,
     mask_to_intervals,
     select_highlights,
     window_sum,
 )
-from fpvedit.motion import PITCH, ROLL, SPEED
+from fpvedit.motion import PITCH, READS, ROLL, SPEED, USUAL_READS, Lens
 
 
 def select(timeline: Timeline) -> Selection:
@@ -202,3 +206,14 @@ def test_without_osd_a_flip_into_a_hover_is_not_a_crash() -> None:
     selection = select(timeline)
     assert not any(c.reason is CutReason.CRASH for c in selection.cuts)
     assert kept(selection, 29)
+
+
+def test_the_rules_see_a_turn_the_same_through_any_lens() -> None:
+    true = np.array([300.0, -200.0, 500.0])
+    seen = []
+    for lens, reads in ((None, USUAL_READS), (Lens(110.0, 0.9), READS)):
+        measurements = Timeline(10.0).measurements()
+        measurements.motion[100:110, PITCH : ROLL + 1] = true * np.array(reads)
+        seen.append(MotionSummary(replace(measurements, lens=lens)).rotation[105])
+    assert seen[0] == pytest.approx(RULES_SCALE * true)
+    assert seen[1] == pytest.approx(RULES_SCALE * true)

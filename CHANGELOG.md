@@ -32,6 +32,15 @@
   is also read on its own, and a trick gets the name most of the three readings give it. The
   camera that saw the turn more clearly counts for more, and what one camera alone read from a
   blur is left out.
+- **Your answers teach only what they can.** An answer given in Label tricks names similar turns
+  later on. Whole flights are now read in true degrees, so answers about turns measured the old
+  way no longer rename them; new answers do.
+- **Every trick the app can name is in the trick book,** with what it looks like. Fourteen were
+  missing, among them the Rubix cube, the Immelmann and the moonwalk.
+- **A gyro log that belongs to another flight is refused.** The app used to take the closest fit
+  it could find. Finding how an unknown camera's gyro sits is also about 70 times quicker.
+- The rules that find shots, crashes and dead space see turning in the scale they were set on,
+  now that it is measured in full.
 - Closing the window twice, or after its analysis had stopped, no longer ends in an error.
 - **The altitude is read from the OSD.** Where the goggles' recording shows it, a split-S or a
   tornado dive has to lose height to be called one.

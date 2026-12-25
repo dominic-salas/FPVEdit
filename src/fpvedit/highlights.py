@@ -41,7 +41,7 @@ from numpy.typing import NDArray
 from fpvedit.errors import NoFlightContentError
 from fpvedit.flight import FlightState, Screen, ScreenEvent, rolling_median, runs
 from fpvedit.measure import Measurements
-from fpvedit.motion import DIVERGENCE, PITCH, ROLL, SPEED
+from fpvedit.motion import DIVERGENCE, PITCH, READS, ROLL, SPEED, USUAL_READS
 
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
@@ -165,14 +165,26 @@ def time_mask(count: int, fps: float, start: float, end: float) -> BoolArray:
     return mask
 
 
+# The rules here and in `montage`, `combo`, `scoring` and `tricks` had their turning thresholds
+# set on a flow that read about two thirds of a true turn (against two gyro logs: 0.66, 0.78
+# and 0.70 of pitch, yaw and roll by day, 0.56, 0.72 and 0.61 at night). Turning is measured
+# true now, from the picture as from a gyro log, so it is put in that scale for them.
+RULES_SCALE = 0.67
+
+
+def true_share(measurements: Measurements) -> FloatArray:
+    """What ``measurements`` read of a true pitch, yaw and roll."""
+    return np.array(USUAL_READS if measurements.lens is None else READS)
+
+
 class MotionSummary:
-    """Per-frame motion summaries used by the policy."""
+    """Per-frame motion summaries used by the policy, turning in `RULES_SCALE`."""
 
     def __init__(self, measurements: Measurements) -> None:
         fps = measurements.fps
         motion = np.nan_to_num(measurements.motion)
         self.fps = fps
-        self.rotation = motion[:, PITCH : ROLL + 1]
+        self.rotation = motion[:, PITCH : ROLL + 1] * (RULES_SCALE / true_share(measurements))
         self.rate = np.linalg.norm(self.rotation, axis=1)
         self.speed = motion[:, SPEED]
         self.divergence = motion[:, DIVERGENCE]

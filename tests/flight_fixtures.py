@@ -2,15 +2,26 @@
 
 A `Timeline` starts as calm level flight with the OSD showing, and spans of it are then
 turned into other things: the OSD cleared (with or without text), static, a still
-camera, fast tumbling, a flip.
+camera, fast tumbling, a flip. Its turning is in the rules' scale (`RULES_SCALE`), and
+measured as the usual lens would read it.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
+from fpvedit.highlights import RULES_SCALE
 from fpvedit.measure import Measurements
-from fpvedit.motion import CONFIDENCE, DIVERGENCE, FIELDS, PITCH, ROLL, SPEED, YAW
+from fpvedit.motion import (
+    CONFIDENCE,
+    DIVERGENCE,
+    FIELDS,
+    PITCH,
+    ROLL,
+    SPEED,
+    USUAL_READS,
+    YAW,
+)
 
 FPS = 20.0
 BANDS = 16
@@ -96,13 +107,15 @@ class Timeline:
         return self
 
     def measurements(self) -> Measurements:
+        motion = self.motion.copy()
+        motion[:, PITCH : ROLL + 1] *= np.array(USUAL_READS) / RULES_SCALE
         return Measurements(
             fps=FPS,
             brightness=self.brightness,
             contrast=self.contrast,
             noise=self.noise,
             change=self.change,
-            motion=self.motion,
+            motion=motion,
             layout=self.layout,
             text=self.text,
             thumbnails=np.zeros((self.count // 6, 36, 48), dtype=np.uint8),
