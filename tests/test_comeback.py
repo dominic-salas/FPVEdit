@@ -143,13 +143,13 @@ def test_answers_are_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     asked: list[comeback.Turn] = []
     tools: Any = None
 
-    def find(tools: Any, info: Any, turn: comeback.Turn) -> SameScene | None:
+    def find(tools: Any, info: Any, turn: comeback.Turn, lens: Any) -> SameScene | None:
         asked.append(turn)
         return scene if turn.start == 1.0 else None
 
     monkeypatch.setattr(comeback, "find", find)
     turns = [comeback.Turn(1.0, 2.0), comeback.Turn(5.0, 6.0)]
     for _ in range(2):
-        found = comeback.find_all(tools, [(info, turns)], cache_dir=tmp_path)
+        found = comeback.find_all(tools, [(info, turns, None)], cache_dir=tmp_path)
         assert found == [[scene]]
     assert len(asked) == 2

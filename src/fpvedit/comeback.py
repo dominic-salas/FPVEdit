@@ -28,8 +28,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from fpvedit.attitude import load_cache, save_cache
+from fpvedit.lens import Lens
 from fpvedit.media import NO_WINDOW, MediaInfo, Tools
-from fpvedit.motion import FisheyeCamera, MotionConfig, solve_rotation
+from fpvedit.motion import solve_rotation
 from fpvedit.osd import glyph_pixels
 from fpvedit.seeking import file_seconds
 from fpvedit.trickreader.strokes import Stroke
@@ -142,7 +143,7 @@ def _details(frame: GrayFrame, config: ComebackConfig) -> Details:
 
 
 def _matched(
-    a: Details, b: Details, size: tuple[int, int], config: ComebackConfig
+    a: Details, b: Details, size: tuple[int, int], lens: Lens | None, config: ComebackConfig
 ) -> tuple[int, int, FloatArray] | None:
     """(details that agree, details matched, the turn of the scene) between two pictures."""
     if a[1] is None or b[1] is None or min(len(a[0]), len(b[0])) < config.few:
@@ -156,9 +157,12 @@ def _matched(
     if len(kept) < config.few:
         return None
     height, width = size
-    camera = FisheyeCamera(width, height, MotionConfig().hfov_deg)
-    first = camera.rays(a[0][[i for i, _ in kept]])
-    second = camera.rays(b[0][[j for _, j in kept]])
+    # The lens's width is that of the whole picture, bars and all.
+    half = (width if lens is None else config.width) / 2
+    first, second = (
+        (lens or Lens()).rays((points.astype(np.float64) - [width / 2, height / 2]) / half)
+        for points in (a[0][[i for i, _ in kept]], b[0][[j for _, j in kept]])
+    )
     fit = solve_rotation(
         first, second, math.radians(config.apart_deg), 400, np.random.default_rng(0)
     )
@@ -172,10 +176,11 @@ def _angle(rotation: FloatArray) -> float:
 def compare(
     before: Sequence[tuple[float, GrayFrame]],
     after: Sequence[tuple[float, GrayFrame]],
+    lens: Lens | None = None,
     config: ComebackConfig | None = None,
 ) -> SameScene | None:
     """How the camera turned from the pictures ``before`` a turn to those ``after`` it
-    ((s, picture) each); None when they do not clearly show the same scene."""
+    ((s, picture) each, through ``lens``); None when they do not clearly show the same scene."""
     config = config or ComebackConfig()
 
     def sharp(given: Sequence[tuple[float, GrayFrame]]) -> list[tuple[float, GrayFrame, Details]]:
@@ -185,7 +190,7 @@ def compare(
     found = [
         (*match, a[0], b[0])
         for a, b in itertools.product(sharp(before), sharp(after))
-        for match in [_matched(a[2], b[2], a[1].shape[:2], config)]
+        for match in [_matched(a[2], b[2], a[1].shape[:2], lens, config)]
         if match is not None
     ]
     if not found:
@@ -201,7 +206,11 @@ def compare(
 
 
 def find(
-    tools: Tools, info: MediaInfo, turn: Turn, config: ComebackConfig | None = None
+    tools: Tools,
+    info: MediaInfo,
+    turn: Turn,
+    lens: Lens | None = None,
+    config: ComebackConfig | None = None,
 ) -> SameScene | None:
     """`compare` for one turn of a recording."""
     config = config or ComebackConfig()
@@ -210,27 +219,28 @@ def find(
     timed = [(first + k / config.fps, frame) for k, frame in enumerate(frames)]
     before = [one for one in timed if one[0] <= turn.start + config.into_s]
     after = [one for one in timed if one[0] >= turn.end - config.into_s]
-    return compare(before, after, config)
+    return compare(before, after, lens, config)
 
 
-def _key(info: MediaInfo, turn: Turn) -> str:
+def _key(info: MediaInfo, turn: Turn, lens: Lens | None) -> str:
     stat = info.path.stat()
+    seen = "" if lens is None else f"|{lens.width:.1f}|{lens.bend:.3f}|{lens.stretch:.3f}"
     span = f"{turn.start:.2f}|{turn.end:.2f}"
-    return f"{info.path}|{stat.st_size}|{stat.st_mtime_ns}|{span}|v{VERSION}"
+    return f"{info.path}|{stat.st_size}|{stat.st_mtime_ns}|{span}{seen}|v{VERSION}"
 
 
 def find_all(
     tools: Tools,
-    wanted: Sequence[tuple[MediaInfo, Sequence[Turn]]],
+    wanted: Sequence[tuple[MediaInfo, Sequence[Turn], Lens | None]],
     *,
     cache_dir: Path | None = None,
     progress: Callable[[str, float], None] | None = None,
 ) -> list[list[SameScene]]:
-    """The turns of each recording whose views before and after show the same scene. The
-    answers, "none" too, are cached in ``cache_dir``."""
+    """The turns of each recording (seen through its lens, if known) whose views before and
+    after show the same scene. The answers, "none" too, are cached in ``cache_dir``."""
     path = cache_dir / CACHE_NAME if cache_dir is not None else None
     cache = load_cache(path)
-    todo = {_key(info, t): (info, t) for info, turns in wanted for t in turns}
+    todo = {_key(info, t, lens): (info, t, lens) for info, turns, lens in wanted for t in turns}
     todo = {key: one for key, one in todo.items() if key not in cache}
     if todo:
         with ThreadPoolExecutor(WORKERS) as pool:
@@ -248,8 +258,8 @@ def find_all(
         [
             SameScene(row[0], row[1], (row[2], row[3], row[4]), row[5])
             for t in turns
-            for row in [cache.get(_key(info, t))]
+            for row in [cache.get(_key(info, t, lens))]
             if isinstance(row, list) and len(row) == 6
         ]
-        for info, turns in wanted
+        for info, turns, lens in wanted
     ]

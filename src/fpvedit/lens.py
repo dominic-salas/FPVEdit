@@ -33,6 +33,8 @@ from fpvedit.seeking import file_seconds
 FloatArray = NDArray[np.float64]
 GrayFrame = NDArray[np.uint8]
 
+# What the flow reads of a clear turn once the lens is known.
+FLOW_READS = 0.93
 VERSION = 1  # bump when the answers change (it is part of their cache's keys)
 CACHE_NAME = "lenses.json"
 WORKERS = 4

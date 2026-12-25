@@ -811,10 +811,11 @@ def from_picture(
     scenes: Sequence[SameScene] = (),
     throttle: FloatArray | None = None,
     uptilt: float = 0.0,
+    reads: tuple[float, float, float] | None = None,
     config: TrackConfig | None = None,
 ) -> Track:
     """The track of a recording without a gyro log: the flow's per-frame ``rotation``
-    (deg/s, camera pitch, yaw, roll, in the flow's own scale), ``gravity`` readings
+    (deg/s, camera pitch, yaw, roll, of which it ``reads`` these shares), ``gravity`` readings
     (seconds, unit up in camera axes, uncertainty deg) and the OSD's ``throttle`` per
     frame (percent; NaN unread). Samples are the frames."""
     config = config or TrackConfig()
@@ -822,7 +823,8 @@ def from_picture(
     turning = np.nan_to_num(rotation)
     if confidence is not None:
         turning = through_blur(turning, np.nan_to_num(confidence), fps, config)
-    rates = body_from_camera(turning / config.flow_reads, uptilt)
+    share = np.full(3, config.flow_reads) if reads is None else np.asarray(reads)
+    rates = body_from_camera(turning / share, uptilt)
     sure = np.ones(count) if confidence is None else np.clip(np.nan_to_num(confidence), 0, 1)
     speed = np.linalg.norm(rates, axis=1)
     reach = max(1, round(config.calm_s * fps / 2))

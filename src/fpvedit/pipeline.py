@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from fpvedit import __version__, attitude, comeback, gyro, osd
+from fpvedit import __version__, attitude, comeback, gyro, lens, osd
 from fpvedit.analysis import Analysis, AnalysisConfig, analysis_document, analyze, cache_path
 from fpvedit.combo import Combo, ComboRun, score_combos
 from fpvedit.errors import (
@@ -102,7 +102,7 @@ from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
 from fpvedit.trickreader.cameras import View, together
 from fpvedit.trickreader.strokes import strokes
-from fpvedit.trickreader.track import GravityReading, Track
+from fpvedit.trickreader.track import FLOW_READS, GravityReading, Track
 from fpvedit.tricks import (
     PATTERNS,
     SPIN_PARTS,
@@ -603,6 +603,44 @@ def picture_view(
     )
 
 
+def seen_clearly(
+    tools: Tools,
+    views: Mapping[int, View],
+    infos: Mapping[int, MediaInfo],
+    *,
+    cache_dir: Path | None = None,
+    progress: Progress | None = None,
+) -> dict[int, View]:
+    """``views`` with what each camera's lens makes of its turning (`lens`), and with the
+    scenes found again after the fast turns (`comeback`)."""
+    known = lens.lenses(
+        tools,
+        [(infos[i], view.rotation, view.confidence, view.fps) for i, view in views.items()],
+        cache_dir=cache_dir,
+        progress=progress,
+    )
+    through = dict(zip(views, known, strict=True))
+    found = {}
+    for i, view in views.items():
+        seen = through[i]
+        if seen is not None:
+            tall = infos[i].video.height / max(1, infos[i].video.width)
+            pitch, yaw, roll = (share * lens.FLOW_READS for share in seen.reads(tall))
+            view = dataclasses.replace(view, reads=(pitch, yaw, roll))
+        found[i] = view
+    turns = {i: comeback.turns_to_check(strokes(view.track())) for i, view in found.items()}
+    scenes = comeback.find_all(
+        tools,
+        [(infos[i], turns[i], through[i]) for i in found],
+        cache_dir=cache_dir,
+        progress=progress,
+    )
+    return {
+        i: dataclasses.replace(view, scenes=same)
+        for (i, view), same in zip(found.items(), scenes, strict=True)
+    }
+
+
 def climbing(altitude: osd.Reading | None, count: int, fps: float) -> NDArray[np.float64] | None:
     """How fast (m/s) the quad climbed at each of ``count`` frames by the altitude on
     screen; NaN where it went unread for over `ALTITUDE_GAP_S`."""
@@ -633,12 +671,15 @@ def picture_tracks(
         shift = pair.alignment.offset  # camera time = goggle time + shift
         both[pair.goggle] = together(goggle, camera, shift) or goggle
         both[pair.camera] = together(camera, goggle, -shift) or camera
-    return {
-        index: view.track().seeing(
-            cuts[index].fps, cuts[index].signals.approach, cuts[index].signals.middle
-        )
-        for index, view in both.items()
-    }
+    tracks = {}
+    for index, view in both.items():
+        seen, middle = cuts[index].signals, cuts[index].signals.middle
+        if middle is not None:
+            # The middle moves across with a yaw and down with a pitch, read as those are.
+            pitch, yaw, _ = views[index].reads
+            middle = middle * [FLOW_READS / yaw, FLOW_READS / pitch]
+        tracks[index] = view.track().seeing(cuts[index].fps, seen.approach, middle)
+    return tracks
 
 
 def with_camera_gyro(
@@ -992,14 +1033,7 @@ def measure_turns(
             views[clip.index] = picture_view(cuts, {**gravity, **plain, **between}, turned, found)
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
     infos = {clip.index: clip.info for clip, _ in clips}
-    turns = {i: comeback.turns_to_check(strokes(view.track())) for i, view in views.items()}
-    scenes = comeback.find_all(
-        tools, [(infos[i], turns[i]) for i in views], cache_dir=cache_dir, progress=progress
-    )
-    views = {
-        i: dataclasses.replace(view, scenes=same)
-        for (i, view), same in zip(views.items(), scenes, strict=True)
-    }
+    views = seen_clearly(tools, views, infos, cache_dir=cache_dir, progress=progress)
     for index, track in picture_tracks(views, measured, plan.pairs).items():
         signals = dataclasses.replace(measured[index].signals, track=track)
         measured[index] = dataclasses.replace(measured[index], signals=signals)

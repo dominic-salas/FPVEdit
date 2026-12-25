@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from fpvedit import attitude, comeback
+from fpvedit import attitude, comeback, lens
 from fpvedit.attitude import (
     Attitude,
     Gravity,
@@ -173,6 +173,7 @@ def test_measure_turns_renames_and_rates_the_flips_again(monkeypatch: pytest.Mon
     ) -> list[dict[float, Gravity | None]]:
         return [{round(t, 2): reading(UP) for t in one.times} for one in wanted]
 
+    monkeypatch.setattr(lens, "lenses", lambda _, wanted, **_kw: [None for _ in wanted])
     monkeypatch.setattr(comeback, "find_all", lambda _, wanted, **_kw: [[] for _ in wanted])
     monkeypatch.setattr(attitude, "read_gravity_in_process", fake)
     measured = measure_turns(TOOLS, plan)
@@ -218,6 +219,7 @@ def test_a_slow_lens_spin_is_named_by_where_the_camera_looked(
         asked.extend(t for one in wanted for t in one.times)
         return [{round(t, 2): reading(up) for t in one.times} for one in wanted]
 
+    monkeypatch.setattr(lens, "lenses", lambda _, wanted, **_kw: [None for _ in wanted])
     monkeypatch.setattr(attitude, "read_gravity_in_process", fake)
     measured = measure_turns(TOOLS, plan)
     assert len([t for t in asked if 1.0 <= t <= 4.0]) >= 5  # gravity is read through it

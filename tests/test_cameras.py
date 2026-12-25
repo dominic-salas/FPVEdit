@@ -14,7 +14,7 @@ from fpvedit.pipeline import picture_tracks
 from fpvedit.rating import ClipSignals
 from fpvedit.trickreader import simulate
 from fpvedit.trickreader.cameras import View, mount, together
-from fpvedit.trickreader.track import FLOW_READS, body_from_camera
+from fpvedit.trickreader.track import body_from_camera
 
 TRICKS = ["back flip", "roll", "yaw spin", "split-S", "front flip", "rodeo flip"]
 APART = 18.0  # deg the second camera is tilted up less
@@ -65,7 +65,7 @@ def test_two_cameras_read_a_flight_better_than_one() -> None:
     fast = np.linalg.norm(true, axis=1) > 400
 
     def off(view: View) -> float:
-        return float(np.linalg.norm(view.rotation / FLOW_READS - true, axis=1)[fast].mean())
+        return float(np.linalg.norm(view.turning - true, axis=1)[fast].mean())
 
     assert off(both) < 0.8 * off(own)
 
@@ -77,6 +77,25 @@ def test_two_cameras_read_a_flight_better_than_one() -> None:
 
     assert tilted(both) <= tilted(own)
     assert len(both.gravity) == len(own.gravity) + len(other.gravity)
+
+
+def test_a_camera_whose_clock_runs_fast_is_followed() -> None:
+    # As on 2026-11-30: 0.2 s apart after 200 s. This flight is shorter, so its clock is worse.
+    _, own, other = _views(5)
+    gain = 0.0025
+    fast = replace(
+        other,
+        fps=other.fps / (1.0 + gain),
+        gravity=[(t * (1.0 + gain), up, unsure) for t, up, unsure in other.gravity],
+        turned_gravity=[(t * (1.0 + gain), up, unsure) for t, up, unsure in other.turned_gravity],
+    )
+    straight, bent = together(own, other, -LATE), together(own, fast, -LATE + 0.05)
+    assert straight is not None and bent is not None
+    turning = np.linalg.norm(straight.turning, axis=1) > 200
+    apart = np.linalg.norm(straight.turning - bent.turning, axis=1)[turning]
+    assert apart.mean() < 0.12 * np.linalg.norm(straight.turning, axis=1)[turning].mean()
+    times = [t for t, _, _ in straight.gravity]
+    assert [t for t, _, _ in bent.gravity] == pytest.approx(times, abs=0.02)
 
 
 def test_the_other_cameras_throttle_and_lost_ends_are_filled_in() -> None:
