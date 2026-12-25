@@ -21,7 +21,7 @@
 - **More read from the picture alone.** Without a gyro log the app now sees a perch, tells a
   flip from a power loop by whether the quad's path turned with it, and knows a dive or an
   orbit by which way the quad flew. It also finds how far the camera is tilted up from only a
-  few rolls or spins. On a flight with 22 named tricks it now reads 17 without the gyro log.
+  few rolls or spins. On a flight with 22 named tricks it now reads 19 without the gyro log.
 - **Orbits and figure 8s.** Circling something with the nose kept on it is now named. The app
   works out from how the quad leans whether it slid round sideways (an orbit) or flew round
   nose first (an ordinary banked turn), and from the picture whether one thing stayed in the
@@ -29,7 +29,9 @@
 - **Goggles and action camera read together.** When a flight was recorded by both and there is
   no gyro log, the turning comes from whichever camera saw it more clearly at each moment, and
   both help to settle which way was up. One camera often blurs where the other does not. Each
-  is also read on its own, and a trick gets the name most of the three readings give it.
+  is also read on its own, and a trick gets the name most of the three readings give it. The
+  camera that saw the turn more clearly counts for more, and what one camera alone read from a
+  blur is left out.
 - Closing the window twice, or after its analysis had stopped, no longer ends in an error.
 - **The altitude is read from the OSD.** Where the goggles' recording shows it, a split-S or a
   tornado dive has to lose height to be called one.

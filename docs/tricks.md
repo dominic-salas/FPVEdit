@@ -23,15 +23,24 @@ into its own clip and measured with the same signals the app uses. The table bel
 every trick, what makes it different on camera, and the name the app gives it. "Not
 named" means the app shows the shot but does not put a trick name on it.
 
-How well it does, measured in December 2026 on the dictionary's clips and on each clip
-mirrored left to right (so every trick is flown both ways), with the gravity model: of
-the 64 tricks it is checked on (the ones a turn can show, plus position tricks that
-should get no name), 91 of 128 clips were named right, up from 74 before a lens spin
-needed gravity to be named. Leaving out ten elaborate or position-defined tricks (split-S,
-look back, roll ceiling tap, knife edge front flip, Matty flip, moonwalk, switch laser
-flip, both inverted yaw spins, trippy spin back flip), 89 of 108 were right, and 9 of the
-108 got a wrong or plain name; the rest of the misses got no name. The rules were tuned
-on these same clips, so expect less on other footage.
+How well it does, measured in December 2026:
+
+- **A pilot's own flights.** On 11 recordings, day and night, a pilot had named 66 tricks and
+  marked 21 other moments as no trick. The app names 53 of the 66 as the pilot did, and names
+  nothing at 20 of the 21. On another flight, with 22 named tricks and a gyro log, it reads 21
+  with the log and 19 from the picture alone.
+- **The dictionary's clips.** Of the 64 tricks it is checked on (the ones a turn can show, plus
+  position tricks that should get no name) it gets 52 right.
+- **Simulated flights.** Of 240 tricks flown by a simulator, with a gyro log, 230 are right, and
+  nothing is named during the plain flying between them.
+
+The rules were tuned on the pilot's flights, so expect less on new ones. On three goggle
+recordings no rule had been tuned on, the app noticed the flips in 13 of 16 stretches, but got
+only 4 of the 9 tricks the pilot had named (an orbit, trippy spins, yaw spins, a back flip and a
+roll) right, and it named three failed attempts as if they had worked. Night footage is the
+weakest. Some tricks cannot be told from turning at all: a skid touches the ground, a gap goes
+through something. And pilots do not always agree with themselves: the same moment, filmed by
+two cameras, was named a rodeo flip once and a split-S reverse once.
 
 ## How each family looks on camera
 
