@@ -36,8 +36,9 @@ but are less tested.
 
 ## Performance
 
-- Clips are analysed in parallel (one process per clip, up to a quarter of the logical CPUs),
-  so a montage takes about as long as its longest clip alone; one long clip is not split.
+- Clips are analysed in parallel, each with four of the logical CPUs: one process that reads
+  it and three that find the motion, 300 frames at a time. A montage takes about as long
+  as its longest clip alone. `FPVEDIT_MOTION_HELPERS=0` keeps an analysis to one process.
 - Encoding uses the NVIDIA GPU (NVENC) when a test encode works, with a CPU fallback.
   Machines without an NVIDIA GPU are covered by tests but little used.
 - `scripts/match_edit.py` keeps every frame fingerprint in memory (about 2-3 GB for an hour
