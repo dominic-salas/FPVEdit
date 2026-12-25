@@ -67,9 +67,15 @@ class CircleConfig:
     watched_s: float = 1.0
     watched_deg: float = 150.0
     near: float = 2.5
-    # Seen to fly this far off its nose (deg) all the way round, it circled what it faced.
-    slides: tuple[float, float] = (55.0, 125.0)
-    slid_share: float = 0.5  # ... this much of its way: one that drifts while spinning goes nowhere
+    # Seen to fly this far off its nose (deg) all the way round, it circled what it faced: if
+    # it went somewhere (this share of its way; drifting while spinning goes nowhere), what it
+    # faced stayed in the middle at least a little, and it did not go down by this share. An
+    # orbit round a flagpole flew 39 deg off, held 0.45 of the middle and went level; what the
+    # same pilot called no trick was 31 off, held 0.6 and went down 0.2.
+    slides: tuple[float, float] = (35.0, 125.0)
+    slid_share: float = 0.5
+    slid_held: float = 0.35
+    slid_down: float = 0.15
     most_look: float = 15.0  # deg above the horizon: looking up is a reverse orbit
     # A yaw spin turns on the spot. One this slow (deg/s) that is only a part of a circle this
     # wide (m) is the quad flying round: a pilot's slow spins were 1.4-4.2 m wide, and the
@@ -168,8 +174,8 @@ def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
 def _slid(track: Track, start: float, end: float, way: float, config: CircleConfig) -> float:
     """Degrees between the nose and the way the quad was seen to fly in a turn to the right
     (``way`` 1) or the left (-1): 90 sideways, as round what the nose faces. NaN unknown."""
-    ahead, right, _ = track.flown(start, end)
-    if not math.hypot(ahead, right) >= config.slid_share:
+    ahead, right, up = track.flown(start, end)
+    if not math.hypot(ahead, right) >= config.slid_share or up <= -config.slid_down:
         return math.nan
     return math.degrees(math.atan2(-way * right, ahead))
 
@@ -193,7 +199,7 @@ def _watched(track: Track, rate: FloatArray, a: int, b: int, config: CircleConfi
 
 def _slides(circle: Circle, config: CircleConfig) -> bool:
     least, most = config.slides
-    return least <= circle.slid <= most
+    return least <= circle.slid <= most and not circle.held < config.slid_held
 
 
 def _faced(circle: Circle, config: CircleConfig) -> bool:

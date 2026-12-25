@@ -421,6 +421,24 @@ def test_sitting_still_mid_flight_is_a_perch() -> None:
     assert perches(_sitting(1.8, punch=1.0)) == []  # carried, not flown yet
 
 
+def test_a_perch_shows_in_the_picture_too() -> None:
+    felt = _sitting(1.8)
+    unknown = np.full(len(felt), np.nan)
+    rng = np.random.default_rng(5)
+
+    def seen(drift: float) -> Track:
+        way = np.tile([0.0, 0.0, 2.0], (len(felt), 1))
+        way[800:1400] = [drift, 0.0, 0.0]
+        way += rng.normal(0, 0.02, way.shape)
+        return replace(felt, source="picture", push=unknown, way=way)
+
+    found = perches(seen(0.0))
+    assert len(found) == 1
+    assert found[0][0] == pytest.approx(4.0, abs=0.5)
+    assert perches(seen(0.3)) == []  # drifting in a hover
+    assert perches(replace(seen(0.0), way=None)) == []
+
+
 def test_a_perch_counts_though_idle_footage_is_cut() -> None:
     fps = 60.0
     usable = np.ones(600, dtype=bool)

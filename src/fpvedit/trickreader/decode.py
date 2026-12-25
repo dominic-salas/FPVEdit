@@ -61,7 +61,7 @@ class DecodeConfig:
     # round: slower, with the props still pulling. So the peak rate tells them apart first.
     # s: a roll, and a flip on the pitch axis, whose push is unknown is done by now unless
     # it was snapped; a slower pitch is a loop.
-    flip_s: float = 2.0
+    flip_s: float = 2.4
     pitch_flip_s: float = 1.1
     # deg/s: a turn that peaks over the first is snapped whatever the push, if it averages
     # the second. Several turns have to keep it up: a corkscrew peaks at 780-1170 and
@@ -130,7 +130,7 @@ class DecodeConfig:
     drop_m: float = 0.5  # a trick that drops loses at least this much height
     # Without the height, what slides by tells it (`Track.flown`): of its way it flew this
     # share downwards, or this share upwards and it did not drop.
-    flown_down: float = 0.35
+    flown_down: float = 0.15
     flown_up: float = 0.1
     pause_upright: float = 0.5  # |cosine from level| through a held pause
     trim_deg: float = 75.0  # a turn upside down under this only trims a pause there

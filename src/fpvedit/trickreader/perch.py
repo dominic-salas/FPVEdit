@@ -6,8 +6,11 @@ a crash, and the flight goes on afterwards. Measured on a perch of 2026-12-08: i
 in at 2-6 deg/s and 0.03 g of shaking, touched down at under 2 g, and sat at 0.3 deg/s and
 0.001 g.
 
-The log cannot tell a perch on a wall from a landing in the grass with a new take-off.
-Needs the accelerometer, so picture tracks have none.
+Without a log the picture shows it: on a perch nothing in view turns or slides past, where a
+hovering quad still drifts a little. A picture with no shaking to go by has to be still for
+longer at a time.
+
+Neither can tell a perch on a wall from a landing in the grass with a new take-off.
 """
 
 from __future__ import annotations
@@ -15,8 +18,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 
 from fpvedit.trickreader.track import Track
+
+BoolArray = NDArray[np.bool_]
 
 
 @dataclass(frozen=True)
@@ -34,19 +40,25 @@ class PerchConfig:
     push_g: float = 1.8
     pushed_s: float = 1.0  # ... for this long in all, before it can have perched
     named_s: float = 1.5  # a perch is landed once it has held this long
+    # In the picture: averaged over this long, it turns (deg/s) and things slide by (radians/s)
+    # less than this, in frames that were read well; and it had flown for so long before,
+    # turning at ``flying_rate``.
+    seen_window_s: float = 0.5
+    seen_rate: float = 1.5
+    seen_slide: float = 0.05
+    seen_sure: float = 0.5
+    seen_flying_s: float = 3.0
 
 
 def perches(track: Track, config: PerchConfig | None = None) -> list[tuple[float, float]]:
     """(start s, end s) of every perch, its end where it had held long enough to count."""
     config = config or PerchConfig()
-    if track.source != "gyro" or not np.isfinite(track.push).any():
-        return []
+    felt = track.source == "gyro" and bool(np.isfinite(track.push).any())
     rate = np.linalg.norm(track.rates, axis=1)
-    width = max(2, round(config.window_s * track.rate_hz))
+    window_s = config.window_s if felt else config.seen_window_s
+    width = max(2, round(window_s * track.rate_hz))
     count = len(rate) // width
-    turning = rate[: count * width].reshape(count, width).mean(axis=1)
-    shaking = track.push[: count * width].reshape(count, width).std(axis=1)
-    still = np.flatnonzero((turning < config.still_rate) & (shaking < config.still_shake))
+    still = np.flatnonzero((_felt_still if felt else _seen_still)(track, count, width, config))
     if len(still) == 0:
         return []
     step = width / track.rate_hz
@@ -60,9 +72,33 @@ def perches(track: Track, config: PerchConfig | None = None) -> list[tuple[float
         a, b = int(group[0]) * width, (int(group[-1]) + 1) * width
         lead, tail = rate[max(0, a - around) : a], rate[b : b + around]
         flew = [len(part) > 0 and part.max() >= config.flying_rate for part in (lead, tail)]
-        landing = track.push[max(0, a - before) : a]
-        pushed = float((track.push[:a] >= config.push_g).sum()) / track.rate_hz
-        if all(flew) and pushed >= config.pushed_s and landing.max() < config.crash_g:
+        if felt:
+            landing = track.push[max(0, a - before) : a]
+            pushed = float((track.push[:a] >= config.push_g).sum()) / track.rate_hz
+            landed = pushed >= config.pushed_s and float(landing.max()) < config.crash_g
+        else:
+            flying = float((rate[:a] >= config.flying_rate).sum()) / track.rate_hz
+            landed = flying >= config.seen_flying_s
+        if all(flew) and landed:
             start = track.seconds(a)
             found.append((start, min(track.seconds(b), start + config.named_s)))
     return found
+
+
+def _felt_still(track: Track, count: int, width: int, config: PerchConfig) -> BoolArray:
+    rate = np.linalg.norm(track.rates[: count * width], axis=1)
+    turning = rate.reshape(count, width).mean(axis=1)
+    shaking = track.push[: count * width].reshape(count, width).std(axis=1)
+    return np.asarray((turning < config.still_rate) & (shaking < config.still_shake))
+
+
+def _seen_still(track: Track, count: int, width: int, config: PerchConfig) -> BoolArray:
+    if track.way is None:
+        return np.zeros(count, dtype=bool)
+    turning, sliding = (
+        np.linalg.norm(moved[: count * width].reshape(count, width, 3).mean(axis=1), axis=1)
+        for moved in (track.rates, track.way)
+    )
+    sure = track.sure[: count * width].reshape(count, width).mean(axis=1)
+    still = (turning < config.seen_rate) & (sliding < config.seen_slide)
+    return np.asarray(still & (sure >= config.seen_sure))

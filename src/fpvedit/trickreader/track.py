@@ -67,10 +67,10 @@ LEAST_SWING = 15.0
 # (1/s) or more, this share of the picture lies on it and the turning was this sure. Twice as
 # near, it is as sure as the first of these (deg).
 GROUND_NEAR = 1.0
-GROUND_FLAT = 0.55
+GROUND_FLAT = 0.85
 GROUND_SURE = 0.5
 GROUND_EVERY_S = 0.2
-GROUND_UNSURE = (8.0, 15.0)
+GROUND_UNSURE = (12.0, 18.0)
 LEAST_SLIDE = 0.3  # radians/s things to the side must slide by to tell the way flown
 
 
