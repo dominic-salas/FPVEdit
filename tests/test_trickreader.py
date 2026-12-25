@@ -547,3 +547,19 @@ def test_a_loose_split_s_is_judged_by_where_it_went() -> None:
     # A half roll and back out of it is none.
     out = _stroke((0, 0, -1), 150, 1.29, seconds=0.8, up_start=-0.13, up_end=0.82)
     assert "split-S" not in [r.name for r in decode([side, out]).tricks]
+
+
+def test_the_way_flown_is_told_from_what_slides_by() -> None:
+    rolled = np.radians(90.0)  # on its right side, camera tilted up by 30 degrees
+    up = np.tile([-np.sin(rolled), -np.cos(rolled), 0.0], (400, 1))
+    ones = np.ones(400)
+    track = Track(200.0, 1.0, np.zeros((400, 3)), up, ones, ones, "picture", 30.0)
+    assert np.isnan(track.flown(1.5, 2.0)).all()
+    level = np.array([0.0, np.sin(np.radians(30)), np.cos(np.radians(30))])  # camera axes
+    down = np.array([1.0, 0.0, 0.0])
+    fps = 60.0
+    for way, expected in ((level, [1, 0, 0]), (down, [0, 0, -1]), (-level, [-1, 0, 0])):
+        seen = track.seeing(fps, np.zeros(240), None, np.tile(2.0 * way, (240, 1)))
+        assert seen.flown(1.5, 2.0) == pytest.approx(expected, abs=1e-6)
+    far = track.seeing(fps, np.zeros(240), None, np.tile(0.1 * level, (240, 1)))
+    assert np.isnan(far.flown(1.5, 2.0)).all()

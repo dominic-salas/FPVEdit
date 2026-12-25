@@ -38,6 +38,7 @@ GRID: dict[str, list[float]] = {
     "skip_calm": [3.0, 8.0],
     "least_uncertainty": [4.0, 6.0, 9.0],
     "unlevelled": [0.0, 1.0, 3.0],
+    "skip_ground": [0.5, 1.0, 2.0, 4.0],
     "blur_confidence": [0.15, 0.3],
 }
 BUSY = 150.0  # deg/s over a second: only turning is judged

@@ -53,7 +53,7 @@ from fpvedit.highlights import (
     window_sum,
 )
 from fpvedit.measure import Measurements
-from fpvedit.motion import CONFIDENCE, MIDDLE_X, MIDDLE_Y, WAY_X, WAY_Z
+from fpvedit.motion import CONFIDENCE, FLAT, MIDDLE_X, MIDDLE_Y, ONTO_X, WAY_X, WAY_Z
 from fpvedit.osd import Throttle
 from fpvedit.rating import ClipSignals, Quality, rate_shot
 from fpvedit.tricks import (
@@ -329,6 +329,7 @@ def cut_map(
         approach=motion.divergence,
         middle=measurements.motion[:, MIDDLE_X : MIDDLE_Y + 1],
         way=np.nan_to_num(measurements.motion[:, WAY_X : WAY_Z + 1]),
+        onto=measurements.motion[:, ONTO_X : FLAT + 1],
         confidence=np.nan_to_num(measurements.motion[:, CONFIDENCE]),
         brightness=np.nan_to_num(measurements.brightness),
         crashes=tuple(c.start for c in selection.cuts if c.reason is CutReason.CRASH),

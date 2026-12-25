@@ -14,7 +14,7 @@ from fpvedit.pipeline import picture_tracks
 from fpvedit.rating import ClipSignals
 from fpvedit.trickreader import simulate
 from fpvedit.trickreader.cameras import View, mount, tilt_of, together
-from fpvedit.trickreader.track import body_from_camera
+from fpvedit.trickreader.track import UP_BODY, body_from_camera, off_the_ground
 
 TRICKS = ["back flip", "roll", "yaw spin", "split-S", "front flip", "rodeo flip"]
 APART = 18.0  # deg the second camera is tilted up less
@@ -175,3 +175,25 @@ def test_two_cameras_find_the_tilt_one_alone_cannot() -> None:
     assert tilt_of(dim.turning, dim.confidence, dim.fps) is None
     both = together(replace(own, uptilt=15.0), own, 0.0)
     assert both is not None and both.uptilt == pytest.approx(flight.uptilt, abs=4)
+
+
+def test_the_ground_flown_over_tells_which_way_is_up() -> None:
+    fps, count = 60.0, 240
+    still, sure = np.zeros((count, 3)), np.ones(count)
+    side = np.array([0.6, -0.8, 0.0])
+    onto = np.full((count, 4), np.nan)
+    onto[60:180] = [*(-3.0 * side), 0.9]  # low over the ground for two seconds
+    onto[180:] = [0.0, 0.0, 0.4, 0.9]  # then high above it
+    ground = off_the_ground(onto, sure, fps)
+    assert len(ground) == 10 and all(0.99 < t < 3.0 for t, _, _ in ground)
+    assert off_the_ground(onto, 0.2 * sure, fps) == []
+    # It leant over in a blur that the flow read nothing of.
+    before = [(k / 4, (0.0, -1.0, 0.0), 8.0) for k in range(1, 4)]
+    view = View(still, fps, sure, gravity=before)
+    assert view.track().up[120] @ side < 0.85
+    assert replace(view, ground=ground).track().up[120] @ side > 0.98
+    # A wall flown along does not turn a calm flight on its side.
+    level = [(k / 4, (0.0, -1.0, 0.0), 6.0) for k in range(1, 15)]
+    wall = [(t, (1.0, 0.0, 0.0), 8.0) for t, _, _ in ground]
+    beside = View(still, fps, sure, gravity=level, ground=wall)
+    assert beside.track().up[120] @ UP_BODY > 0.97

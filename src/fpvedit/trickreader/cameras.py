@@ -50,6 +50,7 @@ class View:
     # What ``rotation`` reads of a true pitch, yaw and roll: it depends on the lens (`lens`).
     reads: tuple[float, float, float] = (FLOW_READS, FLOW_READS, FLOW_READS)
     level_gravity: Sequence[GravityReading] = ()  # from the picture drawn upright by `guesses`
+    ground: Sequence[GravityReading] = ()  # from the surface flown past (`off_the_ground`)
 
     @property
     def turning(self) -> FloatArray:
@@ -64,6 +65,7 @@ class View:
             gravity=self.gravity,
             turned_gravity=self.turned_gravity,
             level_gravity=self.level_gravity,
+            ground=self.ground,
             scenes=self.scenes,
             throttle=self.throttle,
             uptilt=self.uptilt,
@@ -271,5 +273,6 @@ def together(own: View, other: View, shift: float, config: ViewConfig | None = N
         level_gravity=sorted(
             [*own.level_gravity, *readings(other.level_gravity)], key=lambda one: one[0]
         ),
+        ground=sorted([*own.ground, *readings(other.ground)], key=lambda one: one[0]),
         scenes=[*own.scenes, *map(scene, other.scenes)],
     )

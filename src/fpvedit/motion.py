@@ -38,7 +38,10 @@ Mask = NDArray[np.bool_]
 PITCH, YAW, ROLL, CONFIDENCE, SPEED, DIVERGENCE, MIDDLE_X, MIDDLE_Y = range(8)
 # The way flown, in the camera's axes, as long as things to the side slide by (radians/s).
 WAY_X, WAY_Y, WAY_Z = range(8, 11)
-FIELDS = 11
+# The one surface it flew past, if there was one: the way straight onto it, as long as speed over
+# distance (radians/s; NaN none), and the share of the points followed that lie on it.
+ONTO_X, ONTO_Y, ONTO_Z, FLAT = range(11, 15)
+FIELDS = 15
 
 
 # The share of a true pitch, yaw and roll that is measured, against the gyro on four
@@ -192,8 +195,8 @@ class MotionEstimator:
 
     def __call__(self, previous: GrayFrame, current: GrayFrame) -> FloatArray:
         """pitch, yaw, roll (deg/s), confidence (0..1), speed (widths/s), divergence (1/s),
-        how the middle of the picture moves right and down (deg/s; NaN where it is bare) and
-        the way flown (`WAY_X`)."""
+        how the middle of the picture moves right and down (deg/s; NaN where it is bare),
+        the way flown (`WAY_X`) and the surface flown past (`ONTO_X`)."""
         result = np.full(FIELDS, np.nan)
         result[CONFIDENCE] = 0.0
         if len(self.grid) < self.config.min_points:
@@ -247,6 +250,9 @@ class MotionEstimator:
         result[PITCH : ROLL + 1] = np.degrees(-rotvec.ravel() * self.fps)
         result[CONFIDENCE] = confidence
         result[WAY_X : WAY_Z + 1] = turn.way * turn.slide * self.fps
+        if turn.surface is not None:
+            result[ONTO_X : ONTO_Z + 1] = turn.surface * self.fps
+            result[FLAT] = turn.flat
         return result
 
     def _inside(self, points: NDArray[np.float32]) -> Mask:

@@ -63,6 +63,15 @@ FLOW_READS = 0.8
 # deg/s: turning that swings the middle of the picture less than this cannot show whether
 # something stayed there (`Track.held`).
 LEAST_SWING = 15.0
+# A surface tells which way is up (`off_the_ground`) when flown past at this speed over distance
+# (1/s) or more, this share of the picture lies on it and the turning was this sure. Twice as
+# near, it is as sure as the first of these (deg).
+GROUND_NEAR = 1.0
+GROUND_FLAT = 0.55
+GROUND_SURE = 0.5
+GROUND_EVERY_S = 0.2
+GROUND_UNSURE = (8.0, 15.0)
+LEAST_SLIDE = 0.3  # radians/s things to the side must slide by to tell the way flown
 
 
 @dataclass(frozen=True)
@@ -121,6 +130,7 @@ class TrackConfig:
     straight_unsure: float = 22.0
     skip_cost: float = 3.0
     skip_calm: float = 8.0  # ... while hardly turning: an upright calm picture reads well
+    skip_ground: float = 2.0  # ... and a surface that was no ground, but a wall
     most_skipped: int = 4
     skipped_s: float = 1.3  # ... or all within so long: two cameras give twice as many
     # No freestyle quad turns much faster than this (deg/s, over `fast_s`), so a stretch
@@ -152,6 +162,9 @@ class Track:
     closing: FloatArray | None = None
     # (n, 2) deg/s: how the middle of the picture moves right and down; None or NaN unknown.
     middle: FloatArray | None = None
+    # (n, 3): the way flown in the quad's axes, as long as things to the side slide by
+    # (radians/s: speed over distance), from the picture; None or 0 unknown.
+    way: FloatArray | None = None
     others: tuple[Track, ...] = ()  # the same flight read otherwise, on the same clock
 
     def __len__(self) -> int:
@@ -171,6 +184,28 @@ class Track:
             return math.nan
         a, b = max(0, self.index(start)), min(len(self), self.index(end))
         return float(self.climb[a:b].sum() / self.rate_hz) if b > a else math.nan
+
+    def flown(self, start: float, end: float) -> FloatArray:
+        """The way flown between two moments, on average, level with the ground as the quad
+        lay: along its nose, to its right, and up (shares of 1); NaN where nothing was near
+        enough to tell."""
+        unknown = np.full(3, np.nan)
+        if self.way is None:
+            return unknown
+        a, b = max(0, self.index(start)), max(1, self.index(end))
+        way, up = self.way[a:b], self.up[a:b]
+        way = np.where(np.isfinite(up).all(axis=1)[:, None], way, 0.0)
+        strength = np.linalg.norm(way, axis=1)
+        if len(way) == 0 or strength.mean() < LEAST_SLIDE:
+            return unknown
+        up = np.nan_to_num(up)
+        climbs = np.einsum("ni,ni->n", way, up)
+        flat = way - climbs[:, None] * up
+        nose = NOSE_BODY - (up @ NOSE_BODY)[:, None] * up
+        nose /= np.maximum(np.linalg.norm(nose, axis=1), 0.2)[:, None]
+        right = np.cross(-up, nose)
+        ahead, side = np.einsum("ni,ni->n", flat, nose), np.einsum("ni,ni->n", flat, right)
+        return np.array([ahead.sum(), side.sum(), climbs.sum()]) / strength.sum()
 
     def closing_in(self, start: float, end: float) -> float:
         """How fast the picture grew between two moments (1/s, on average); NaN unknown."""
@@ -196,9 +231,16 @@ class Track:
             return math.nan
         return 1.0 - float((seen[known] * swung[known]).sum()) / size
 
-    def seeing(self, fps: float, closing: FloatArray, middle: FloatArray | None) -> Track:
-        """This track with what the picture's flow saw beside the turning, per frame:
-        how fast it was ``closing`` in (1/s) and how its ``middle`` moved (deg/s)."""
+    def seeing(
+        self,
+        fps: float,
+        closing: FloatArray,
+        middle: FloatArray | None,
+        way: FloatArray | None = None,
+    ) -> Track:
+        """This track with what the picture's flow saw beside the turning, per frame: how fast
+        it was ``closing`` in (1/s), how its ``middle`` moved (deg/s) and the ``way`` the
+        camera flew, in the camera's axes (radians/s that things to the side slid by)."""
         if len(closing) == 0:
             return self
         times = self.start + np.arange(len(self)) / self.rate_hz
@@ -208,7 +250,12 @@ class Track:
         moved = None
         if middle is not None:
             moved = np.where(inside[:, None], middle[near], np.nan)
-        return replace(self, closing=np.where(inside, closing[near], 0.0), middle=moved)
+        flown = None
+        if way is not None:
+            seen = np.where(inside[:, None], np.nan_to_num(way[near]), 0.0)
+            flown = body_from_camera(seen, self.uptilt)
+        closed = np.where(inside, closing[near], 0.0)
+        return replace(self, closing=closed, middle=moved, way=flown)
 
     def index(self, seconds: float) -> int:
         return round((seconds - self.start) * self.rate_hz)
@@ -595,7 +642,8 @@ def settle(
             spread = unsure[i][:, None] ** 2 + unsure[j][None, :] ** 2
             spread += float(drift.walked[b] - drift.walked[a])
             # Over what the flow read, with what earlier passes made of it.
-            over = SCALES * turned / max(float(drift.read[b] - drift.read[a]), 1e-9) - 1.0
+            read = float(drift.read[b] - drift.read[a])
+            over = SCALES * (turned / read if read > 1e-6 else 1.0) - 1.0
             short = over / (config.short_share + config.short_unsure * unseen**3)
             stretch = np.where(over > 0.0, short, (over / drift.share) ** 2 / 2.0)
             top = float(drift.speed[a : b + 1].max())
@@ -811,6 +859,26 @@ def through_blur(
     return out
 
 
+def off_the_ground(onto: FloatArray, confidence: FloatArray, fps: float) -> list[GravityReading]:
+    """Which way is up (seconds, unit vector in the camera's axes, how sure in degrees) where
+    the camera flew close over one flat surface: straight away from it, if it was the ground.
+    ``onto`` per frame: the way onto the surface, as long as speed over distance, and the share
+    of the picture that lies on it (`motion.ONTO_X`)."""
+    near = np.linalg.norm(np.nan_to_num(onto[:, :3]), axis=1)
+    flat = np.nan_to_num(onto[:, 3])
+    good = (near >= GROUND_NEAR) & (flat >= GROUND_FLAT) & (confidence >= GROUND_SURE)
+    good = np.where(good, flat * np.minimum(near, 3.0 * GROUND_NEAR), 0.0)
+    width = max(1, round(GROUND_EVERY_S * fps))
+    found = []
+    for start in range(0, len(good), width):
+        k = start + int(np.argmax(good[start : start + width]))
+        if good[k] > 0:
+            up = tuple(float(v) for v in -onto[k, :3] / near[k])
+            unsure = GROUND_UNSURE[0] if near[k] >= 2 * GROUND_NEAR else GROUND_UNSURE[1]
+            found.append((k / fps, (up[0], up[1], up[2]), unsure))
+    return found
+
+
 def from_picture(
     rotation: FloatArray,
     fps: float,
@@ -819,6 +887,7 @@ def from_picture(
     gravity: Sequence[GravityReading] = (),
     turned_gravity: Sequence[GravityReading] = (),
     level_gravity: Sequence[GravityReading] = (),
+    ground: Sequence[GravityReading] = (),
     scenes: Sequence[SameScene] = (),
     throttle: FloatArray | None = None,
     uptilt: float = 0.0,
@@ -828,8 +897,9 @@ def from_picture(
     """The track of a recording without a gyro log: the flow's per-frame ``rotation``
     (deg/s, camera pitch, yaw, roll, of which it ``reads`` these shares), ``gravity`` readings
     (seconds, unit up in camera axes, uncertainty deg; ``turned_gravity`` from the pictures
-    turned a quarter, ``level_gravity`` from them drawn upright by a first track)
-    and the OSD's ``throttle`` per frame (percent; NaN unread). Samples are the frames."""
+    turned a quarter, ``level_gravity`` from them drawn upright by a first track, ``ground``
+    from the surface flown past, `off_the_ground`) and the OSD's ``throttle`` per frame
+    (percent; NaN unread). Samples are the frames."""
     config = config or TrackConfig()
     count = len(rotation)
     turning = np.nan_to_num(rotation)
@@ -871,6 +941,14 @@ def from_picture(
                 ways = (*ways, Way(body, cost + upset, spread))
             skip = config.skip_cost + (config.skip_calm - config.skip_cost) * hangs
             readings[index] = Reading(index, ways, skip)
+    for seconds, vector, uncertainty in ground:
+        index = round(seconds * fps)
+        if 0 <= index < count:
+            body = body_from_camera(np.asarray(vector, dtype=np.float64), uptilt)
+            way = Way(body, 0.0, uncertainty)
+            alone = Reading(index, (), config.skip_ground)
+            there = readings.get(index, alone)
+            readings[index] = replace(there, ways=(*there.ways, way))
     ordered = [readings[index] for index in sorted(readings)]
     everywhere = np.arange(count)
     up = np.full((count, 3), np.nan)

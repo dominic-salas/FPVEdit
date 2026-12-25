@@ -103,7 +103,7 @@ from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
 from fpvedit.trickreader.cameras import View, tilt_of, together
 from fpvedit.trickreader.strokes import strokes
-from fpvedit.trickreader.track import FLOW_READS, GravityReading, Track
+from fpvedit.trickreader.track import FLOW_READS, GravityReading, Track, off_the_ground
 from fpvedit.tricks import (
     PATTERNS,
     SPIN_PARTS,
@@ -589,6 +589,7 @@ def picture_view(
     turning, GeoCalib's gravity readings (``turned``: from the picture turned a quarter)
     and the OSD throttle."""
     signals = cuts.signals
+    onto = signals.onto
     count = len(signals.rotation)
     throttle = None
     if signals.throttle is not None and len(signals.throttle.values):
@@ -602,6 +603,7 @@ def picture_view(
         signals.confidence,
         gravity=known_readings(gravity),
         turned_gravity=known_readings(turned),
+        ground=[] if onto is None else off_the_ground(onto, signals.confidence, cuts.fps),
         throttle=throttle,
         climb=climbing(signals.altitude, count, cuts.fps),
         uptilt=found.uptilt,
@@ -644,7 +646,9 @@ def picture_tracks(
 
     def seen(view: View, index: int) -> Track:
         signals = cuts[index].signals
-        return view.track().seeing(cuts[index].fps, signals.approach, true_middle(signals))
+        return view.track().seeing(
+            cuts[index].fps, signals.approach, true_middle(signals), signals.way
+        )
 
     alone = {index: seen(view, index) for index, view in views.items()}
     tracks = dict(alone)
@@ -1274,7 +1278,7 @@ def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
     )
     if track is not None:
         seen = cuts.signals
-        track = track.seeing(cuts.fps, seen.approach, true_middle(seen))
+        track = track.seeing(cuts.fps, seen.approach, true_middle(seen), seen.way)
         cuts = dataclasses.replace(cuts, signals=dataclasses.replace(seen, track=track))
     moments = find_moments(measured, cuts.usable, job.montage)
     if covered is not None:

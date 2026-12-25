@@ -10,7 +10,8 @@
   whose clocks run apart are lined up along the whole flight.
 - **Flying past things is no longer taken for turning.** Low over grass or along a wall, near
   things sweep by as fast as in a flip, and the app read hundreds of degrees a second of roll
-  that never happened. It now finds how the camera turned and which way it flew together. It
+  that never happened. It now finds how the camera turned and which way it flew together, and
+  tells which way is up from the ground it flies over, where the picture shows little else. It
   also allows for the sensor being read row by row, which made back flips read too long and
   front flips too short.
 - **Orbits and figure 8s.** Circling something with the nose kept on it is now named. The app

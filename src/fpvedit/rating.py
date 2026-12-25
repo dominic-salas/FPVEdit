@@ -130,6 +130,9 @@ class ClipSignals:
     # (frames, 3): the way flown in the camera's axes, as long as things to the side slide by
     # (radians/s); all 0 where nothing is near
     way: FloatArray | None = None
+    # (frames, 4): the way straight onto the one surface it flew past (radians/s: speed over
+    # distance; NaN none) and the share of the picture that lies on it
+    onto: FloatArray | None = None
     lens: Lens | None = None  # what the rotation was measured through, if known
     track: Track | None = None  # the quad's attitude through the clip (`trickreader.track`)
 
