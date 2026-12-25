@@ -248,6 +248,22 @@ def test_the_digits_come_from_the_clock_and_not_from_a_picture() -> None:
     assert np.mean(np.abs(values[seen] - truth[seen]) < 0.06) >= 0.98
 
 
+def test_the_clock_is_read_wherever_in_a_second_the_recording_starts() -> None:
+    clip = HdClip(fps=int(FPS), altitude=True)
+    frames = list(clip.frames())
+    metrics, elements = osd.plan(frames[:: len(frames) // 150])
+    timed = 0
+    for box in elements:
+        if not 5 <= osd.characters(box[2], metrics) <= 8:
+            continue
+        strips = np.stack([osd.strip_of(frame, box, metrics) for frame in frames])
+        for late in range(0, int(FPS), 3):
+            timer = osd._timer(strips[late:], int(FPS), metrics)
+            assert timer is None or len(timer.last) == len(timer.tens)
+            timed += timer is not None and osd.learn_digits(timer) is not None
+    assert timed == 4  # the clock, and nothing else
+
+
 def test_other_numbers_are_not_taken_for_an_altitude() -> None:
     clip = HdClip(fps=int(FPS))  # a pack voltage with one decimal, and no altitude
     frames = list(clip.frames())

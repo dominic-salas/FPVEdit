@@ -44,7 +44,7 @@ from fpvedit.picture import Area
 FloatArray = NDArray[np.float64]
 Strip = NDArray[np.float32]
 
-VERSION = 5  # bump when the readings change (it names their cache)
+VERSION = 6  # bump when the readings change (it names their cache)
 FPS = 12.0  # throttle samples per second
 WIDTH, HEIGHT = 960, 720  # a 4:3 picture is read at this size (analog OSD: 32 px a character)
 SAMPLES = 150  # frames sampled to find the OSD elements
@@ -290,11 +290,15 @@ def _cut(s: Strip, centre: int, m: Metrics, slack: int = 0) -> Strip:
     return pad[:, c - cell // 2 - slack : c + cell // 2 + slack]
 
 
-def _per_second(cells: NDArray[np.float32], fps: int) -> NDArray[np.float32]:
-    """The cell averaged over each second of a 1 Hz counter, aligned to its flips."""
+def _flips(cells: NDArray[np.float32], fps: int) -> int:
+    """Where in each second a 1 Hz counter's last digit changes, as a frame."""
     n = _norm(cells).reshape(len(cells), -1)
     change = 1 - (n[1:] * n[:-1]).sum(axis=1)
-    phase = int(np.argmax([change[p::fps].mean() for p in range(fps)])) + 1
+    return int(np.argmax([change[p::fps].mean() for p in range(fps)])) + 1
+
+
+def _per_second(cells: NDArray[np.float32], fps: int, phase: int) -> NDArray[np.float32]:
+    """The cell averaged over each second, the seconds starting at frame ``phase``."""
     starts = np.arange(phase, len(cells) - fps + 1, fps)
     if not len(starts):
         return np.zeros((0, *cells.shape[1:]), np.float32)
@@ -313,8 +317,10 @@ def _timer(strips: NDArray[np.float32], fps: int, m: Metrics) -> _Timer | None:
     cs = _centres(strips.mean(axis=0).sum(axis=0).astype(np.float64), m.apart)
     if len(cs) < 2:
         return None
-    last = _per_second(np.stack([_cut(s, cs[-1], m) for s in strips]), fps)
-    tens = _per_second(np.stack([_cut(s, cs[-2], m) for s in strips]), fps)
+    seconds = np.stack([_cut(s, cs[-1], m) for s in strips])
+    phase = _flips(seconds, fps)  # the tens change too seldom to tell when
+    last = _per_second(seconds, fps, phase)
+    tens = _per_second(np.stack([_cut(s, cs[-2], m) for s in strips]), fps, phase)
     if len(tens) < 12:
         return None
     nt = _norm(tens)
