@@ -27,13 +27,17 @@ from fpvedit.app.myratings import MyRatings
 from fpvedit.app.settings import AppSettings
 from fpvedit.media import INSTALL_HINT
 
-CACHE_PATTERN = "*.measurements.npz"
+CACHE_PATTERNS = ("*.measurements.npz", "*.osd-v*.npz", "*.times.npz", "*.lens.json")
 
 
 def cache_size(folder: Path | None) -> int:
     if folder is None or not folder.is_dir():
         return 0
-    return sum(path.stat().st_size for path in folder.glob(CACHE_PATTERN))
+    return sum(path.stat().st_size for path in _cached(folder))
+
+
+def _cached(folder: Path) -> list[Path]:
+    return [path for pattern in CACHE_PATTERNS for path in folder.glob(pattern)]
 
 
 def clear_cache(folder: Path | None) -> int:
@@ -41,7 +45,7 @@ def clear_cache(folder: Path | None) -> int:
     if folder is None or not folder.is_dir():
         return 0
     removed = 0
-    for path in folder.glob(CACHE_PATTERN):
+    for path in _cached(folder):
         path.unlink(missing_ok=True)
         removed += 1
     return removed

@@ -14,7 +14,9 @@
   middle while the rest went by. Two orbits, one each way, are a figure 8.
 - **Goggles and action camera read together.** When a flight was recorded by both and there is
   no gyro log, the turning comes from whichever camera saw it more clearly at each moment, and
-  both help to settle which way was up. One camera often blurs where the other does not.
+  both help to settle which way was up. One camera often blurs where the other does not. Each
+  is also read on its own, and a trick gets the name most of the three readings give it.
+- Closing the window twice, or after its analysis had stopped, no longer ends in an error.
 - **The altitude is read from the OSD.** Where the goggles' recording shows it, a split-S or a
   tornado dive has to lose height to be called one.
 - **Fast turns are measured in full.** A snapped flip or roll used to read well short of what it

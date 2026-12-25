@@ -49,10 +49,12 @@ def test_time_left() -> None:
 
 def test_clearing_the_cache_deletes_only_measurement_files(tmp_path: Path) -> None:
     (tmp_path / "clip.abc.measurements.npz").write_bytes(b"x" * 10)
+    for name in ("clip.abc.osd-v7.npz", "clip.abc.times.npz", "640x360.0123.lens.json"):
+        (tmp_path / name).write_bytes(b"x")
     keep = tmp_path / "flight.mp4"
     keep.write_bytes(b"footage")
-    assert cache_size(tmp_path) == 10
-    assert clear_cache(tmp_path) == 1
+    assert cache_size(tmp_path) == 13
+    assert clear_cache(tmp_path) == 4
     assert keep.read_bytes() == b"footage"
     assert cache_size(tmp_path) == 0 and clear_cache(tmp_path / "missing") == 0
 
@@ -592,3 +594,18 @@ def test_pilot_page_lists_the_tricks_with_the_pilots_best_one(tmp_path: Path) ->
     assert example_span(page._tricks._rows[0][1]) == (9.0, 11.3)  # type: ignore[arg-type]
     page._tricks_button.click()
     assert page._tricks_button.text() == "TRICKS"
+
+
+def test_a_stopped_analysis_can_be_stopped_again(tmp_path: Path) -> None:
+    from fpvedit.app.analyser import BackgroundAnalysis
+    from fpvedit.media import Tools
+
+    _ = QApplication.instance() or QApplication([])
+    analysis = BackgroundAnalysis(Tools("ffmpeg", "ffprobe", 7), tmp_path, workers=1)
+    analysis._start_pool()
+    analysis.shutdown()
+    analysis.shutdown()  # a window closed twice, or left open at the end of a session
+    analysis._poll()
+    analysis._start_pool()
+    analysis._manager.shutdown()  # its process went first, as when the session ends
+    analysis.shutdown()

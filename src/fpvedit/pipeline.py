@@ -626,23 +626,32 @@ def picture_tracks(
     views: Mapping[int, View], cuts: Mapping[int, CutMap], pairs: Sequence[Pair]
 ) -> dict[int, Track]:
     """The quad's attitude through each recording without a gyro log, by clip index
-    (`trickreader.track`). Two recordings of one flight are read together."""
-    both = dict(views)
-    for pair in pairs:
-        goggle, camera = views.get(pair.goggle), views.get(pair.camera)
-        if goggle is None or camera is None:
-            continue
-        shift = pair.alignment.offset  # camera time = goggle time + shift
-        both[pair.goggle] = together(goggle, camera, shift) or goggle
-        both[pair.camera] = together(camera, goggle, -shift) or camera
-    tracks = {}
-    for index, view in both.items():
-        seen, middle = cuts[index].signals, cuts[index].signals.middle
+    (`trickreader.track`). Two recordings of one flight are read together, and each alone."""
+
+    def seen(view: View, index: int) -> Track:
+        signals = cuts[index].signals
+        middle = signals.middle
         if middle is not None:
             # The middle moves across with a yaw and down with a pitch, read as those are.
             pitch, yaw, _ = views[index].reads
             middle = middle * [FLOW_READS / yaw, FLOW_READS / pitch]
-        tracks[index] = view.track().seeing(cuts[index].fps, seen.approach, middle)
+        return view.track().seeing(cuts[index].fps, signals.approach, middle)
+
+    alone = {index: seen(view, index) for index, view in views.items()}
+    tracks = dict(alone)
+    for pair in pairs:
+        shift = pair.alignment.offset  # camera time = goggle time + shift
+        for own, other, late in (
+            (pair.goggle, pair.camera, shift),
+            (pair.camera, pair.goggle, -shift),
+        ):
+            if own not in views or other not in views:
+                continue
+            both = together(views[own], views[other], late)
+            if both is not None:
+                theirs = alone[other]
+                moved = dataclasses.replace(theirs, start=theirs.start - late)
+                tracks[own] = dataclasses.replace(seen(both, own), others=(alone[own], moved))
     return tracks
 
 

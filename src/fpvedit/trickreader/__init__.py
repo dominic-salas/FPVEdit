@@ -1,10 +1,12 @@
 """Reading tricks from how the quad turned: the attitude track (`track`), its strokes
 (`strokes`), the trick dictionary (`dictionary`), the whole-flight decoder (`decode`),
-perches (`perch`), and orbits and figure 8s (`circles`)."""
+perches (`perch`), orbits and figure 8s (`circles`), and what several cameras agree on
+(`agree`)."""
 
 import math
 from dataclasses import replace
 
+from fpvedit.trickreader.agree import agreed
 from fpvedit.trickreader.circles import Circle, circles, flown_round, orbits
 from fpvedit.trickreader.decode import Read, Reading, decode
 from fpvedit.trickreader.perch import perches
@@ -26,7 +28,9 @@ def _carved(reading: Reading, spin: Read, rounds: list[Circle]) -> bool:
 
 def read_track(track: Track) -> Reading:
     """Every trick in ``track``: the best chain that explains its turning, and the perches
-    and orbits between."""
+    and orbits between. With other tracks of the same flight, what most of them say."""
+    if track.others:
+        return agreed([read_track(one) for one in (replace(track, others=()), *track.others)])
     reading = decode(strokes(track), track)
     perched = [Read("perch", start, end, (), 1.0) for start, end in perches(track)]
     rounds = circles(track)

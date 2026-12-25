@@ -9,6 +9,7 @@ measurement cache makes the next session's analysis of the same clips quick too.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import heapq
 import logging
@@ -215,7 +216,8 @@ class BackgroundAnalysis(QObject):
         reads a 4K recording's samples or runs the image models."""
         self._timer.stop()
         if self._stop is not None:
-            self._stop.set()
+            with contextlib.suppress(OSError, EOFError):  # the manager's process may be gone
+                self._stop.set()
         if self._pool is not None:
             workers = list(self._pool._processes.values())
             self._pool.shutdown(wait=False, cancel_futures=True)
@@ -226,7 +228,8 @@ class BackgroundAnalysis(QObject):
             self._pool = None
         if self._manager is not None:
             self._manager.shutdown()
-            self._manager = None
+            # The stop event and the queue lived in the manager: using them now would raise.
+            self._manager = self._stop = self._shares = None
 
     def _start_pool(self) -> ProcessPoolExecutor:
         if self._pool is not None:
@@ -242,7 +245,7 @@ class BackgroundAnalysis(QObject):
 
     def _poll(self) -> None:
         changed = False
-        while True:
+        while self._shares is not None:
             try:
                 job_id, share = self._shares.get_nowait()
             except (queue.Empty, EOFError, OSError):

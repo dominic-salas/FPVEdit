@@ -149,6 +149,7 @@ class Track:
     # (n, 2) deg/s: how the middle of the picture moves right and down, as the flow read it;
     # None or NaN unknown.
     middle: FloatArray | None = None
+    others: tuple[Track, ...] = ()  # the same flight read otherwise, on the same clock
 
     def __len__(self) -> int:
         return len(self.rates)
