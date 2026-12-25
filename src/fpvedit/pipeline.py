@@ -95,6 +95,7 @@ from fpvedit.render import (
     temporary_output,
     validate_output,
     with_fallback,
+    without_gaps,
 )
 from fpvedit.source import AUTO, Source, SourceKind
 from fpvedit.streak import cue_times, mix_cues
@@ -936,7 +937,10 @@ def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
     """Analyse one clip and find its candidate shots (runs in a worker process)."""
     tools, info, name = job.tools, job.info, job.info.path.name
     step(0.0)
-    times = _frame_times(tools, info, job.cache_dir, job.config.analysis)
+    try:
+        times = _frame_times(tools, info, job.cache_dir, job.config.analysis)
+    except InvalidInputError as exc:
+        return ClipResult(job.index, None, (), (f"{exc}; it was left out",))
     if is_variable_rate(info.video, times):
         warning = (
             f"{name} has a variable frame rate and was left out; convert it first, e.g. "
@@ -1138,10 +1142,11 @@ def render_montage(
                 part = work_dir / f"part{number:03d}.mp4"
                 sound = None if music else work_dir / f"part{number:03d}.wav"
                 drawn = None
+                pieces = without_gaps(segments, clip.times, output_rate(clip.info)) or segments
                 shown: list[tuple[ComboRun, float, float]] = []
                 if score_overlay:
                     script = work_dir / f"part{number:03d}.ass"
-                    shown = _scored_parts(clip, segments, scored, pairs, runs, learned)
+                    shown = _scored_parts(clip, pieces, scored, pairs, runs, learned)
                     if clip.index not in canvases:
                         canvases[clip.index] = (
                             VERTICAL if fit.fill else overlay_canvas(tools, clip.info)
@@ -1154,7 +1159,7 @@ def render_montage(
                 render(
                     tools,
                     clip.info,
-                    segments,
+                    pieces,
                     part,
                     encode=encode,
                     work_dir=work_dir,
@@ -1346,7 +1351,8 @@ def render_trim(
             work_dir = Path(work)
             picture, sound = work_dir / "edit.mp4", work_dir / "edit.wav"
             drawn = None
-            spans = [(segment.start, segment.end) for segment in segments]
+            pieces = without_gaps(segments, times, rate) or segments
+            spans = [(piece.start, piece.end) for piece in pieces]
             if draw is not None:
                 script = work_dir / "edit.ass"
                 script.write_text(draw(spans), encoding="utf-8")
@@ -1354,7 +1360,7 @@ def render_trim(
             render(
                 tools,
                 info,
-                segments,
+                pieces,
                 picture,
                 encode=encode or config.encode,
                 work_dir=work_dir,

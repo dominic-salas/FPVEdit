@@ -19,7 +19,9 @@ from fpvedit.media import MediaInfo, Tools, VideoStream
 # seeking: only those recordings can sample other frames; MPEG-TS and up to 1080p are as before.
 # And again when a frame rate read as a whole multiple of the average (HDZero 90 fps files
 # that say 180) took the average: those recordings were refused before, so none is cached.
-PINNED = {1: "c45e9b05db2589abb4113b0b0e2405ef2c8929a47fc52d59cb8ad07132024e93"}
+# And again when playlists and files whose clock starts over were refused: only those inputs
+# change (they are now refused), and every recording still accepted measures the same.
+PINNED = {1: "58ab5a5e36255e3630694724135fb6f15b32df8cef237101b7a5dc94503c495d"}
 
 
 def test_measuring_code_matches_its_measurement_version() -> None:

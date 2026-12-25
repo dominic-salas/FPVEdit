@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from fractions import Fraction
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 
 from fpvedit import media
 from fpvedit.errors import InvalidInputError, MediaToolError, ToolNotFoundError
+from media_fixtures import ffmpeg_available
 
 PROBE = {
     "format": {"format_name": "mpegts", "duration": "36.021333", "start_time": "1.400000"},
@@ -174,3 +176,72 @@ def test_jittery_frame_times_are_variable_rate() -> None:
     stream = media.parse_probe(Path("a.ts"), PROBE).video
     steps = np.random.default_rng(1).uniform(0.010, 0.030, 3000)  # a phone at ~50 fps
     assert media.is_variable_rate(stream, np.cumsum(steps))
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg/ffprobe not on PATH")
+def test_probe_refuses_a_playlist_named_like_a_video(tmp_path: Path) -> None:
+    # FFmpeg picks the format from the contents, so a ".ts" that is really a playlist
+    # would be opened as one and read other files.
+    real = tmp_path / "real.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:d=1", str(real)],
+        check=True,
+    )
+    trap = tmp_path / "flight.ts"
+    trap.write_text("ffconcat version 1.0\nfile real.mp4\n", encoding="utf-8")
+    tools = media.find_tools()
+    assert media.probe(tools, real).format_name != "concat"
+    with pytest.raises(InvalidInputError, match="playlist"):
+        media.probe(tools, trap)
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg/ffprobe not on PATH")
+def test_frame_times_refuse_a_recording_whose_clock_starts_over(tmp_path: Path) -> None:
+    # Two MPEG-TS recordings joined byte for byte: the second half's timestamps start
+    # again from the beginning, so sorted they would fold 4 s onto 2 s.
+    halves = []
+    for number in range(2):
+        half = tmp_path / f"half{number}.ts"
+        subprocess.run(
+            [
+                *("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=30:d=2"),
+                *("-c:v", "libx264", "-preset", "ultrafast", str(half)),
+            ],
+            check=True,
+        )
+        halves.append(half.read_bytes())
+    joined = tmp_path / "joined.ts"
+    joined.write_bytes(b"".join(halves))
+    tools = media.find_tools()
+    assert media.frame_times(tools, media.probe(tools, tmp_path / "half0.ts")) is not None
+    with pytest.raises(InvalidInputError, match="starts over"):
+        media.frame_times(tools, media.probe(tools, joined))
+
+
+def test_frame_times_accept_b_frames_on_both_sides_of_a_gap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Decoding order can put the frame after a signal-loss gap before the B-frames ahead
+    # of it: a step back of the whole gap, but the clock goes on, so it is no restart.
+    before = [round(k / 30, 6) for k in range(57)]  # 0 .. 1.867 s
+    decoding = [
+        *before,
+        4.0,
+        1.9,
+        1.933333,
+        1.966667,
+        *(round(4 + k / 30, 6) for k in range(1, 60)),
+    ]
+    restarted = [*before, *(round(k / 30, 6) for k in range(60))]
+
+    def listing(values: list[float]) -> object:
+        return type("Done", (), {"stdout": "\n".join(map(str, values))})()
+
+    tools = media.Tools("ffmpeg", "ffprobe", 7)
+    info = media.parse_probe(Path("flight.ts"), PROBE)
+    monkeypatch.setattr(media, "run_tool", lambda *a, **k: listing(decoding))
+    times = media.frame_times(tools, info)
+    assert times is not None and media.frame_gaps(times, Fraction(30))
+    monkeypatch.setattr(media, "run_tool", lambda *a, **k: listing(restarted))
+    with pytest.raises(InvalidInputError, match=r"starts over 1\.9 s in"):
+        media.frame_times(tools, info)
