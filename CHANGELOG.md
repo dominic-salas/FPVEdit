@@ -246,6 +246,8 @@
 - Shots offered to add or swap come in the order of your predicted stars.
 - Closing the window while a video plays, or while a frame of a recording is being read, no
   longer ends in a crash.
+- A picture that never comes out of a recording is given up after a minute; before, the whole
+  recording waited for it.
 
 ## 1.1.0 (2026-10-22)
 

@@ -45,7 +45,7 @@ from numpy.typing import NDArray
 
 from fpvedit.errors import FPVEditError
 from fpvedit.highlights import RULES_SCALE
-from fpvedit.media import NO_WINDOW, MediaInfo, Tools
+from fpvedit.media import NO_WINDOW, MediaInfo, Tools, fetch
 from fpvedit.motion import Lens
 from fpvedit.osd import glyph_pixels
 from fpvedit.seeking import file_seconds
@@ -439,9 +439,8 @@ def grab_picture(tools: Tools, info: MediaInfo, seconds: float) -> NDArray[np.ui
         *("-map", f"0:{info.video.index}", "-frames:v", "1", "-vf", f"scale={WIDTH}:-2"),
         *("-an", "-sn", "-dn", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"),
     ]
-    try:
-        result = subprocess.run(args, capture_output=True, check=False, creationflags=NO_WINDOW)
-    except OSError:
+    result = fetch(args)
+    if result is None:
         return None
     height = len(result.stdout) // (WIDTH * 3)
     if result.returncode != 0 or height < 16 or len(result.stdout) != height * WIDTH * 3:

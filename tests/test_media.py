@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+import time
 from fractions import Fraction
 from pathlib import Path
 
@@ -174,3 +176,13 @@ def test_jittery_frame_times_are_variable_rate() -> None:
     stream = media.parse_probe(Path("a.ts"), PROBE).video
     steps = np.random.default_rng(1).uniform(0.010, 0.030, 3000)  # a phone at ~50 fps
     assert media.is_variable_rate(stream, np.cumsum(steps))
+
+
+def test_a_picture_that_never_comes_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    said = media.fetch([sys.executable, "-c", "print('here')"])
+    assert said is not None and said.stdout.strip() == b"here"
+    assert media.fetch(["no-such-program-here"]) is None
+    monkeypatch.setattr(media, "FETCH_LIMIT_S", 0.5)
+    begun = time.monotonic()
+    assert media.fetch([sys.executable, "-c", "import time; time.sleep(30)"]) is None
+    assert time.monotonic() - begun < 10

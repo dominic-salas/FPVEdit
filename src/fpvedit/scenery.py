@@ -26,7 +26,6 @@ import math
 import multiprocessing
 import os
 import queue
-import subprocess
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -40,7 +39,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from fpvedit.errors import FPVEditError
-from fpvedit.media import NO_WINDOW, MediaInfo, Tools
+from fpvedit.media import MediaInfo, Tools, fetch
 from fpvedit.montage import Shot
 from fpvedit.seeking import file_seconds
 
@@ -106,9 +105,8 @@ def grab_rgb(tools: Tools, info: MediaInfo, seconds: float) -> Frame | None:
         *("-map", f"0:{info.video.index}", "-frames:v", "1", "-vf", f"scale={SIZE}:{SIZE}"),
         *("-an", "-sn", "-dn", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"),
     ]
-    try:
-        result = subprocess.run(args, capture_output=True, check=False, creationflags=NO_WINDOW)
-    except OSError:
+    result = fetch(args)
+    if result is None:
         return None
     if result.returncode != 0 or len(result.stdout) != SIZE * SIZE * 3:
         return None

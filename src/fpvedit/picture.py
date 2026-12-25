@@ -23,7 +23,7 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
-from fpvedit.media import NO_WINDOW, MediaInfo, Tools
+from fpvedit.media import NO_WINDOW, MediaInfo, Tools, fetch
 
 GrayFrame = NDArray[np.uint8]
 BoolMask = NDArray[np.bool_]
@@ -151,7 +151,8 @@ def _keyframe_at(
         *("-map", f"0:{info.video.index}", "-an", "-sn", "-dn", "-frames:v", "1"),
         *("-vf", f"{shrink}format=gray", "-f", "rawvideo", "-pix_fmt", "gray", "-"),
     ]
-    raw = subprocess.run(args, capture_output=True, check=False, creationflags=NO_WINDOW).stdout
+    result = fetch(args)
+    raw = result.stdout if result is not None else b""
     if len(raw) < width * height:
         return None
     return np.frombuffer(raw[: width * height], dtype=np.uint8).reshape(height, width)

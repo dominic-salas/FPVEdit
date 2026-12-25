@@ -8,9 +8,7 @@ the start of the file, so the video's own start is added.
 
 from __future__ import annotations
 
-import subprocess
-
-from fpvedit.media import NO_WINDOW, MediaInfo, Tools
+from fpvedit.media import MediaInfo, Tools, fetch
 from fpvedit.seeking import file_seconds
 
 
@@ -29,9 +27,8 @@ def grab_frame(tools: Tools, info: MediaInfo, seconds: float, height: int = 90) 
         *("-map", f"0:{info.video.index}", "-frames:v", "1", "-vf", f"scale={width}:{height}"),
         *("-an", "-sn", "-dn", "-f", "image2pipe", "-c:v", "png", "-"),
     ]
-    try:
-        result = subprocess.run(args, capture_output=True, check=False, creationflags=NO_WINDOW)
-    except OSError:
+    result = fetch(args)
+    if result is None:
         return None
     if result.returncode != 0 or not result.stdout:
         return None

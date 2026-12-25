@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import itertools
 import math
-import subprocess
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -28,7 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from fpvedit.attitude import load_cache, save_cache
-from fpvedit.media import NO_WINDOW, MediaInfo, Tools
+from fpvedit.media import MediaInfo, Tools, fetch
 from fpvedit.motion import Lens, solve_rotation
 from fpvedit.osd import glyph_pixels
 from fpvedit.seeking import file_seconds
@@ -113,12 +112,8 @@ def _grab(tools: Tools, info: MediaInfo, start: float, end: float, config: Comeb
         *("-vf", f"fps={config.fps:g},scale={config.width}:{height}"),
         *("-f", "rawvideo", "-pix_fmt", "gray", "-"),
     ]
-    try:
-        raw = subprocess.run(
-            args, capture_output=True, check=False, creationflags=NO_WINDOW, timeout=60
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+    result = fetch(args)
+    raw = result.stdout if result is not None else b""
     count = len(raw) // (height * config.width)
     flat = np.frombuffer(raw[: count * height * config.width], dtype=np.uint8)
     frames = flat.reshape(count, height, config.width)

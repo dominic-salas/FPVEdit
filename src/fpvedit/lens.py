@@ -21,7 +21,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import subprocess
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import astuple, dataclass, replace
@@ -34,7 +33,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from fpvedit.measure import analysis_frame_size
-from fpvedit.media import NO_WINDOW, MediaInfo, Tools, output_rate
+from fpvedit.media import MediaInfo, Tools, fetch, output_rate
 from fpvedit.motion import Lens
 from fpvedit.picture import Area
 from fpvedit.seeking import file_seconds
@@ -244,12 +243,8 @@ def _grab(
         *("-vf", f"{area.crop_filter},scale={config.width}:{height}:flags=area"),
         *("-f", "rawvideo", "-pix_fmt", "gray", "-"),
     ]
-    try:
-        raw = subprocess.run(
-            args, capture_output=True, check=False, creationflags=NO_WINDOW, timeout=60
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+    result = fetch(args)
+    raw = result.stdout if result is not None else b""
     size = height * config.width
     if len(raw) < (later + 1) * size:
         return []

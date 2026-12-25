@@ -26,6 +26,7 @@ from fpvedit.errors import InvalidInputError, MediaToolError, ToolNotFoundError
 # Without this, every ffmpeg/ffprobe run from the desktop app (a GUI program on Windows)
 # flashes a console window. 0 elsewhere.
 NO_WINDOW: int = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+FETCH_LIMIT_S = 60.0  # the longest a few pictures may take (`fetch`)
 
 INSTALL_HINT = (
     "Install FFmpeg 6 or newer and make sure `ffmpeg` and `ffprobe` are on PATH "
@@ -140,6 +141,22 @@ def run_tool(args: list[str], *, action: str) -> subprocess.CompletedProcess[str
     if result.returncode != 0:
         raise MediaToolError(action, result.returncode, result.stderr)
     return result
+
+
+def fetch(args: list[str]) -> subprocess.CompletedProcess[bytes] | None:
+    """Run a command that fetches a picture or a few, its output as bytes; None if it can't
+    run or takes longer than `FETCH_LIMIT_S`: a seek takes a second or two, and one that
+    never ended would hold up the whole recording."""
+    try:
+        return subprocess.run(
+            args,
+            capture_output=True,
+            check=False,
+            creationflags=NO_WINDOW,
+            timeout=FETCH_LIMIT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
 
 
 def run_tool_with_progress(
