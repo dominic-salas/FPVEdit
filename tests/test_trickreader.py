@@ -91,6 +91,18 @@ def test_uptilt_is_found_from_rolls_and_spins() -> None:
     assert abs(found - flight.uptilt) < 4.0
 
 
+def test_circling_a_pole_for_long_does_not_tilt_the_camera() -> None:
+    # Two of the dictionary's orbits go round for 8 s; the camera saw them as one turn about
+    # an axis 60 degrees off its own, which rolls and spins with a tilt of 60 would give too.
+    axis = np.array([0.0, math.sin(math.radians(60)), math.cos(math.radians(60))])
+    still = np.zeros((400, 3))
+    pole = np.concatenate([still, np.tile(300.0 * axis, (1700, 1)), still])
+    assert uptilt_from_turns(pole, 200.0) is None
+    # Ten turns that say so are another matter.
+    turns = np.concatenate([np.concatenate([still, np.tile(300.0 * axis, (240, 1))])] * 10)
+    assert uptilt_from_turns(turns, 200.0) == pytest.approx(59.0, abs=2.0)
+
+
 def test_a_rubix_cube_is_three_strokes_and_a_laser_flip_one() -> None:
     _, read = _read(["Rubix cube", "laser flip"], seed=21)
     assert [name for name, _, _ in read] == ["Rubix cube", "laser flip"]
@@ -592,6 +604,14 @@ def test_what_stays_in_the_middle_of_the_picture_was_circled() -> None:
     # Turning about the way the camera faces moves the middle either way: not known.
     roll = replace(spin, rates=np.tile([0.0, 0.0, 300.0], (len(spin), 1)))
     assert math.isnan(_watching(roll, 0.9).held(1.0, 2.0))
+
+
+def test_an_orbit_may_go_round_as_fast_as_a_spin() -> None:
+    # One of the dictionary's goes round a tree seven times, at 300 degrees a second.
+    round_ = _circling(40, 5, 2600, 8.0)
+    assert orbits(round_) == []
+    assert [name for name, _, _ in orbits(_watching(round_, 0.95))] == ["orbit"]
+    assert orbits(_watching(round_, 0.3)) == []
 
 
 def test_flying_sideways_all_the_way_round_is_an_orbit() -> None:

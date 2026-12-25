@@ -47,6 +47,8 @@ class CircleConfig:
     smooth_s: float = 0.5
     least_rate: float = 20.0  # deg/s: the nose goes round at least this fast ...
     most_rate: float = 300.0  # ... and at most this: faster is a spin
+    # ... unless the picture shows what it circled: one pilot flew round a tree at 300.
+    most_seen: float = 420.0
     bridge_s: float = 1.5  # slowing down for this long is still the same circle
     over: float = -0.35  # cosine from level: tipped well past its side, it flies a trick
     over_seen: float = -0.7  # ... unless the picture shows it kept looking at one thing
@@ -134,7 +136,8 @@ def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
     smooth = np.convolve(rate, np.ones(width) / width, "same")[: len(rate)]
     upright = np.nan_to_num(track.upright, nan=-1.0)
     over = config.over if track.middle is None else config.over_seen
-    broken = (upright < over) | (np.abs(smooth) > config.most_rate)
+    most = config.most_rate if track.middle is None else config.most_seen
+    broken = (upright < over) | (np.abs(smooth) > most)
     breaks = np.concatenate([[0], np.cumsum(broken)])
     ahead = body_from_camera(NOSE_BODY, track.uptilt)
     looked = np.degrees(np.arcsin(np.clip(np.nan_to_num(track.up) @ ahead, -1.0, 1.0)))

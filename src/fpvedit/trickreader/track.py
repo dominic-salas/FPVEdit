@@ -78,6 +78,9 @@ TILTS = np.arange(-10.0, 60.5, 0.5)
 USUAL_TILT = (25.0, 9.0)
 TILT_SPREAD, TILT_OTHERS, TILT_TURN = 9.0, 0.35, 200.0
 TILT_UNSURE = 7.0
+# One unbroken turn (its parts closer than this, s) says no more than this much turning (deg),
+# however long it goes on: round and round a pole is not one roll after another.
+TILT_BREAK, TILT_LONGEST = 0.3, 400.0
 LEAST_SLIDE = 0.3  # radians/s things to the side must slide by to tell the way flown
 
 
@@ -440,6 +443,10 @@ def likely_uptilt(rates: FloatArray, rate_hz: float) -> tuple[float, float]:
     fast = (size > 150.0) & (np.abs(rates[:, 0]) < 0.35 * size)
     angles = np.degrees(np.arctan2(rates[fast, 1], rates[fast, 2]))
     turns = size[fast] / rate_hz / TILT_TURN
+    at = np.flatnonzero(fast)
+    one = np.concatenate([[0], np.cumsum(np.diff(at) > TILT_BREAK * rate_hz)]) if len(at) else at
+    long = np.bincount(one, turns) * TILT_TURN if len(at) else turns
+    turns *= np.minimum(1.0, TILT_LONGEST / np.maximum(long, 1.0))[one]
     off = (angles[None] - TILTS[:, None] + 45.0) % 90.0 - 45.0
     told = 90.0 / (TILT_SPREAD * math.sqrt(2.0 * math.pi)) * np.exp(-0.5 * (off / TILT_SPREAD) ** 2)
     fits = np.log((1.0 - TILT_OTHERS) * told + TILT_OTHERS) @ turns
