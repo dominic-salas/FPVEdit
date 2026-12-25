@@ -138,6 +138,8 @@ class DecodeConfig:
     # share downwards, or at least this share upwards and it did not drop.
     flown_down: float = 0.15
     flown_up: float = -0.05
+    # A slow spin at the ground is a tornado dive to a pilot unless it plainly climbs.
+    flown_climb: float = 0.4
     pause_upright: float = 0.5  # |cosine from level| through a held pause
     trim_deg: float = 75.0  # a turn upside down under this only trims a pause there
     step_weight: float = 0.5  # cost of a step at its tolerance limits is up to 1
@@ -721,7 +723,8 @@ def _dropped(
     upwards = float(track.flown(first.start, last.end)[2])
     if upwards <= -config.flown_down:
         return True
-    return not trick.height_known and not upwards >= config.flown_up
+    most = config.flown_climb if trick.height_read else config.flown_up
+    return not trick.height_known and not upwards >= most
 
 
 def _closing(track: Track | None, first: Stroke, last: Stroke) -> float:
