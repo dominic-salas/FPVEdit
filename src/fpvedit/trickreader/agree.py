@@ -3,7 +3,8 @@
 Each camera blurs and loses the picture at other moments, and what it loses it names nothing
 from; it seldom names a trick where there was none. So a trick only one of them saw counts
 too, and where they name different ones the name most of them give does, then the one that
-fits its turns best.
+fits its turns best. A slow spin over the ground is the exception: near the ground a camera
+that loses the picture reads one easily, so it takes two of them.
 """
 
 from __future__ import annotations
@@ -20,6 +21,13 @@ from fpvedit.trickreader.decode import Read, Reading
 TOUCH_S = 0.25
 # Two readings saw the same trick if they share this much of the longer one.
 SAME = 0.4
+# What only one of several readings saw is no such trick. (A pilot was asked about three that
+# only one saw: none was one.)
+TAKES_TWO = ("tornado dive",)
+# An orbit is seen by what stays in the middle of the picture. A camera that lost that reads
+# its turning only, as one of these; the orbit counts if this share of them is inside it.
+ORBIT_LIKE = ("tornado dive", "yaw spin", "split-S")
+WITHIN = 0.6
 # Its best fit counts for this many readings, and the first one (both cameras together) for
 # this much more than another.
 FIT = 0.6
@@ -55,6 +63,12 @@ class _Seen:
         return self.name == trick.name and shared >= SAME * longer
 
 
+def _part_of(one: _Seen, orbit: _Seen) -> bool:
+    """Whether ``one`` is only the turning of an ``orbit`` that another reading saw."""
+    shared = min(one.end, orbit.end) - max(one.start, orbit.start)
+    return one.name in ORBIT_LIKE and shared >= WITHIN * (one.end - one.start)
+
+
 def agreed(readings: Sequence[Reading]) -> Reading:
     """The best chain of the tricks ``readings`` (of one flight, on one clock) name between
     them. The strokes are those of all of them, one after another."""
@@ -69,6 +83,10 @@ def agreed(readings: Sequence[Reading]) -> Reading:
                 found = _Seen(trick.name, turned or 360.0)
                 seen.append(found)
             found.tricks[who] = own
+    alone = TAKES_TWO if len(readings) > 1 else ()
+    seen = [one for one in seen if len(one.tricks) > 1 or one.name not in alone]
+    orbits = [one for one in seen if one.name == "orbit"]
+    seen = [one for one in seen if not any(_part_of(one, orbit) for orbit in orbits)]
     seen.sort(key=lambda one: one.end)
     ends = [one.end for one in seen]
     best: list[tuple[float, tuple[_Seen, ...]]] = [(0.0, ())]

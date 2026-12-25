@@ -43,6 +43,20 @@ def test_a_trick_only_one_sees_counts() -> None:
     ]
 
 
+def test_a_spin_over_the_ground_takes_two() -> None:
+    dive = _reading(("tornado dive", 1.0, 2.5))
+    assert _names(agreed([_reading(), dive, _reading()])) == []
+    assert _names(agreed([_reading(), dive, dive])) == ["tornado dive"]
+    assert _names(agreed([dive])) == ["tornado dive"]
+
+
+def test_the_camera_that_kept_the_middle_in_sight_knows_the_orbit() -> None:
+    turning, orbit = _reading(("split-S", 1.0, 3.2)), _reading(("orbit", 1.1, 3.1))
+    assert _names(agreed([turning, turning, orbit])) == ["orbit"]
+    before = _reading(("split-S", 0.0, 2.0))
+    assert _names(agreed([before, before, orbit])) == ["split-S"]
+
+
 def test_a_long_trick_stands_against_its_parts() -> None:
     parts = _reading(("back flip", 1.0, 1.5), ("roll", 1.6, 2.0))
     whole = _reading(("rodeo flip", 1.0, 3.0))

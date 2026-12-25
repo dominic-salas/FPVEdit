@@ -693,17 +693,29 @@ class _Fitter:
 
 
 def _clean(
-    trick: TrickDef, first: Stroke, last: Stroke, track: Track | None, config: DecodeConfig
+    trick: TrickDef,
+    strokes: Sequence[Stroke],
+    first: int,
+    last: int,
+    track: Track | None,
+    config: DecodeConfig,
 ) -> bool:
     if not trick.clean:
         return True
-    ends = [first.up_start, last.up_end]
+    ends = [strokes[first].up_start, strokes[last].up_end]
     if track is not None:
-        # A tilt into the trick or out of it may be a stroke of its own.
-        reach = round(config.clean_reach_s * track.rate_hz)
-        a, b = track.index(first.start), track.index(last.end)
+        # A tilt into the trick or out of it may be a stroke of its own. A half turn is more
+        # than that: what lies before it, or after, does not count.
+        reach = config.clean_reach_s
+        begun, over = strokes[first].start - reach, strokes[last].end + reach
+        begun = max([begun, *(s.end for s in strokes[:first] if s.degrees >= config.half[0])])
+        over = min([over, *(s.start for s in strokes[last + 1 :] if s.degrees >= config.half[0])])
+        a, b = track.index(strokes[first].start), track.index(strokes[last].end)
         for k, span in enumerate(
-            (slice(max(0, a - reach), a + 1), slice(max(0, b - 1), b + reach))
+            (
+                slice(max(0, min(a, track.index(begun))), a + 1),
+                slice(max(0, b - 1), max(b, track.index(over))),
+            )
         ):
             near = track.upright[span]
             if np.isfinite(near).any():
@@ -792,7 +804,7 @@ def decode(
                     continue
                 if strokes[last].end - strokes[first].start > config.max_seconds:
                     continue
-                if not _clean(trick, strokes[first], strokes[last], track, config):
+                if not _clean(trick, strokes, first, last, track, config):
                     continue
                 if strokes[last].end - strokes[first].start > trick.max_s:
                     continue
