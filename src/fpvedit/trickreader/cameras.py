@@ -19,13 +19,14 @@ from numpy.typing import NDArray
 
 from fpvedit.trickreader.track import (
     FLOW_READS,
+    TILT_UNSURE,
     GravityReading,
     SameScene,
     Track,
     TrackConfig,
     body_from_camera,
     from_picture,
-    uptilt_from_turns,
+    likely_uptilt,
 )
 
 FloatArray = NDArray[np.float64]
@@ -113,11 +114,12 @@ class ViewConfig:
     most_drift: float = 0.003  # s per s
 
 
-def tilt_of(turning: FloatArray, confidence: FloatArray, fps: float) -> float | None:
+def tilt_of(turning: FloatArray, confidence: FloatArray, fps: float) -> tuple[float, bool]:
     """How far (deg) a camera is tilted up on the quad, from its ``turning`` (deg/s, camera
-    axes) in the frames that read it well; None if they do not tell."""
+    axes) in the frames that read it well, and whether they were enough to tell."""
     sure = np.nan_to_num(confidence) >= CLEAR
-    return uptilt_from_turns(turning * sure[:, None], fps)
+    tilt, unsure = likely_uptilt(turning * sure[:, None], fps)
+    return tilt, unsure < TILT_UNSURE
 
 
 def mount(own: FloatArray, other: FloatArray) -> FloatArray:
@@ -262,7 +264,7 @@ def together(own: View, other: View, shift: float, config: ViewConfig | None = N
         own,
         rotation=rotation,
         reads=(1.0, 1.0, 1.0),
-        uptilt=tilt_of(rotation, np.maximum(sure, their_sure), own.fps) or own.uptilt,
+        uptilt=tilt_of(rotation, np.maximum(sure, their_sure), own.fps)[0],
         confidence=np.maximum(sure, their_sure),
         gravity=sorted([*own.gravity, *readings(other.gravity)], key=lambda one: one[0]),
         turned_gravity=sorted(

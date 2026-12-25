@@ -583,7 +583,6 @@ def picture_view(
     cuts: CutMap,
     gravity: Mapping[float, tuple[Any, float] | None],
     turned: Mapping[float, tuple[Any, float] | None],
-    found: attitude.Attitude,
 ) -> View:
     """What a recording without a gyro log tells of the quad's attitude: the flow's
     turning, GeoCalib's gravity readings (``turned``: from the picture turned a quarter)
@@ -606,11 +605,10 @@ def picture_view(
         ground=[] if onto is None else off_the_ground(onto, signals.confidence, cuts.fps),
         throttle=throttle,
         climb=climbing(signals.altitude, count, cuts.fps),
-        uptilt=found.uptilt,
         reads=USUAL_READS if signals.lens is None else READS,
     )
-    tilt = tilt_of(view.turning, view.confidence, view.fps)
-    return view if tilt is None else dataclasses.replace(view, uptilt=tilt)
+    tilt, _ = tilt_of(view.turning, view.confidence, view.fps)
+    return dataclasses.replace(view, uptilt=tilt)
 
 
 def climbing(altitude: osd.Reading | None, count: int, fps: float) -> NDArray[np.float64] | None:
@@ -662,7 +660,7 @@ def picture_tracks(
                 continue
             both = together(views[own], views[other], late)
             if both is not None:
-                if tilt_of(views[own].turning, views[own].confidence, views[own].fps) is None:
+                if not tilt_of(views[own].turning, views[own].confidence, views[own].fps)[1]:
                     # Alone it could not tell how far it is tilted up; the two together can.
                     alone[own] = seen(dataclasses.replace(views[own], uptilt=both.uptilt), own)
                 theirs = alone[other]
@@ -1059,7 +1057,6 @@ def measure_turns(
                 cuts,
                 {**gravity, **plain, **between},
                 turned,
-                found,
             )
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
     infos = {clip.index: clip.info for clip, _ in clips}

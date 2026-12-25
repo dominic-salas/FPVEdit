@@ -14,7 +14,7 @@ from fpvedit.pipeline import picture_tracks
 from fpvedit.rating import ClipSignals
 from fpvedit.trickreader import simulate
 from fpvedit.trickreader.cameras import View, mount, tilt_of, together
-from fpvedit.trickreader.track import UP_BODY, body_from_camera, off_the_ground
+from fpvedit.trickreader.track import UP_BODY, USUAL_TILT, body_from_camera, off_the_ground
 
 TRICKS = ["back flip", "roll", "yaw spin", "split-S", "front flip", "rodeo flip"]
 APART = 18.0  # deg the second camera is tilted up less
@@ -169,10 +169,10 @@ def test_two_cameras_find_the_tilt_one_alone_cannot() -> None:
     flight = simulate.flight(names, seed=3, gap_s=1.0)
     film = simulate.film(flight, 3)
     own = View(film.rotation, film.fps, film.confidence, film.gravity, uptilt=15.0)
-    found = tilt_of(own.turning, own.confidence, own.fps)
-    assert found == pytest.approx(flight.uptilt, abs=4)
+    found, told = tilt_of(own.turning, own.confidence, own.fps)
+    assert told and found == pytest.approx(flight.uptilt, abs=4)
     dim = replace(own, confidence=np.minimum(own.confidence, 0.45))
-    assert tilt_of(dim.turning, dim.confidence, dim.fps) is None
+    assert tilt_of(dim.turning, dim.confidence, dim.fps) == (USUAL_TILT[0], False)
     both = together(replace(own, uptilt=15.0), own, 0.0)
     assert both is not None and both.uptilt == pytest.approx(flight.uptilt, abs=4)
 

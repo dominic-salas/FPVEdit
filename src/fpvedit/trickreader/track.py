@@ -71,6 +71,13 @@ GROUND_FLAT = 0.85
 GROUND_SURE = 0.5
 GROUND_EVERY_S = 0.2
 GROUND_UNSURE = (12.0, 18.0)
+# How far (deg) a camera may be tilted up, what freestyle quads usually fly with and how much
+# that varies; a turn's axis strays so far from its roll or yaw spin, this share of the fast
+# turning is neither, and this much of it (deg) counts as one turn. Known to under the last.
+TILTS = np.arange(-10.0, 60.5, 0.5)
+USUAL_TILT = (25.0, 9.0)
+TILT_SPREAD, TILT_OTHERS, TILT_TURN = 9.0, 0.35, 200.0
+TILT_UNSURE = 7.0
 LEAST_SLIDE = 0.3  # radians/s things to the side must slide by to tell the way flown
 
 
@@ -98,7 +105,6 @@ class TrackConfig:
     # at least `still_s`.
     still_rate: float = 4.0
     still_s: float = 1.0
-    uptilt_prior: float = 20.0  # deg, when the turning cannot tell the camera's tilt
     # Picture tracks: a gravity reading more unsure than this (deg) is not used, and none
     # is surer than the least, whatever it says. The flow's turning strays from the truth
     # by a share of what it read, and as a random walk (deg per root second) that grows
@@ -423,22 +429,32 @@ def still_offset(rates: FloatArray, rate_hz: float, config: TrackConfig) -> Floa
     return np.asarray(rates[picked].mean(axis=0), dtype=np.float64)
 
 
-def uptilt_from_turns(rates: FloatArray, rate_hz: float) -> float | None:
-    """The camera's up-tilt (deg) from its turning (camera axes, deg/s): rolls turn about
-    the quad's nose and yaw spins about its up axis, 90 degrees apart about the camera's x
-    axis, so folding each fast sample's axis angle by 90 degrees (a four-fold circular
-    mean, weighted by rate) puts both at the tilt. None without enough rolls and spins."""
+def likely_uptilt(rates: FloatArray, rate_hz: float) -> tuple[float, float]:
+    """The camera's up-tilt from its turning (camera axes, deg/s) and how unsure it is, deg.
+
+    Rolls turn about the quad's nose and yaw spins about its up axis, a quarter turn apart
+    about the camera's x axis: folded by that quarter, both stand at the tilt. Every fast turn
+    is taken to be one of them, a little off, or something else altogether, and with few of
+    them the answer stays near what freestyle quads fly with."""
     size = np.linalg.norm(rates, axis=1)
     fast = (size > 150.0) & (np.abs(rates[:, 0]) < 0.35 * size)
-    if fast.sum() < 0.5 * rate_hz:  # half a second of fast rolls and spins
-        return None
-    angles = np.arctan2(rates[fast, 1], rates[fast, 2])
-    mean = complex(np.sum(size[fast] * np.exp(4j * angles)) / np.sum(size[fast]))
-    if abs(mean) < 0.35:
-        return None
-    tilt = math.degrees(math.atan2(mean.imag, mean.real) / 4) % 90
-    # The fold leaves a quarter turn open: cameras sit between 20 degrees down and 70 up.
-    return tilt - 90 if tilt > 70 else tilt
+    angles = np.degrees(np.arctan2(rates[fast, 1], rates[fast, 2]))
+    turns = size[fast] / rate_hz / TILT_TURN
+    off = (angles[None] - TILTS[:, None] + 45.0) % 90.0 - 45.0
+    told = 90.0 / (TILT_SPREAD * math.sqrt(2.0 * math.pi)) * np.exp(-0.5 * (off / TILT_SPREAD) ** 2)
+    fits = np.log((1.0 - TILT_OTHERS) * told + TILT_OTHERS) @ turns
+    usual, spread = USUAL_TILT
+    fits -= 0.5 * ((TILTS - usual) / spread) ** 2
+    chance = np.exp(fits - fits.max())
+    chance /= chance.sum()
+    unsure = math.sqrt(float(chance @ (TILTS - chance @ TILTS) ** 2))
+    return float(TILTS[int(np.argmax(fits))]), unsure
+
+
+def uptilt_from_turns(rates: FloatArray, rate_hz: float) -> float | None:
+    """The camera's up-tilt (deg) from its turning; None without enough rolls and spins."""
+    tilt, unsure = likely_uptilt(rates, rate_hz)
+    return tilt if unsure < TILT_UNSURE else None
 
 
 def oriented_push(accel: FloatArray) -> FloatArray:
@@ -492,8 +508,7 @@ def from_gyro(
     cam_rates = cam_rates - still_offset(cam_rates, rate, config)
     cam_push = values[:, 3:6] if accel is not None else None
     if uptilt is None:
-        found = uptilt_from_turns(cam_rates, rate)
-        uptilt = config.uptilt_prior if found is None else found
+        uptilt, _ = likely_uptilt(cam_rates, rate)
     rates = body_from_camera(cam_rates, uptilt)
     count = len(rates)
     if cam_push is None:
