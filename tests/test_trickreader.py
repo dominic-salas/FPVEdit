@@ -271,15 +271,18 @@ def test_without_the_push_the_way_flown_tells_a_flip_from_a_loop() -> None:
     assert math.isnan(replace(track, way=np.zeros((600, 3))).carried(0.5, 2.5))
 
 
-def test_a_corkscrew_flown_tail_first_is_a_vanny_roll() -> None:
-    # As the picture showed one on 2026-12-03 at 3:33: 460 degrees in 1.6 s, things shrinking.
-    rolls = _stroke((0, 0.25, -0.97), 460, 1.0, seconds=1.6, push=math.nan, up_low=-0.9, spin=60.0)
+def test_half_a_flip_and_a_corkscrew_flown_tail_first_are_a_vanny_roll() -> None:
+    # As the picture showed one on 2026-12-03 at 3:33: half a front flip, then 460 degrees in
+    # 1.6 s with things drawing away.
+    half = _stroke((-1, 0, 0), 107, 0.4, seconds=0.6, push=math.nan)
+    leant = {"up_start": 0.5, "up_low": -0.9, "spin": 60.0}
+    rolls = _stroke((0, 0.25, -0.97), 460, 1.0, seconds=1.6, push=math.nan, **leant)
     ones = np.ones(1000)
     up = np.tile([0.0, -1.0, 0.0], (1000, 1))
     track = Track(200.0, 0.0, np.zeros((1000, 3)), up, ones, ones, "picture")
     for closing, name in ((-1.6, "Vanny roll"), (0.0, "corkscrew"), (math.nan, "corkscrew")):
         seen = replace(track, closing=np.full(1000, closing))
-        assert [r.name for r in decode([rolls], seen).tricks] == [name]
+        assert [r.name for r in decode([half, rolls], seen).tricks] == [name]
 
 
 def test_height_is_read_from_the_push() -> None:

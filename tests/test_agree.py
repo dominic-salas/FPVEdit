@@ -7,15 +7,16 @@ from fpvedit.trickreader.decode import Read, Reading
 from fpvedit.trickreader.strokes import Stroke
 
 
-def _stroke(at: float) -> Stroke:
+def _stroke(start: float, end: float, rate: float = 600.0) -> Stroke:
     level = (1.0, 1.0, 0.0, 0.3, 0.0, 0.0, 0.0)
-    return Stroke(at, at + 0.5, (0.0, 0.0, 1.0), 360.0, 720.0, 900.0, 1.0, *level, 1.0)
+    turned = rate * (end - start)
+    return Stroke(start, end, (0.0, 0.0, 1.0), turned, rate, 1.2 * rate, 1.0, *level, 1.0)
 
 
 def _reading(*tricks: tuple[str, float, float]) -> Reading:
     return Reading(
         tuple(Read(name, a, b, (k,), 0.9) for k, (name, a, b) in enumerate(tricks)),
-        tuple(_stroke(a) for _, a, _ in tricks),
+        tuple(_stroke(a, b) for _, a, b in tricks),
     )
 
 
@@ -46,6 +47,12 @@ def test_a_long_trick_stands_against_its_parts() -> None:
     parts = _reading(("back flip", 1.0, 1.5), ("roll", 1.6, 2.0))
     whole = _reading(("rodeo flip", 1.0, 3.0))
     assert _names(agreed([parts, whole, whole])) == ["rodeo flip"]
+
+
+def test_a_snapped_flip_stands_against_a_slow_turn_one_sees() -> None:
+    flip = Reading((Read("back flip", 1.4, 1.75, (0,), 0.9),), (_stroke(1.4, 1.75, 1000.0),))
+    turn = Reading((Read("yaw spin", 1.0, 2.6, (0,), 0.9),), (_stroke(1.0, 2.6, 200.0),))
+    assert _names(agreed([flip, turn, flip])) == ["back flip"]
 
 
 def test_tricks_right_after_each_other_stay_apart() -> None:

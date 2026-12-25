@@ -41,7 +41,8 @@ class Step:
     - of the turn: "vertical" (its axis near vertical: a flat spin), "level" (its axis near
       level: a loop in a vertical plane), "looped" (that, right over the top), "side" (that,
       with the quad on its side), "rolled" (it went upside down and did not spin about the
-      vertical), "upright" (never tipped past its side), "inverted" (flown upside down);
+      vertical), "upright" (never tipped past its side), "hardly tipped" (nor near it),
+      "inverted" (flown upside down);
     - "unseen": which way was up is not known;
     - of the camera: "nose-up"/"nose-down" (well above/below the horizon), "nose-level"
       (neither), "not nose-up", "straight down", "steep" (nearly that);
@@ -89,9 +90,7 @@ class TrickDef:
     level_end: bool = False  # ends about level, not in a dive
     alone: bool = False  # no other turn runs into it or straight out of it
     max_s: float = INF
-    # What the camera sees drew away: it was flown tail first (True), or it did not (False).
-    # Where that is not known, only a trick that needs it is ruled out. None: either way.
-    backwards: bool | None = None
+    backwards: bool = False  # flown tail first: what the camera sees draws away
     # It flies out of its last turn: no other turn the same way runs straight on from it.
     flies_out: bool = False
 
@@ -202,7 +201,6 @@ _WRITTEN: tuple[TrickDef, ...] = (
             ),
         ),
         clean=False,
-        backwards=False,
     ),
     TrickDef(
         "corkscrew",
@@ -220,7 +218,6 @@ _WRITTEN: tuple[TrickDef, ...] = (
             ),
         ),
         clean=False,
-        backwards=False,
     ),
     # Drawn out this long, it is one without a push too, as a pilot's on 2026-12-03 was.
     TrickDef(
@@ -238,13 +235,11 @@ _WRITTEN: tuple[TrickDef, ...] = (
             ),
         ),
         clean=False,
-        backwards=False,
     ),
     # Three turns or more without a stop are a corkscrew however fast.
     TrickDef(
         "corkscrew",
         (Step("roll", 1080, 90, more=True, min_rate=220, where="rolled", soft=True),),
-        backwards=False,
     ),
     # A spin has to come about all the way round: a pilot called turns of 240-293 degrees
     # no trick, or named what came after them, and spins of 300 and more yaw spins.
@@ -277,6 +272,10 @@ _WRITTEN: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "yaw spin", (Step("spin", 360, 60, where="upright", min_rate=135, more=True, exact=True),)
+    ),
+    TrickDef(  # ... as lazy as this only if it hardly tipped
+        "yaw spin",
+        (Step("spin", 360, 60, where="hardly tipped", min_rate=105, more=True, exact=True),),
     ),
     # A roll with yaw in it, the camera's horizon going right round.
     TrickDef(
@@ -519,6 +518,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
         (Step("pitch", 180, 55), Step("roll+yaw", 200, 60, over_by=0.8)),
         level_start=True,
         level_end=True,
+        heading="any",
     ),
     TrickDef(
         "Vanny roll",
@@ -527,17 +527,8 @@ _WRITTEN: tuple[TrickDef, ...] = (
     TrickDef(
         "Vanny roll",
         (
-            Step(
-                "roll",
-                600,
-                190,
-                push="high",
-                slow=1.2,
-                more=True,
-                exact=True,
-                min_rate=100,
-                where="rolled",
-            ),
+            Step("pitch", 120, 60),
+            Step("roll", 600, 190, more=True, exact=True, where="rolled", min_rate=100),
         ),
         clean=False,
         backwards=True,

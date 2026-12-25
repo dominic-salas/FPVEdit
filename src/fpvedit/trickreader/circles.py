@@ -67,6 +67,7 @@ class CircleConfig:
     watched_s: float = 1.0
     watched_deg: float = 150.0
     near: float = 2.5
+    watched_middle: float = 0.7  # ... with the middle held like this through it
     # ... if it was held this much all the way round, or went on this long (s).
     watched_held: float = 0.6
     watched_long_s: float = 4.0
@@ -194,7 +195,7 @@ def _watched(track: Track, rate: FloatArray, a: int, b: int, config: CircleConfi
         if (
             abs(float(rate[first : first + width].sum())) >= config.watched_deg * track.rate_hz
             and track.closing_in(start, end) >= config.near
-            and track.held(start, end) >= config.held
+            and track.held(start, end) >= config.watched_middle
         ):
             return True
     return False

@@ -106,6 +106,7 @@ class DecodeConfig:
     # A spin that is to stay upright may still tip this far past its side (sine) when it turns
     # slower than this (deg/s): any faster, and it is a tornado dive.
     upright_slow: tuple[float, float] = (-0.2, 165.0)
+    hardly_tipped: float = 0.35  # ... and one this upright is no more than leant
     spin_upright: float = -0.2  # a spin more upside down than this is an inverted one
     inverted: float = -0.3  # cosine from level: a turn flown upside down is under this
     rolled_low: float = -0.3  # a roll about the lens must at least get this far over
@@ -351,7 +352,8 @@ def _snapped_over(group: _Group, config: DecodeConfig) -> bool:
 
 def _tumbled(group: _Group, config: DecodeConfig) -> bool:
     turned, low = config.tumbled
-    return float(np.linalg.norm(group.vector)) >= turned and group.up_low <= low
+    round_ = float(np.linalg.norm(group.vector)) >= turned and group.up_low <= low
+    return round_ and not group.look <= config.straight_down_deg
 
 
 def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
@@ -363,6 +365,8 @@ def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
         low, slower = config.upright_slow
         low = low if group.mean_rate < slower else 0.0
         return group.up_low >= low and not group.look >= config.look_up_deg
+    if step.where == "hardly tipped":
+        return group.up_low >= config.hardly_tipped and not group.look >= config.look_up_deg
     if step.where in ("straight down", "steep"):
         steep = step.where == "steep"
         return group.look <= (config.steep_deg if steep else config.straight_down_deg)
@@ -791,10 +795,10 @@ def decode(
                     continue
                 if trick.alone and not _alone(strokes, first, last, config):
                     continue
-                if trick.backwards is not None:
-                    closing = _closing(track, strokes[first], strokes[last])
-                    if trick.backwards != (closing <= config.receding):
-                        continue
+                if trick.backwards and not _closing(track, strokes[first], strokes[last]) <= (
+                    config.receding
+                ):
+                    continue
                 if trick.flies_out and _runs_on(strokes, last, config):
                     continue
                 if trick.drops and not _dropped(

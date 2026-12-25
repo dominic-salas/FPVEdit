@@ -31,6 +31,7 @@ class _Seen:
     """One trick as one or more of the readings saw it."""
 
     name: str
+    degrees: float  # how far it turned
     tricks: dict[int, Read] = field(default_factory=dict)
 
     @property
@@ -46,7 +47,7 @@ class _Seen:
         votes = len(self.tricks) + (FIRST if 0 in self.tricks else 0.0)
         said = votes + FIT * fmean(t.fit for t in self.tricks.values())
         # A long trick stands against all the shorter ones it was cut into.
-        return float(said * max(self.end - self.start, 0.3) ** 0.5)
+        return float(said * self.degrees**0.5)
 
     def matches(self, trick: Read) -> bool:
         shared = min(self.end, trick.end) - max(self.start, trick.start)
@@ -64,7 +65,8 @@ def agreed(readings: Sequence[Reading]) -> Reading:
             own = replace(trick, strokes=tuple(k + offsets[who] for k in trick.strokes))
             found = next((s for s in seen if who not in s.tricks and s.matches(trick)), None)
             if found is None:
-                found = _Seen(trick.name)
+                turned = sum(reading.strokes[k].degrees for k in trick.strokes)
+                found = _Seen(trick.name, turned or 360.0)
                 seen.append(found)
             found.tricks[who] = own
     seen.sort(key=lambda one: one.end)
