@@ -25,7 +25,7 @@ from fpvedit.trickreader import (
     simulate,
     strokes,
 )
-from fpvedit.trickreader.circles import Circle, flown_round
+from fpvedit.trickreader.circles import Circle, flown_round, reverse_orbits
 from fpvedit.trickreader.decode import strictness
 from fpvedit.trickreader.dictionary import TRICKS, Step, TrickDef
 from fpvedit.trickreader.strokes import Stroke
@@ -574,6 +574,19 @@ def test_sliding_round_what_the_nose_faces_is_an_orbit() -> None:
     assert found[0][1] == pytest.approx(2.0, abs=0.3)
     assert orbits(_circling(40, 5, 230, 4.3)) == []  # not far enough round
     assert orbits(_circling(2, 2, 400, 4.3)) == []  # turning on the spot
+
+
+def test_going_round_with_the_camera_at_the_sky_is_a_trippy_spin() -> None:
+    def named(track: Track) -> list[str]:
+        return [trick.name for trick in read_track(track).tricks]
+
+    # As the four of 2026-10-09: nose about 20 up, 330-600 degrees round in 3-6.5 s.
+    leaning_back = replace(_circling(-25, 5, 560, 5.5), uptilt=23.5)
+    assert named(leaning_back) == ["trippy spin"]
+    # A level quad's camera looks up too, by its tilt.
+    assert reverse_orbits(replace(_circling(0, 3, 560, 5.5), uptilt=23.5)) == []
+    # Half way round, it only turned back.
+    assert reverse_orbits(replace(_circling(-25, 5, 200, 2.0), uptilt=23.5)) == []
 
 
 def test_an_orbit_is_told_from_a_spin_at_the_ground() -> None:

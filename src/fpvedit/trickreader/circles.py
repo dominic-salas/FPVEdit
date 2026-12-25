@@ -14,6 +14,11 @@ same flight 26.
 
 A figure 8 is one circle and then another the other way.
 
+In a trippy spin (a reverse orbit) the quad leans back instead: the camera looks at the sky
+all the way round, and the props pull it towards its tail. A flip sweeps past the sky, a
+level quad's tilted camera looks up only as far as its tilt; this one stays above that for
+a whole turn and more.
+
 A quad nosed down and spinning flies a circle too, only a tiny one: how hard the props
 pulled inwards and how fast it turned say how wide it was (`Circle.radius`), and that
 tells an orbit round something close from a spin at the ground.
@@ -85,6 +90,15 @@ class CircleConfig:
     slid_held: float = 0.6
     slid_down: float = 0.15
     most_look: float = 15.0  # deg above the horizon: looking up is a reverse orbit
+    # A trippy spin: the camera looks up at least this far (deg) at every moment, and the
+    # nose stands this far up on average, for this many degrees and seconds round. A pilot's
+    # five had the camera 38-46 up for 2-6.5 s and never under 14.
+    sky_look: float = 10.0
+    sky_nose: float = 8.0
+    sky_deg: float = 330.0
+    sky_s: float = 1.8
+    sky_rate: float = 40.0  # deg/s: going round at least this fast ...
+    sky_bridge_s: float = 0.4  # ... or slower, or nose down, for no longer than this
     # A yaw spin turns on the spot. One this slow (deg/s) that is only a part of a circle this
     # wide (m) is the quad flying round: a pilot's slow spins were 1.4-4.2 m wide, and the
     # turn they called no trick was 9.3.
@@ -142,6 +156,42 @@ def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
         found = [c for c in found if not any(c.start < f.end and c.end > f.start for f in fast)]
         found += fast
     return sorted(found, key=lambda circle: circle.start)
+
+
+def reverse_orbits(track: Track, config: CircleConfig | None = None) -> list[tuple[float, float]]:
+    """(start s, end s) of every trippy spin: round and round with the camera at the sky."""
+    config = config or CircleConfig()
+    if len(track) == 0 or not np.isfinite(track.up).any():
+        return []
+    hz = track.rate_hz
+    rate, _, _ = _heading(track, config)
+    width = max(1, round(config.smooth_s * hz))
+    smooth = np.convolve(rate, np.ones(width) / width, "same")[: len(rate)]
+    known = np.isfinite(track.up).all(axis=1)
+    ahead = body_from_camera(NOSE_BODY, track.uptilt)
+    look = np.degrees(np.arcsin(np.clip(np.nan_to_num(track.up) @ ahead, -1.0, 1.0)))
+    nose = np.nan_to_num(track.nose)
+    found = []
+    for way in (1.0, -1.0):
+        going = known & (way * smooth >= config.sky_rate) & (look >= config.sky_look)
+        for a, b in _runs(going, config.sky_bridge_s * hz):
+            round_ = way * float(rate[a:b].sum()) / hz
+            if (
+                round_ >= config.sky_deg
+                and b - a >= config.sky_s * hz
+                and float(nose[a:b].mean()) >= config.sky_nose
+            ):
+                found.append((track.seconds(a), track.seconds(b)))
+    return sorted(found)
+
+
+def _runs(going: NDArray[np.bool_], bridge: float) -> list[tuple[int, int]]:
+    """(first, one past the last) of every run in ``going``, over gaps up to ``bridge``."""
+    at = np.flatnonzero(going)
+    if len(at) == 0:
+        return []
+    pieces = np.split(at, np.flatnonzero(np.diff(at) > bridge) + 1)
+    return [(int(piece[0]), int(piece[-1]) + 1) for piece in pieces]
 
 
 def _steady(track: Track, config: CircleConfig, most: float) -> list[Circle]:
