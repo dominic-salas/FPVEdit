@@ -45,6 +45,7 @@ from numpy.typing import NDArray
 
 from fpvedit.errors import FPVEditError
 from fpvedit.media import NO_WINDOW, MediaInfo, Tools
+from fpvedit.motion import Lens
 from fpvedit.osd import glyph_pixels
 from fpvedit.seeking import file_seconds
 
@@ -495,13 +496,20 @@ class GravityModel:
     def on_gpu(self) -> bool:
         return self._device != "cpu"
 
-    def __call__(self, frames: Sequence[NDArray[np.uint8]]) -> list[Gravity]:
-        """Gravity in each of ``frames`` (all of one size)."""
+    def __call__(
+        self, frames: Sequence[NDArray[np.uint8]], focal: float | None = None
+    ) -> list[Gravity]:
+        """Gravity in each of ``frames`` (all of one size); with a ``focal`` length (px),
+        pictures without any bending."""
         torch = self._torch
         stack = torch.from_numpy(np.stack(frames)).to(self._device)
         images = stack.permute(0, 3, 1, 2).float().div(255)
         with torch.inference_mode():
-            out = self._model.calibrate(images, camera_model="simple_radial")
+            if focal is None:
+                out = self._model.calibrate(images, camera_model="simple_radial")
+            else:
+                known = torch.full((len(frames),), focal, device=self._device)
+                out = self._model.calibrate(images, camera_model="pinhole", priors={"focal": known})
         ups = out["gravity"].vec3d.detach().cpu().numpy().astype(np.float64)
         ups /= np.maximum(np.linalg.norm(ups, axis=1, keepdims=True), 1e-9)
         unsure = np.degrees(out["gravity_uncertainty"].detach().cpu().numpy().reshape(-1))
@@ -509,6 +517,57 @@ class GravityModel:
             ((float(up[0]), float(up[1]), float(up[2])), float(deg))
             for up, deg in zip(ups, unsure, strict=True)
         ]
+
+
+VIEW = 320  # px across an `upright_view`
+VIEW_DEG = 70.0  # ... which sees this wide
+MOST_SWUNG = 32.0  # deg an `upright_view` looks away from where the camera did at most ...
+SEEN = 0.85  # ... while the camera saw this share of it
+
+
+def upright_view(
+    frame: NDArray[np.uint8],
+    lens: Lens,
+    up: Vector,
+    across: float = VIEW_DEG,
+    most: float = MOST_SWUNG,
+    seen: float = SEEN,
+) -> tuple[NDArray[np.uint8], FloatArray, float]:
+    """``frame`` as a level camera would have taken it, for a quad whose "up" was about
+    ``up`` (camera axes): turned upright, swung towards the horizon as far as the picture
+    reaches, and drawn without the lens's bending. With it the rotation that takes a
+    direction in the view to the camera's axes, and the view's focal length (px).
+
+    The gravity model learnt from pictures held about level: one on its side or looking
+    steeply down is read far worse than the same scene seen level."""
+    above = np.asarray(up, dtype=np.float64)
+    above = above / max(float(np.linalg.norm(above)), 1e-9)
+    ahead = np.array([0.0, 0.0, 1.0])
+    level = ahead - (ahead @ above) * above  # the horizon under where the camera looks
+    if np.linalg.norm(level) < 1e-3:  # straight up or down: any way round will do
+        level = np.array([0.0, -1.0, 0.0]) + above[1] * above
+    level /= np.linalg.norm(level)
+    steep = math.degrees(math.atan2(float(ahead @ above), float(ahead @ level)))
+    focal = VIEW / 2 / math.tan(math.radians(across / 2))
+    grid = (np.arange(VIEW) - (VIEW - 1) / 2) / focal
+    x, y = np.meshgrid(grid, grid)
+    rays = np.stack([x, y, np.ones_like(x)], axis=-1).reshape(-1, 3)
+    rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+    height, width = frame.shape[:2]
+    swing = min(abs(steep), most)
+    while True:
+        looks = math.radians(steep - math.copysign(swing, steep))
+        forward = math.cos(looks) * level + math.sin(looks) * above
+        down = math.sin(looks) * level - math.cos(looks) * above
+        turn = np.column_stack([np.cross(down, forward), down, forward])
+        at = lens.points(rays @ turn.T) * (width / 2) + [(width - 1) / 2, (height - 1) / 2]
+        inside = ((at >= 0) & (at <= [width - 1, height - 1])).all(axis=1)
+        if swing <= 0 or inside.mean() >= seen:
+            break
+        swing = max(0.0, swing - 4.0)
+    left, top = at.astype(np.float32).T.reshape(2, VIEW, VIEW)
+    view = cv2.remap(frame, left, top, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return np.asarray(view, dtype=np.uint8), turn, focal
 
 
 def quarter_turned(gravity: Gravity) -> Gravity:

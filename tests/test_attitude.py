@@ -27,6 +27,7 @@ from fpvedit.attitude import (
 )
 from fpvedit.media import Tools, find_tools, probe
 from fpvedit.montage import CutMap, Moment, MomentKind, MontageConfig, Shot
+from fpvedit.motion import Lens
 from fpvedit.pipeline import Clip, MontagePlan, keep_rated, measure_turns
 from fpvedit.rating import ClipSignals, rate_shot
 from fpvedit.tricks import name_measured
@@ -450,3 +451,25 @@ def test_a_turn_on_all_three_axes_at_once_is_a_rodeo_flip() -> None:
     # Two axes only: a flip and a roll at once is a laser flip.
     half = 1 / math.sqrt(2)
     assert name_measured(checked((-half, 0.0, half), 360, 1), tilted) == "laser flip"
+
+
+@pytest.mark.parametrize("lens", [Lens(), Lens(110, 0.95, 1.02)])
+@pytest.mark.parametrize("up", [(0.0, -1.0, 0.0), (0.9, 0.1, 0.42), (-0.2, 0.8, -0.56)])
+def test_a_picture_is_turned_upright_for_the_gravity_model(
+    lens: Lens, up: tuple[float, float, float]
+) -> None:
+    above = np.array(up) / np.linalg.norm(up)
+    ys, xs = np.mgrid[0:360, 0:640]
+    points = np.column_stack([xs.ravel() - 319.5, ys.ravel() - 179.5]) / 320
+    height = np.degrees(np.arcsin(np.clip(lens.rays(points) @ above, -1, 1))).reshape(360, 640)
+    gray = np.clip(128 + height, 0, 255)  # one shade a degree above the horizon
+    frame = np.repeat(gray[:, :, None], 3, axis=2).astype(np.uint8)
+    view, turn, focal = attitude.upright_view(frame, lens, up)
+    x, y, z = turn.T @ above
+    assert x == pytest.approx(0, abs=1e-6) and y < 0  # upright
+    assert abs(z) <= max(1e-6, abs(above[2]) - 0.05)  # and nearer to level
+    middle = attitude.VIEW // 2
+    for row in (middle - 40, middle, middle + 40):
+        ray = np.array([0.0, (row - (attitude.VIEW - 1) / 2) / focal, 1.0])
+        shade = 128 + math.degrees(math.asin(float(ray @ [x, y, z]) / np.linalg.norm(ray)))
+        assert float(view[row, middle, 0]) == pytest.approx(shade, abs=1.5)
