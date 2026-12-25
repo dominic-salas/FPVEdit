@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Sound stays in step after missing frames.** When a recording has a gap (frames the camera
+  never wrote), the picture skipped it but the sound did not, so the sound and trick overlay
+  ran late by the gap's length. Both now skip the gap with the picture.
+- **Joined recordings and playlists are refused with a reason.** A file made by joining two
+  recordings end to end (its clock starts over part way) and a playlist renamed to look like a
+  video are no longer read as one recording; the app says what is wrong and leaves them out.
+- **Trick overlays work from any folder**, including folders whose names have quotes, brackets,
+  commas or semicolons.
+- **Label tricks:** an answer given before the trick was watched now says so, and a skipped
+  trick comes back later instead of being dropped.
+
 - **okFPV works as one app.** Add flights straight on the FlowFlight page: they are read and
   scored there, and it says which file could not be used. The app is called okFPV and its
   scores page FlowFlight everywhere; FPVEdit on its own keeps its name. The module tabs show
