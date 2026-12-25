@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Each camera's own lens.** Turns were measured as if every camera had the same fisheye
+  lens. An action camera's "linear" picture draws its edges far larger than its middle, so in
+  a fast turn half of it seemed to disagree with the rest. The app now works out from the
+  footage itself how wide the camera sees and how it draws, and measures through that. A
+  flight too dark to tell takes the lens of other recordings of the same kind. Two cameras
+  whose clocks run apart are lined up along the whole flight.
 - **Orbits and figure 8s.** Circling something with the nose kept on it is now named. The app
   works out from how the quad leans whether it slid round sideways (an orbit) or flew round
   nose first (an ordinary banked turn), and from the picture whether one thing stayed in the

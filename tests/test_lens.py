@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
+from pathlib import Path
+
 import cv2
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from fpvedit.lens import Pair, fit, follow, misfit, telling
+from fpvedit.lens import Pair, fit, follow, misfit, recall, remember, telling
+from fpvedit.media import MediaInfo, VideoStream
 from fpvedit.motion import Lens
+from fpvedit.picture import Area
 
 Picture = NDArray[np.uint8]
 TALL = 9 / 16
@@ -107,3 +112,23 @@ def test_details_are_followed_and_what_is_drawn_on_the_picture_is_not() -> None:
     assert np.median(np.linalg.norm(end - truth, axis=1)) * 240 < 0.5
     assert np.linalg.norm(end - start, axis=1).min() * 240 > 0.5
     assert follow(before, before) is None
+
+
+def test_a_night_flight_takes_the_lens_of_the_same_kind_of_recording(tmp_path: Path) -> None:
+    def info(name: str, width: int = 3840) -> MediaInfo:
+        path = tmp_path / name
+        path.write_bytes(name.encode())
+        stream = VideoStream(0, "h264", width, 2160, Fraction(60), 1.0)
+        return MediaInfo(path, "mov", 60.0, 0.0, stream, None)
+
+    area = Area(0, 0, 3840, 2160)
+    folder = tmp_path / "cache"
+    assert recall(folder, info("night.mp4"), area) is None
+    lenses = [Lens(105, 1.0), Lens(120), Lens(104, 0.95, 1.02)]
+    for k, lens in enumerate(lenses):
+        remember(folder, info(f"day{k}.mp4"), area, lens)
+        remember(folder, info(f"day{k}.mp4"), area, lens)  # again: still one of three
+    assert recall(folder, info("night.mp4"), area) == lenses[2]  # half way out, the middle one
+    assert recall(folder, info("other.mp4", 1920), area) is None
+    (folder / "3840x2160-178.bad.lens.json").write_text("{")
+    assert recall(folder, info("night.mp4"), area) is not None

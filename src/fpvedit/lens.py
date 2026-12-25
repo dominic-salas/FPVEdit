@@ -11,15 +11,22 @@ through the right lens do the details agree on it. So details are followed throu
 dozen turns all over the recording, and the lens is the one through which each pair of
 pictures is most nearly a plain turn. A roll tells whether the picture was stretched, as
 some cameras do to fill a wide screen.
+
+A flight at night shows too few details for that. It takes the lens told by other recordings
+of the same kind, which are nearly always the same camera's (`remember`, `recall`).
 """
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import json
 import subprocess
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import astuple, dataclass, replace
 from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
 import cv2
@@ -43,15 +50,16 @@ WORKERS = 4  # each runs an FFmpeg of its own for a moment
 class LensConfig:
     # The pairs of pictures looked at: one of them every so many seconds, at most so many;
     # the two so far apart in time, for the quad to turn between them.
-    every_s: float = 1.0
-    most: int = 160
+    every_s: float = 0.5
+    most: int = 360
     apart_s: float = 1 / 30
     width: int = 480
     details: int = 250
     fewest_details: int = 40
     back_px: float = 0.7  # followed there and back, a detail ends this near where it began
     still_px: float = 0.5  # what does not move while the rest does was drawn on the picture
-    # Of those, the ones that turn at least this far tell, the furthest turned first; the
+    # Of those, the ones that turn at least this far tell, the furthest turned first: the way
+    # the quad flies moves the details too, and that counts less the faster it turns. The
     # share of details that go along with the turn is at least this.
     least_deg: float = 1.5
     share: float = 0.4
@@ -67,7 +75,7 @@ class LensConfig:
     curves: tuple[float, float] = (-0.6, 1.2)
     most_stretch: float = 1.5
     most_misfit: float = 0.9
-    agree: float = 0.08  # share by which the angles two halves of the pairs give may differ
+    agree: float = 0.12  # share by which the angles two halves of the pairs give may differ
 
 
 def _turned(vector: FloatArray) -> FloatArray:
@@ -162,7 +170,7 @@ def _refined(pairs: Sequence[Pair], lens: Lens, config: LensConfig, near: float)
 
 
 def _alike(a: Lens, b: Lens, share: float) -> bool:
-    reach = np.array([0.25, 0.5, 0.75, 1.0])
+    reach = np.array([0.25, 0.5, 0.75])  # where most of a picture's details are
     angles = a.angle(reach), b.angle(reach)
     apart = np.abs(angles[0] / angles[1] - 1.0).max()
     return bool(max(apart, abs(a.stretch / b.stretch - 1.0)) <= share)
@@ -214,7 +222,8 @@ def telling(pairs: Sequence[Pair], config: LensConfig | None = None) -> list[Pai
     near = 2 * config.near_px / (config.width / 2)  # the lens is not known yet
     found = []
     for k, pair in enumerate(pairs):
-        rotation, off = plain_turn(pair, Lens(), near)
+        turns = [plain_turn(pair, lens, near) for lens in (Lens(), Lens(105.0, 0.95))]
+        rotation, off = max(turns, key=lambda turn: float(np.mean(turn[1] < near)))
         angle = float(np.degrees(np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1))))
         if angle >= config.least_deg and np.mean(off < near) >= config.share:
             found.append((-angle, k))
@@ -277,3 +286,32 @@ def lens_of(
             if progress is not None and done % 8 == 0:
                 progress(done / count)
     return fit(telling(pairs, config), config)
+
+
+# From other recordings ------------------------------------------------------------------
+
+
+def _camera(info: MediaInfo, area: Area) -> str:
+    """What recordings of one camera have in common: their size and their picture's shape."""
+    shape = round(100 * area.width / max(1, area.height))
+    return f"{info.video.width}x{info.video.height}-{shape}"
+
+
+def remember(folder: Path, info: MediaInfo, area: Area, lens: Lens) -> None:
+    """Keep the lens a recording told, a file for each (many are measured side by side)."""
+    which = hashlib.sha256(f"{info.path.name}|{info.path.stat().st_size}".encode()).hexdigest()
+    path = folder / f"{_camera(info, area)}.{which[:12]}.lens.json"
+    with contextlib.suppress(OSError):  # an unwritable folder only costs the others theirs
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(astuple(lens)), encoding="utf-8")
+
+
+def recall(folder: Path, info: MediaInfo, area: Area) -> Lens | None:
+    """The middle one of the lenses that recordings like this one told; None without any."""
+    known = []
+    for path in sorted(folder.glob(f"{_camera(info, area)}.*.lens.json")):
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            width, curve, stretch = json.loads(path.read_text(encoding="utf-8"))
+            known.append(Lens(float(width), float(curve), float(stretch)))
+    known.sort(key=lambda lens: float(lens.angle(np.array([0.5]))[0]))
+    return known[len(known) // 2] if known else None

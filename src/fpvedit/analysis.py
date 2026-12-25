@@ -28,7 +28,7 @@ from numpy.typing import NDArray
 from fpvedit import __version__
 from fpvedit.flight import FlightConfig, FlightState, detect_flight
 from fpvedit.highlights import Selection, SelectionConfig, select_highlights
-from fpvedit.lens import lens_of
+from fpvedit.lens import lens_of, recall, remember
 from fpvedit.measure import (
     DecodeReport,
     GrayFrame,
@@ -118,12 +118,17 @@ def analyze(
     config = config or AnalysisConfig()
     cache_file = cache_path(cache_dir, tools, info, config) if cache_dir is not None else None
     cached = _read_cache(cache_file) if cache_file is not None else None
+    if cached is not None and cache_dir is not None and cached[2].lens is None:
+        # Measured before any recording had told this camera's lens: now one has.
+        cached = cached if recall(cache_dir, info, cached[0]) is None else None
     notes: tuple[str, ...] = ()
     if cached is not None:
         area, overlay_fraction, measurements, warnings = cached
         from_cache = True
     else:
-        area, overlay_fraction, measurements, warnings = _measure(tools, info, config, progress)
+        area, overlay_fraction, measurements, warnings = _measure(
+            tools, info, config, progress, cache_dir
+        )
         from_cache = False
         if cache_file is not None:
             try:
@@ -181,6 +186,7 @@ def _measure(
     info: MediaInfo,
     config: AnalysisConfig,
     progress: Callable[[float], None] | None = None,
+    cache_dir: Path | None = None,
 ) -> tuple[Area, float, Measurements, tuple[str, ...]]:
     samples = sample_frames(tools, info, count=config.measure.layout_samples)
     shown = sample_size(info)  # the samples may be smaller than the recording
@@ -202,6 +208,11 @@ def _measure(
             told(LENS_SHARE + (1.0 - LENS_SHARE) * share)
 
     lens = lens_of(tools, info, area, progress=first)
+    if cache_dir is not None:
+        if lens is None:
+            lens = recall(cache_dir, info, area)
+        else:
+            remember(cache_dir, info, area, lens)
     with closing(decode_frames(tools, info, area, size, fps, report)) as decoded:
         frames: Iterator[GrayFrame] = decoded
         if rest is not None:

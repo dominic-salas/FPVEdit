@@ -174,8 +174,10 @@ on these same clips, so expect less on other footage.
   about one turn with the camera 45 degrees down. A few degrees decide the name, and without a
   gyro log the picture is not that exact.
 - **Blur.** A fast turn at night smears the picture, and it then reads short or not at all.
-- **Lens width.** Turn angles are measured through an assumed lens width. A much wider
-  lens than the default reads every turn larger, a narrower one smaller.
+- **Lens width.** How wide the camera sees is worked out from the footage. A recording under
+  20 seconds, or one too dark, with no other recording of the same camera to go by, is
+  measured through a usual lens; then a much wider one reads every turn shorter, a narrower
+  one longer.
 - **Trippy spin or tornado dive.** Both need to know which way is up. Without a gyro log or
   the gravity model neither is named.
 

@@ -16,8 +16,9 @@ but are less tested.
 - **MPEG-TS timestamp jumps**: FFmpeg repairs jumps of 10 s or more; a smaller backward jump
   (goggles resetting their clock mid-file) is not handled and could make the preview and the
   render disagree.
-- **Lens field of view** is unknown, so rotation in degrees is approximate; thresholds are
-  relative to each flight.
+- **Lens field of view** is worked out from the footage where it shows enough turning and
+  detail. Otherwise it is taken from other recordings of the same camera, or assumed, and
+  then rotation in degrees is approximate; thresholds are relative to each flight.
 
 ## Editing decisions
 
