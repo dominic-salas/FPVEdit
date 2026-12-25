@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import math
 import multiprocessing
 import os
 import queue
@@ -1654,8 +1655,9 @@ def _fitted_frames(clip: Clip, segments: Sequence[Interval], fit: Fit) -> int:
     frames = expected_frame_count(segments, rate, clip.times)
     if rate == fit.rate:
         return frames
-    # The render renumbers the kept frames without gaps, then converts the rate.
-    return round(frames * fit.rate / rate)
+    # The render renumbers the kept frames without gaps, then converts the rate; FFmpeg
+    # shows a last half frame as a whole one.
+    return math.floor(frames * fit.rate / rate + 0.5)
 
 
 def montage_document(

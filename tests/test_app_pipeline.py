@@ -24,7 +24,13 @@ from fpvedit.pipeline import (
     shown_from_camera,
 )
 from fpvedit.render import EncodeConfig
-from media_fixtures import Span, ffmpeg_available, make_flight, make_line_clips
+from media_fixtures import (
+    Span,
+    ffmpeg_available,
+    frames_shown,
+    make_flight,
+    make_line_clips,
+)
 
 pytestmark = [
     pytest.mark.integration,
@@ -119,7 +125,7 @@ def test_reordered_shots_render_in_the_new_order(clips: tuple[Path, Path], tmp_p
     rate = measured.video.nominal_rate
     assert rate is not None and measured.video.frame_count is not None
     shots = [later, earlier, *plan.shots]
-    assert measured.video.frame_count == sum(round(s.duration * rate) for s in shots)
+    assert measured.video.frame_count == sum(frames_shown(s.duration, rate) for s in shots)
     assert length == pytest.approx(measured.video.frame_count / rate, abs=1e-6)
     assert seen[-1] == 1.0
     assert not list(tmp_path.glob("*.partial.mp4"))

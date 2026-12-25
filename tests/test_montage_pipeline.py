@@ -17,7 +17,13 @@ from fpvedit.errors import InvalidInputError, NoFlightContentError, OutputExists
 from fpvedit.media import find_tools, probe
 from fpvedit.pipeline import MontageResult, PipelineConfig, run_lines, run_montage
 from fpvedit.render import EncodeConfig
-from media_fixtures import Span, ffmpeg_available, make_flight, make_line_clips
+from media_fixtures import (
+    Span,
+    ffmpeg_available,
+    frames_shown,
+    make_flight,
+    make_line_clips,
+)
 
 pytestmark = [
     pytest.mark.integration,
@@ -74,7 +80,7 @@ def test_montage_of_two_different_clips(copies: tuple[Path, Path]) -> None:
     assert info.video.nominal_rate == rate
     assert info.audio is not None and info.audio.codec == "aac"  # the recordings' sound
     # Measured in the file: exactly the frames of the shots at the montage's rate.
-    assert info.video.frame_count == sum(round(s.duration * rate) for s in result.shots)
+    assert info.video.frame_count == sum(frames_shown(s.duration, rate) for s in result.shots)
     assert result.edited_duration == pytest.approx(float(info.video.frame_count / rate), abs=1e-3)
 
     assert result.plan_file is not None
@@ -336,7 +342,7 @@ def test_lines_montage_of_a_4_3_clip_with_sound_and_a_silent_16_9_clip(
     assert (info.video.width, info.video.height) == (320, 240)
     rate = info.video.nominal_rate
     assert rate is not None
-    assert info.video.frame_count == sum(round(s.duration * rate) for s in result.shots)
+    assert info.video.frame_count == sum(frames_shown(s.duration, rate) for s in result.shots)
     assert result.edited_duration == pytest.approx(float(info.video.frame_count / rate), abs=1e-3)
     sound_check(result)
     frames = gray_frames(result.output, 320, 240)
@@ -359,7 +365,7 @@ def test_the_same_lines_vertical(line_copies: tuple[Path, Path], tmp_path: Path)
     assert (info.video.width, info.video.height) == (1080, 1920)
     rate = info.video.nominal_rate
     assert rate is not None
-    assert info.video.frame_count == sum(round(s.duration * rate) for s in result.shots)
+    assert info.video.frame_count == sum(frames_shown(s.duration, rate) for s in result.shots)
     sound_check(result)
     frames = gray_frames(result.output, 1080, 1920)
     assert frames[:, :, :20].mean() > 24 and frames[:, :, -20:].mean() > 24  # filled: no bars

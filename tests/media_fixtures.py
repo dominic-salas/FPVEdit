@@ -9,10 +9,12 @@ Each flight is a sequence of labelled spans with known ground truth:
 
 from __future__ import annotations
 
+import math
 import shutil
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
@@ -23,6 +25,11 @@ SpanKind = Literal["idle", "active", "flip", "black"]
 class Span:
     kind: SpanKind
     seconds: float
+
+
+def frames_shown(seconds: float, rate: Fraction) -> int:
+    """How many frames a shot of ``seconds`` has at ``rate``; half a frame shows as one."""
+    return math.floor(round(seconds * float(rate), 6) + 0.5)
 
 
 def ffmpeg_available() -> bool:
