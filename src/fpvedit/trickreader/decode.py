@@ -63,6 +63,10 @@ class DecodeConfig:
     # it was snapped; a slower pitch is a loop.
     flip_s: float = 2.4
     pitch_flip_s: float = 1.1
+    # Before how long it took, the way flown tells (`Track.carried`): a quad flies on the way
+    # it went while it flips (under the first), and a loop takes its way round with it.
+    kept_way: float = -0.2
+    turned_way: float = 0.15
     # deg/s: a turn that peaks over the first is snapped whatever the push, if it averages
     # the second. Several turns have to keep it up: a corkscrew peaks at 780-1170 and
     # averages 290-360.
@@ -281,11 +285,16 @@ def _snapped(step: Step, group: _Group, config: DecodeConfig) -> bool:
     return group.peak >= config.snap_rate and group.mean_rate >= config.snap_mean
 
 
-def _push_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
+def _push_ok(step: Step, group: _Group, carried: float, config: DecodeConfig) -> bool:
     if step.push == "any":
         return True
     snapped = _snapped(step, group, config)
     duration = group.seconds
+    if not math.isfinite(group.push) and step.axis == "pitch" and not snapped:
+        if carried <= config.kept_way:
+            return step.push == "low"
+        if carried >= config.turned_way:
+            return step.push == "high"
     if not math.isfinite(group.push):
         slow = duration >= step.slow and not snapped
         limit = config.pitch_flip_s if step.axis == "pitch" else config.flip_s
@@ -442,6 +451,7 @@ class _Fitter:
         self.track = track
         self.config = config
         self.points = points
+        self._carried: dict[tuple[int, int], float] = {}
         picture = track is not None and track.source == "picture"
         self.picture = picture
         self.slack = config.picture_slack if picture else 1.0
@@ -453,6 +463,15 @@ class _Fitter:
 
     def small(self, index: int) -> bool:
         return self.strokes[index].degrees < self.config.slop_deg
+
+    def carried(self, first: int, last: int) -> float:
+        """Whether the quad's way turned with it through these strokes (`Track.carried`)."""
+        if self.track is None:
+            return math.nan
+        if (first, last) not in self._carried:
+            start, end = self.strokes[first].start, self.strokes[last].end
+            self._carried[first, last] = self.track.carried(start, end)
+        return self._carried[first, last]
 
     def fit(self, trick: TrickDef, first: int) -> list[tuple[float, int, tuple[str, ...]]]:
         """Every way ``trick`` explains strokes ``first``..: (cost, last stroke, steps)."""
@@ -554,7 +573,7 @@ class _Fitter:
                 # Its biggest part says how fast it was, not a tilt that ran into it.
                 and step.min_peak <= max(members, key=_size).peak <= step.max_rate
                 and _sign_ok(step, group.vector, done)
-                and _push_ok(step, group, config)
+                and _push_ok(step, group, self.carried(start, end), config)
                 and _where_ok(step, group, config)
             )
             if not ok:

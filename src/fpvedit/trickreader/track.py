@@ -207,6 +207,23 @@ class Track:
         ahead, side = np.einsum("ni,ni->n", flat, nose), np.einsum("ni,ni->n", flat, right)
         return np.array([ahead.sum(), side.sum(), climbs.sum()]) / strength.sum()
 
+    def carried(self, start: float, end: float) -> float:
+        """How the quad flew through a turn between two moments: towards 1 when its way turned
+        with it, as round a loop, towards -1 when it kept its way while it turned over, as in a
+        flip. NaN where nothing was near enough to tell for half of it."""
+        if self.way is None:
+            return math.nan
+        a, b = max(0, self.index(start)), max(1, self.index(end))
+        way = self.way[a:b]
+        size = np.linalg.norm(way, axis=1)
+        known = size >= LEAST_SLIDE
+        if len(way) == 0 or known.mean() < 0.5:
+            return math.nan
+        way = way[known] / size[known, None]
+        world = _matrices(_orientations(self.rates[a:b], self.rate_hz))[known]
+        kept = np.einsum("nij,nj->ni", world, way).mean(axis=0)
+        return float(np.linalg.norm(way.mean(axis=0)) - np.linalg.norm(kept))
+
     def closing_in(self, start: float, end: float) -> float:
         """How fast the picture grew between two moments (1/s, on average); NaN unknown."""
         if self.closing is None:

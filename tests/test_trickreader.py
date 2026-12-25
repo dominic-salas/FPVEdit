@@ -253,6 +253,24 @@ def test_a_split_s_seen_to_climb_is_none() -> None:
         assert [r.name for r in decode(steps, replace(track, way=way)).tricks] == names
 
 
+def test_without_the_push_the_way_flown_tells_a_flip_from_a_loop() -> None:
+    turned = np.zeros((600, 3))
+    turned[100:500, 0] = 180.0  # once round in 2 s
+    up = np.zeros((600, 3))
+    angle = np.radians(np.concatenate([[0.0], np.cumsum(turned[:-1, 0]) / 200.0]))
+    up[:, 1], up[:, 2] = -np.cos(angle), np.sin(angle)
+    ones = np.ones(600)
+    track = Track(200.0, 0.0, turned, up, ones, ones, "picture")
+    stroke = _stroke((1, 0, 0), 360, 0.5, seconds=2.0, push=math.nan)
+    onwards = np.stack([np.zeros(600), np.sin(angle), np.cos(angle)], axis=1)
+    round_with_it = np.tile([0.0, 0.0, 1.0], (600, 1))
+    for way, names in ((onwards, ["back flip"]), (round_with_it, ["power loop"])):
+        flown = replace(track, way=way)
+        assert np.sign(flown.carried(0.5, 2.5)) == (1 if names == ["power loop"] else -1)
+        assert [r.name for r in decode([stroke], flown).tricks] == names
+    assert math.isnan(replace(track, way=np.zeros((600, 3))).carried(0.5, 2.5))
+
+
 def test_height_is_read_from_the_push() -> None:
     sim = simulate.Simulator(seed=60, uptilt=28.0)
     sim.cruise(2.0)
