@@ -47,8 +47,10 @@ class CircleConfig:
     smooth_s: float = 0.5
     least_rate: float = 20.0  # deg/s: the nose goes round at least this fast ...
     most_rate: float = 300.0  # ... and at most this: faster is a spin
-    # ... unless the picture shows what it circled: one pilot flew round a tree at 300.
+    # ... or this, if it goes round and round so far (deg) with what it circles in the middle of
+    # the picture: one pilot flew round a tree seven times at 300.
     most_seen: float = 420.0
+    seen_deg: float = 1080.0
     bridge_s: float = 1.5  # slowing down for this long is still the same circle
     over: float = -0.35  # cosine from level: tipped well past its side, it flies a trick
     over_seen: float = -0.7  # ... unless the picture shows it kept looking at one thing
@@ -130,13 +132,26 @@ def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
     config = config or CircleConfig()
     if len(track) == 0 or not np.isfinite(track.up).any():
         return []
+    found = _steady(track, config, config.most_rate)
+    if track.middle is not None:
+        fast = [
+            c
+            for c in _steady(track, config, config.most_seen)
+            if abs(c.degrees) >= config.seen_deg and c.held >= config.held
+        ]
+        found = [c for c in found if not any(c.start < f.end and c.end > f.start for f in fast)]
+        found += fast
+    return sorted(found, key=lambda circle: circle.start)
+
+
+def _steady(track: Track, config: CircleConfig, most: float) -> list[Circle]:
+    """The steady turns no faster than ``most`` deg/s."""
     hz = track.rate_hz
     rate, forward, sideways = _heading(track, config)
     width = max(1, round(config.smooth_s * hz))
     smooth = np.convolve(rate, np.ones(width) / width, "same")[: len(rate)]
     upright = np.nan_to_num(track.upright, nan=-1.0)
     over = config.over if track.middle is None else config.over_seen
-    most = config.most_rate if track.middle is None else config.most_seen
     broken = (upright < over) | (np.abs(smooth) > most)
     breaks = np.concatenate([[0], np.cumsum(broken)])
     ahead = body_from_camera(NOSE_BODY, track.uptilt)
@@ -175,7 +190,7 @@ def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
                     _watched(track, rate, a, b, config),
                 )
             )
-    return sorted(found, key=lambda circle: circle.start)
+    return found
 
 
 def _slid(track: Track, start: float, end: float, way: float, config: CircleConfig) -> float:
