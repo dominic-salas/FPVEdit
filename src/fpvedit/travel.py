@@ -36,14 +36,15 @@ _Small = NDArray[np.float32]
 @dataclass(frozen=True)
 class TravelConfig:
     ways: int = 64  # ways tried, spread evenly over all directions ...
-    rough_points: int = 100  # ... on at most so many points
-    points: int = 250  # then the best are tried again, on at most so many
-    finer: int = 3  # so many of the best, and then the best one,
+    rough_points: int = 70  # ... on at most so many points
+    points: int = 200  # then the best are tried again, on at most so many
+    finer: int = 2  # so many of the best, and then the best one,
     steps: tuple[float, ...] = (0.15, 0.07)  # ... so far to each side (radians)
-    # How exactly points are followed (px at 240 wide), in the first and the finer rounds, and
-    # how many times wider the net is cast at first.
+    # How exactly points are followed (px at 240 wide), in the first and the finer tries, and
+    # how many times wider the net is cast round after round.
     exact_px: tuple[float, float] = (0.4, 0.2)
-    net: tuple[float, ...] = (6.0, 3.0, 1.5, 1.0, 1.0)
+    net: tuple[float, ...] = (6.0, 3.0, 1.5, 1.0)
+    finer_net: tuple[float, ...] = (2.0, 1.0, 1.0)
     slide: float = 0.03  # how far a point may stand out from the surface (radians at 60 fps)
     near: float = 0.005  # things that slide by more than this tell what surface they lie on
     trade: float = 0.003  # and then so much more turning, or more, can take the slide's place
@@ -107,11 +108,13 @@ class TravelFit:
         near, far = a[some], b[some]
         few = near[: config.rough_points]
         moved = _moved(few, far[: config.rough_points], guess)
-        lost, turns, _ = self._solve(_Lines(few, self.ways), moved, config.exact_px[0])
+        lost, turns, surfaces = self._solve(
+            _Lines(few, self.ways), moved, config.exact_px[0], config.net
+        )
         doubt = lost * used / len(few) / config.alike + self._jumps(guess, turns)
         order = np.argsort(doubt)
         ways = self.ways[order[: config.finer]]
-        found = self._finer(near, far, guess @ _rotation(turns[order[0]]), ways)
+        found = self._finer(near, far, guess @ _rotation(turns[order[0]]), ways, surfaces[order[0]])
         other = self._traded(near, far, found)
         mine = np.full(len(turns), True)
         if other is not None:
@@ -123,18 +126,26 @@ class TravelFit:
         return replace(travel, other=self._over_all(a, b, other, unsure))
 
     def _finer(
-        self, a: FloatArray, b: FloatArray, rotation: FloatArray, ways: FloatArray
+        self,
+        a: FloatArray,
+        b: FloatArray,
+        rotation: FloatArray,
+        ways: FloatArray,
+        surface: FloatArray,
     ) -> _Found:
-        """The best way around any of ``ways``, starting from the turn ``rotation``."""
+        """The best way around any of ``ways``, starting from the turn ``rotation`` and the
+        ``surface``."""
         config = self.config
         for step in config.steps:
             tried = np.concatenate([_around(way, step) for way in ways])
             moved = _moved(a, b, rotation)
-            lost, turns, surfaces = self._solve(_Lines(a, tried), moved, config.exact_px[1])
+            lost, turns, surfaces = self._solve(
+                _Lines(a, tried), moved, config.exact_px[1], config.finer_net, surface
+            )
             doubt = lost / config.alike + self._jumps(rotation, turns)
             best = int(np.argmin(doubt))
             rotation, ways = rotation @ _rotation(turns[best]), tried[best][None]
-        surface = np.asarray(surfaces[best], dtype=np.float64)
+            surface = np.asarray(surfaces[best], dtype=np.float64)
         return _Found(rotation, ways[0], surface, float(lost[best]) / config.alike)
 
     def _traded(self, a: FloatArray, b: FloatArray, found: _Found) -> _Found | None:
@@ -143,8 +154,9 @@ class TravelFit:
         if float(np.linalg.norm(turn)) < self.config.trade * self.longer:
             return None
         facing = 1.0 if float(np.median(a @ found.way)) >= 0.0 else -1.0
-        way = facing * found.surface / np.linalg.norm(found.surface)
-        other = self._finer(a, b, found.rotation @ _rotation(-turn), way[None])
+        near = facing * float(np.linalg.norm(found.surface))
+        rotation, way = found.rotation @ _rotation(-turn), found.surface / near
+        other = self._finer(a, b, rotation, way[None], near * found.way)
         return None if float(other.way @ found.way) > self.config.apart else other
 
     def _over_all(self, a: FloatArray, b: FloatArray, found: _Found, unsure: float) -> Travel:
@@ -186,7 +198,12 @@ class TravelFit:
         return np.asarray((change**2).sum(axis=1) / (2 * steady**2), dtype=np.float64)
 
     def _solve(
-        self, lines: _Lines, moved: FloatArray, exact_px: float
+        self,
+        lines: _Lines,
+        moved: FloatArray,
+        exact_px: float,
+        net: tuple[float, ...],
+        surface: FloatArray | None = None,
     ) -> tuple[FloatArray, _Small, _Small]:
         """For every way: how badly the points are explained (twice the log-likelihood lost),
         the turn (axis times radians) that explains them best, and the surface."""
@@ -196,9 +213,11 @@ class TravelFit:
         across = np.einsum("tnk,nk->tn", lines.across, u)
         # Unknown for every way: the turn, and the surface (its normal over its distance).
         solved = np.zeros((len(lines.along), 6), dtype=np.float32)
+        if surface is not None:
+            solved[:, 3:] = surface
         loose = np.asarray((lines.side * config.slide * self.longer) ** 2, dtype=np.float32)
         easy = 1e-3 * np.eye(6)
-        for step, wider in enumerate(config.net):
+        for step, wider in enumerate(net):
             tight = np.float32((exact * wider) ** -2)
             spread = 1.0 / (1.0 / tight + loose)
             turned = (lines.across @ solved[:, :3, None])[:, :, 0]
@@ -208,7 +227,7 @@ class TravelFit:
             ahead = p > 0
             on = np.maximum(solved[:, 3:] @ rays.T, 0.0) * lines.side
             p = np.where(ahead, p - on, p)
-            on_it = ((on > 0) & ahead)[:, :, None] if step else True
+            on_it = ((on > 0) & ahead)[:, :, None] if step or surface is not None else True
             known = np.concatenate([lines.across, lines.slides * on_it], axis=2)
             # Only those clearly off it are taken to stand out: the rest say where it lies.
             missed = p * p
@@ -219,7 +238,7 @@ class TravelFit:
             nears = (config.tails + 2.0) / (config.tails + off)
             off = (config.tails + 2.0) * np.log1p(off / config.tails) + np.log(tight / trust)
             fits = nears / (1.0 + np.exp(np.clip((off - config.stray) / 2, -30.0, 30.0)))
-            if step == len(config.net) - 1:
+            if step == len(net) - 1:
                 break
             wp, wq = fits * trust, fits * tight
             weighed = (known * wp[:, :, None]).transpose(0, 2, 1)
