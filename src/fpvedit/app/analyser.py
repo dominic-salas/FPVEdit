@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import cv2
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from fpvedit.app.clips import clip_key
@@ -62,9 +63,11 @@ class ClipState:
         return clip.source if clip is not None else None
 
 
-def background_priority() -> None:
+def in_background() -> None:
     """Run this worker process (and the FFmpeg it starts) below normal priority, so the
-    window and the shot playing in it stay smooth while clips are analysed."""
+    window and the shot playing in it stay smooth while clips are analysed. OpenCV keeps to
+    one thread: on frames this small more save no time and only keep every core busy."""
+    cv2.setNumThreads(1)
     if sys.platform == "win32":
         import ctypes
 
@@ -239,7 +242,7 @@ class BackgroundAnalysis(QObject):
         self._shares = self._manager.Queue()
         self._stop = self._manager.Event()
         self._pool = ProcessPoolExecutor(
-            self._workers, mp_context=context, initializer=background_priority
+            self._workers, mp_context=context, initializer=in_background
         )
         return self._pool
 
