@@ -221,6 +221,38 @@ def test_a_split_s_has_to_drop() -> None:
     assert decode(steps, replace(track, climb=ones)).tricks == ()
 
 
+def test_without_the_height_the_way_flown_tells_a_drop() -> None:
+    lying = {"up_start": 0.46, "up_mid": 0.3, "up_end": 0.4, "look": -49.0}
+    spin = _stroke((0, 0, 1), 420, 0.0, seconds=4.0, spin=-400.0, **lying)
+    nose_down = np.radians(60.0)
+    up = np.tile([0.0, -np.cos(nose_down), -np.sin(nose_down)], (1000, 1))
+    ones = np.ones(1000)
+    track = Track(200.0, 0.0, np.zeros((1000, 3)), up, ones, ones, "picture")
+
+    def flying(way: list[float]) -> list[str]:
+        ways = np.tile(way, (1000, 1))
+        return [r.name for r in decode([spin], replace(track, way=ways)).tricks]
+
+    down = (-up[0]).tolist()
+    assert flying(down) == ["tornado dive"]
+    assert "tornado dive" not in flying([1.0, 0.0, 0.0])  # sideways, round something
+    assert "tornado dive" not in flying(up[0].tolist())
+    assert "tornado dive" not in flying([0.0, 0.0, 0.0])  # nothing near to tell it by
+
+
+def test_a_split_s_seen_to_climb_is_none() -> None:
+    steps = [
+        _stroke((0, 0, 1), 178, 0.0, up_end=-0.9),
+        _stroke((1, 0, 0), 175, 0.5, up_start=-0.9, push=2.0),
+    ]
+    turned = np.zeros((400, 3))
+    turned[:200, 1] = 180.0
+    up, ones = np.tile([0.0, -1.0, 0.0], (400, 1)), np.ones(400)
+    track = Track(200.0, 0.0, turned, up, ones, ones, "picture")
+    for way, names in ((up, []), (-up, ["split-S"]), (np.zeros((400, 3)), ["split-S"])):
+        assert [r.name for r in decode(steps, replace(track, way=way)).tricks] == names
+
+
 def test_height_is_read_from_the_push() -> None:
     sim = simulate.Simulator(seed=60, uptilt=28.0)
     sim.cruise(2.0)
@@ -473,6 +505,22 @@ def test_what_stays_in_the_middle_of_the_picture_was_circled() -> None:
     # Turning about the way the camera faces moves the middle either way: not known.
     roll = replace(spin, rates=np.tile([0.0, 0.0, 300.0], (len(spin), 1)))
     assert math.isnan(_watching(roll, 0.9).held(1.0, 2.0))
+
+
+def test_flying_sideways_all_the_way_round_is_an_orbit() -> None:
+    turn = _circling(10, 5, 330, 3.0)  # to the right
+    nothing = np.full((len(turn), 2), np.nan)
+    level = body_from_camera(np.array([0.0, 0.0, 1.0]), turn.uptilt)
+
+    def flying(right: float, ahead: float) -> list[str]:
+        way = 2.0 * np.tile(right * np.array([1.0, 0.0, 0.0]) + ahead * level, (len(turn), 1))
+        seen = turn.seeing(200.0, np.zeros(len(turn)), nothing, way)
+        return [name for name, _, _ in orbits(seen)]
+
+    assert flying(-1.0, 0.0) == ["orbit"]
+    assert flying(-0.8, 0.4) == ["orbit"]
+    assert flying(1.0, 0.0) == []  # outwards in: it turned its back on the middle
+    assert flying(-0.2, 1.0) == []  # a banked turn
 
 
 def test_one_second_round_something_near_makes_a_quick_orbit() -> None:

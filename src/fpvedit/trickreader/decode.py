@@ -128,6 +128,10 @@ class DecodeConfig:
     joined_s: float = 0.1
     receding: float = -1.0  # 1/s: what the camera sees shrinks this fast, flown tail first
     drop_m: float = 0.5  # a trick that drops loses at least this much height
+    # Without the height, what slides by tells it (`Track.flown`): of its way it flew this
+    # share downwards, or this share upwards and it did not drop.
+    flown_down: float = 0.35
+    flown_up: float = 0.1
     pause_upright: float = 0.5  # |cosine from level| through a held pause
     trim_deg: float = 75.0  # a turn upside down under this only trims a pause there
     step_weight: float = 0.5  # cost of a step at its tolerance limits is up to 1
@@ -671,10 +675,16 @@ def _heads(trick: TrickDef, change: float, config: DecodeConfig) -> bool:
 def _dropped(
     trick: TrickDef, track: Track | None, first: Stroke, last: Stroke, config: DecodeConfig
 ) -> bool:
-    if track is None or (trick.height_read and track.source == "gyro"):
+    if track is None:
         return not trick.height_known
     rise = track.rise(first.start, last.end)
-    return rise <= -config.drop_m if math.isfinite(rise) else not trick.height_known
+    guessed = track.source == "gyro"
+    if math.isfinite(rise) and not (guessed and trick.height_read):
+        return rise <= -config.drop_m
+    upwards = float(track.flown(first.start, last.end)[2])
+    if upwards <= -config.flown_down:
+        return True
+    return not trick.height_known and not upwards >= config.flown_up
 
 
 def _closing(track: Track | None, first: Stroke, last: Stroke) -> float:

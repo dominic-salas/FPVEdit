@@ -67,6 +67,9 @@ class CircleConfig:
     watched_s: float = 1.0
     watched_deg: float = 150.0
     near: float = 2.5
+    # Seen to fly this far off its nose (deg) all the way round, it circled what it faced.
+    slides: tuple[float, float] = (55.0, 125.0)
+    slid_share: float = 0.5  # ... this much of its way: one that drifts while spinning goes nowhere
     most_look: float = 15.0  # deg above the horizon: looking up is a reverse orbit
     # A yaw spin turns on the spot. One this slow (deg/s) that is only a part of a circle this
     # wide (m) is the quad flying round: a pilot's slow spins were 1.4-4.2 m wide, and the
@@ -86,6 +89,7 @@ class Circle:
     lean: float  # deg from level, on average
     radius: float = math.nan  # m, about how wide the circle was
     held: float = math.nan  # how much the middle of the picture stayed there (`Track.held`)
+    slid: float = math.nan  # deg from the nose it flew, to the outside, as seen (`Track.flown`)
     look: float = 0.0  # deg the camera looked above the horizon, on average
     watched: bool = False  # it looked at one near thing for a second of it
 
@@ -153,11 +157,21 @@ def circles(track: Track, config: CircleConfig | None = None) -> list[Circle]:
                     float(np.degrees(np.arccos(np.clip(upright[a:b], -1.0, 1.0))).mean()),
                     radius,
                     track.held(track.seconds(a), track.seconds(b)),
+                    _slid(track, track.seconds(a), track.seconds(b), way, config),
                     float(looked[a:b].mean()),
                     _watched(track, rate, a, b, config),
                 )
             )
     return sorted(found, key=lambda circle: circle.start)
+
+
+def _slid(track: Track, start: float, end: float, way: float, config: CircleConfig) -> float:
+    """Degrees between the nose and the way the quad was seen to fly in a turn to the right
+    (``way`` 1) or the left (-1): 90 sideways, as round what the nose faces. NaN unknown."""
+    ahead, right, _ = track.flown(start, end)
+    if not math.hypot(ahead, right) >= config.slid_share:
+        return math.nan
+    return math.degrees(math.atan2(-way * right, ahead))
 
 
 def _watched(track: Track, rate: FloatArray, a: int, b: int, config: CircleConfig) -> bool:
@@ -177,18 +191,24 @@ def _watched(track: Track, rate: FloatArray, a: int, b: int, config: CircleConfi
     return False
 
 
+def _slides(circle: Circle, config: CircleConfig) -> bool:
+    least, most = config.slides
+    return least <= circle.slid <= most
+
+
 def _faced(circle: Circle, config: CircleConfig) -> bool:
     """Whether the nose was on the middle of the circle: seen in the picture, or from how
     the quad leaned."""
-    if math.isfinite(circle.held):
-        kept = circle.held >= config.held or circle.watched
+    slid = _slides(circle, config)
+    if math.isfinite(circle.held) or slid:
+        kept = slid or circle.held >= config.held or circle.watched
         return kept and circle.look <= config.most_look
     return circle.facing >= config.facing and circle.lean >= config.least_lean
 
 
 def _round_something(track: Track, circle: Circle, config: CircleConfig) -> bool:
     turned, seconds = abs(circle.degrees), circle.end - circle.start
-    if math.isfinite(circle.held):
+    if math.isfinite(circle.held) or _slides(circle, config):
         return turned >= config.held_deg
     falling = track.rise(circle.start, circle.end) < -config.falls * seconds
     long = turned >= config.orbit_deg and seconds >= config.orbit_s
