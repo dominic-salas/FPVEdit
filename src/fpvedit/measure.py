@@ -232,9 +232,11 @@ def measure_frames(
     layout: Layout,
     config: MeasureConfig,
     lens: Lens | None = None,
+    frame_rate: float | None = None,
 ) -> Measurements:
+    """``fps``: the frames per second given; ``frame_rate``: those the camera recorded."""
     flow_size = _flow_size(layout.size, config)
-    estimator = MotionEstimator(*flow_size, layout.usable, fps, config.motion, lens)
+    estimator = MotionEstimator(*flow_size, layout.usable, fps, config.motion, lens, frame_rate)
     clean = ~layout.overlay if layout.overlay is not None else None
     clean_small = layout.usable
     glyph_count = float(layout.glyphs.sum()) if layout.glyphs is not None else 0.0

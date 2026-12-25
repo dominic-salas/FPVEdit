@@ -4,10 +4,11 @@ FPV tricks are fast camera rotations (flips peak near 900 deg/s and last 0.1-0.4
 they are only visible when every frame is analysed. Dense optical flow (DIS) is sampled
 on a grid of textured points outside the OSD, the points are turned into viewing rays
 through the recording's own lens (`lens`, told from its footage), and a robust
-rotation-only fit (2-point RANSAC, then Kabsch) gives the camera's pitch, yaw and roll
-rates. A snapped flip moves the picture further between two frames than the flow can
-follow, so a big turn is measured again with the second frame first turned back by a
-guess, which leaves little to find.
+rotation-only fit (2-point RANSAC, then Kabsch) gives a first answer for the camera's turn.
+Close things also move because the camera flies past them, so turn and travel are then found
+together (`travel`), which gives the pitch, yaw and roll rates and the way flown. A snapped
+flip moves the picture further between two frames than the flow can follow, so a big turn is
+measured again with the second frame first turned back by a guess, which leaves little to find.
 
 An affine fit of the same points gives the expansion rate (divergence): positive while the
 camera closes in on something, which is what gap and obstacle passes look like. How the
@@ -27,23 +28,29 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
+from fpvedit.travel import Travel, TravelFit
+
 FloatArray = NDArray[np.float64]
 GrayFrame = NDArray[np.uint8]
 Mask = NDArray[np.bool_]
 
 # Per-pair result columns of `MotionEstimator.__call__`.
 PITCH, YAW, ROLL, CONFIDENCE, SPEED, DIVERGENCE, MIDDLE_X, MIDDLE_Y = range(8)
-FIELDS = 8
+# The way flown, in the camera's axes, as long as things to the side slide by (radians/s).
+WAY_X, WAY_Y, WAY_Z = range(8, 11)
+FIELDS = 11
 
 
 # The share of a true pitch, yaw and roll that is measured, against the gyro on four
 # recordings (2026-12-24), at any speed: through the usual lens, whatever the real one ...
 USUAL_READS = (0.85, 0.94, 0.92)
-READS = (1.0, 0.95, 0.96)  # ... and through the recording's own
+READS = (1.0, 1.0, 1.0)  # ... and through the recording's own
 # The sensor is read from the top row to the bottom one, which takes this share of a frame: on
 # the same recordings 0.7 to 0.9. A nose-up turn moves the scene down, along with the reading, so
-# a point is seen again later than a frame on and the turn reads long; nose down it reads short.
+# a point is seen again later than a frame on and has moved further than in one frame. Every
+# point's move is measured over its own time.
 SHUTTER = 0.8
+UNSURE_DEG = 0.6  # a turn this far off either way between two frames is half trusted
 
 
 @dataclass(frozen=True)
@@ -84,11 +91,6 @@ class Lens:
         average: a turn moves it by this share of what `MotionEstimator` takes a pixel for."""
         return float(np.radians(self.width / 2) / (self.angle(np.array([1e-6]))[0] / 1e-6))
 
-    def tall(self, share: float) -> float:
-        """Degrees from the top of the picture to its bottom, ``share`` of its width apart."""
-        top, bottom = self.rays(np.array([[0.0, -share], [0.0, share]]))
-        return float(np.degrees(np.arccos(np.clip(top @ bottom, -1.0, 1.0))))
-
     def rays(self, points: FloatArray) -> FloatArray:
         """Unit rays for points given in half widths right of and below the centre."""
         flat = points * [1.0, self.stretch]
@@ -112,10 +114,11 @@ class MotionConfig:
     inlier_px: float = 2.5  # rotation-fit inlier threshold at 240 px wide
     ransac_iterations: int = 100
     min_points: int = 12
-    # A turn that moves the picture further than this (px at 240 wide) is measured again with
-    # the second frame turned back by the first answer, or by the last pair's turn.
+    # Every pair is measured with the second frame turned back by a guess, if that moves the
+    # picture further than this (px at 240 wide): by the last pair's turn, then by a rough first
+    # answer unless this share of the points fits already.
     guided_px: float = 3.0
-    guided_rounds: int = 1  # ... so many times over
+    good_share: float = 0.8
     # The middle of the picture: this share of its width and of its height, and at least so
     # many textured points in it.
     middle: tuple[float, float] = (0.2, 0.34)
@@ -138,20 +141,6 @@ class Camera:
         return self.lens.rays((points - self.middle) / self.half)
 
 
-@dataclass(frozen=True)
-class _Turn:
-    """A rotation fit: b ~ rotation a, for viewing rays a and b of two frames."""
-
-    rotation: FloatArray
-    points: int
-    inliers: int
-    rms: float  # radians
-
-    @property
-    def angle(self) -> float:
-        return float(np.arccos(np.clip((np.trace(self.rotation) - 1.0) / 2.0, -1.0, 1.0)))
-
-
 class MotionEstimator:
     """Measures the motion between two consecutive grey frames of one size.
 
@@ -166,14 +155,18 @@ class MotionEstimator:
         fps: float,
         config: MotionConfig,
         lens: Lens | None = None,
+        frame_rate: float | None = None,
     ) -> None:
+        """``fps``: the pairs per second that are measured; ``frame_rate``: the recording's."""
         self.config = config
         self.width, self.height = width, height
         self.fps = fps
+        self.shutter = SHUTTER * fps / (frame_rate or fps)
         self.camera = Camera(width, height, lens or Lens())
         self.scale = width / 240.0
         self.step = max(4, round(config.grid_step * self.scale))
         self.flow = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST)
+        self.exact_flow = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
         # Sample points whose whole cell is usable.
         cell_ok = cv2.erode(usable.astype(np.uint8), np.ones((self.step, self.step), np.uint8))
         ys, xs = np.mgrid[self.step // 2 : height : self.step, self.step // 2 : width : self.step]
@@ -186,14 +179,21 @@ class MotionEstimator:
         self.rng = np.random.default_rng(0)
         self.inlier = config.inlier_px * self.scale / self.camera.focal
         self.guided = config.guided_px * self.scale / self.camera.focal
-        ys, xs = np.mgrid[0:height, 0:width]
-        every = np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32)
-        self.every_ray = self.camera.rays(every)
-        self.last: _Turn | None = None  # the turn between the pair of frames before
+        # Rays through the middle of every block of 4 by 4 pixels: enough to turn a picture with.
+        self.some = (height // 4, width // 4)
+        ys, xs = np.mgrid[0 : self.some[0], 0 : self.some[1]] + 0.5
+        middles = np.stack([xs.ravel(), ys.ravel()], axis=1) * [
+            width / self.some[1],
+            height / self.some[0],
+        ]
+        self.some_rays = self.camera.rays((middles - 0.5).astype(np.float32))
+        self.last: Travel | None = None  # the turn between the pair of frames before
+        self.travel = TravelFit(self.scale / self.camera.focal, fps)
 
     def __call__(self, previous: GrayFrame, current: GrayFrame) -> FloatArray:
-        """pitch, yaw, roll (deg/s), confidence (0..1), speed (widths/s), divergence (1/s) and
-        how the middle of the picture moves right and down (deg/s; NaN where it is bare)."""
+        """pitch, yaw, roll (deg/s), confidence (0..1), speed (widths/s), divergence (1/s),
+        how the middle of the picture moves right and down (deg/s; NaN where it is bare) and
+        the way flown (`WAY_X`)."""
         result = np.full(FIELDS, np.nan)
         result[CONFIDENCE] = 0.0
         if len(self.grid) < self.config.min_points:
@@ -216,77 +216,97 @@ class MotionEstimator:
         start, end = start[inside], end[inside].astype(np.float32)
         before, self.last = self.last, None
         if len(start) < self.config.min_points:
+            self.travel.forget()
             return result
         affine, _ = cv2.estimateAffine2D(
             start, end, method=cv2.RANSAC, ransacReprojThreshold=1.5 * self.scale
         )
         if affine is not None:
             result[DIVERGENCE] = (affine[0, 0] + affine[1, 1] - 2.0) * self.fps
-        turn = self._turn(self.camera.rays(start), self.camera.rays(end))
-        turn = self._guide(previous, current, self.grid[textured], turn, before)
+        guesses = [] if before is None else [before.rotation]
+        rough = self._turn(*self._over_a_frame(start, self.camera.rays(end)))
+        guesses += [] if rough is None else [rough]
+        turn: Travel | None = None
+        for guess in guesses:
+            turn = _better(turn, self._follow(previous, current, self.grid[textured], guess))
+            if turn is not None and turn.inliers >= self.config.good_share * turn.points:
+                break
         if turn is None:
+            self.travel.forget()
             return result
-        rotation, confidence = turn.rotation, self._confidence(turn)
+        confidence = _confidence(turn)
         if confidence > 0.0:
             self.last = turn
-        rotvec, _ = cv2.Rodrigues(rotation)
+            self.travel.keep(turn)
+        else:
+            self.travel.forget()
+        rotvec, _ = cv2.Rodrigues(turn.rotation)
         # The scene turned by `rotation`, so the camera turned by its inverse. Axes are the
         # camera's x (right), y (down) and z (forward): + pitch is nose up, + yaw is a turn
         # to the right and + roll is a roll to the right.
         result[PITCH : ROLL + 1] = np.degrees(-rotvec.ravel() * self.fps)
         result[CONFIDENCE] = confidence
+        result[WAY_X : WAY_Z + 1] = turn.way * turn.slide * self.fps
         return result
 
     def _inside(self, points: NDArray[np.float32]) -> Mask:
         x, y = points[:, 0], points[:, 1]
         return np.asarray((x >= 0) & (x < self.width) & (y >= 0) & (y < self.height))
 
-    def _turn(self, a: FloatArray, b: FloatArray) -> _Turn | None:
+    def _over_a_frame(
+        self, points: NDArray[np.float32], rays: FloatArray
+    ) -> tuple[FloatArray, FloatArray]:
+        """The viewing rays of ``points`` and of where they are one frame later, from the rays
+        where they are seen next: rows are read one after the other, so a point that moved down
+        was seen later than that."""
+        a = self.camera.rays(points)
+        later = (self.camera.pixels(rays)[:, 1] - points[:, 1]) / self.height
+        b = a + (rays - a) / (1.0 + self.shutter * later)[:, None]
+        return a, np.asarray(b / np.linalg.norm(b, axis=1)[:, None], dtype=np.float64)
+
+    def _turn(self, a: FloatArray, b: FloatArray) -> FloatArray | None:
         if len(a) < self.config.min_points:
             return None
         fit = solve_rotation(a, b, self.inlier, self.config.ransac_iterations, self.rng)
-        return None if fit is None else _Turn(fit[0], len(a), fit[1], fit[2])
+        return None if fit is None else fit[0]
 
-    def _confidence(self, turn: _Turn) -> float:
-        return _confidence(turn.points, turn.inliers, turn.rms * self.camera.focal / self.scale)
-
-    def _guide(
-        self,
-        previous: GrayFrame,
-        current: GrayFrame,
-        points: NDArray[np.float32],
-        turn: _Turn | None,
-        before: _Turn | None,
-    ) -> _Turn | None:
-        """The turn most points agree on, measured again around the likely answers."""
-        if before is not None and before.angle > self.guided:
-            turn = _better(turn, self._turned_back(previous, current, points, before.rotation))
-        for _ in range(self.config.guided_rounds):
-            if turn is not None and turn.angle > self.guided:
-                turn = _better(turn, self._turned_back(previous, current, points, turn.rotation))
-        return turn
-
-    def _turned_back(
+    def _follow(
         self,
         previous: GrayFrame,
         current: GrayFrame,
         points: NDArray[np.float32],
         guess: FloatArray,
-    ) -> _Turn | None:
-        """The turn, from the flow left once ``current`` is turned back by ``guess``."""
-        look = self.camera.pixels(self.every_ray @ guess.T)
-        across, down = look.T.reshape(2, self.height, self.width)
-        back = cv2.remap(current, across, down, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        flow = self.flow.calc(previous, back, None)  # type: ignore[call-overload]
+    ) -> Travel | None:
+        """Turn and travel, from how ``points`` move once ``current`` is turned back by
+        ``guess``. A small turn is left as it is."""
+        turned = _angle(guess) > self.guided
+        if turned:
+            look = self.camera.pixels(self.some_rays @ guess.T).reshape(*self.some, 2)
+            whole = cv2.resize(look, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
+            across, down = cv2.split(whole)
+            back = cv2.remap(
+                current, across, down, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE
+            )
+            current = np.asarray(back, dtype=np.uint8)
+        flow = self.exact_flow.calc(previous, current, None)  # type: ignore[call-overload]
         cells = points.astype(np.int64)
-        end = points + flow[cells[:, 1], cells[:, 0]]
+        end = (points + flow[cells[:, 1], cells[:, 0]]).astype(np.float32)
         inside = self._inside(end)
-        rays = self.camera.rays(end[inside]) @ guess.T
-        seen = self._inside(self.camera.pixels(rays))
-        return self._turn(self.camera.rays(points[inside][seen]), rays[seen])
+        points, rays = points[inside], self.camera.rays(end[inside])
+        if turned:
+            rays = rays @ guess.T
+            seen = self._inside(self.camera.pixels(rays))
+            points, rays = points[seen], rays[seen]
+        a, b = self._over_a_frame(points, rays)
+        turn = self._turn(a, b)
+        return None if turn is None else self.travel(a, b, turn)
 
 
-def _better(one: _Turn | None, other: _Turn | None) -> _Turn | None:
+def _angle(rotation: FloatArray) -> float:
+    return float(np.arccos(np.clip((np.trace(rotation) - 1.0) / 2.0, -1.0, 1.0)))
+
+
+def _better(one: Travel | None, other: Travel | None) -> Travel | None:
     if one is None or other is None:
         return one or other
     return other if other.inliers > one.inliers else one
@@ -360,9 +380,10 @@ def solve_rotation(
     return rotation, int(inliers.sum()), float(np.sqrt(np.mean(off[inliers] ** 2)))
 
 
-def _confidence(points: int, inliers: int, rms_px: float) -> float:
-    """0..1: enough inliers, a high inlier share and a small residual (px at 240 wide)."""
-    enough = np.clip((inliers - 8) / 32.0, 0, 1)
-    share = np.clip((inliers / points - 0.3) / 0.4, 0, 1)
-    tight = np.clip(1.5 - rms_px / 1.5, 0, 1)
-    return float(enough * share * tight)
+def _confidence(turn: Travel) -> float:
+    """0..1: enough points that moved as the rest, a high share of them, and the same turn
+    whichever way the camera may have travelled."""
+    enough = np.clip((turn.inliers - 8) / 32.0, 0, 1)
+    share = np.clip((turn.inliers / turn.points - 0.3) / 0.5, 0, 1)
+    sure = 1.0 / (1.0 + (np.degrees(turn.unsure) / UNSURE_DEG) ** 2)
+    return float(enough * share * sure)

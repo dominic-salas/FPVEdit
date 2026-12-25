@@ -524,7 +524,7 @@ class GravityModel:
 
 
 VIEW = 320  # px across an `upright_view`
-VIEW_DEG = 70.0  # ... which sees this wide
+VIEW_DEG = 60.0  # the narrower, the better it does looking steeply up or down (against the gyro)
 MOST_SWUNG = 32.0  # deg an `upright_view` looks away from where the camera did at most ...
 SEEN = 0.85  # ... while the camera saw this share of it
 

@@ -63,7 +63,7 @@ from fpvedit.montage import (
     find_moments,
     pick_shots,
 )
-from fpvedit.motion import READS, SHUTTER, USUAL_READS, Lens
+from fpvedit.motion import READS, USUAL_READS
 from fpvedit.overlay import (
     VERTICAL,
     OverlayConfig,
@@ -584,7 +584,6 @@ def picture_view(
     gravity: Mapping[float, tuple[Any, float] | None],
     turned: Mapping[float, tuple[Any, float] | None],
     found: attitude.Attitude,
-    frame_rate: float | None = None,
 ) -> View:
     """What a recording without a gyro log tells of the quad's attitude: the flow's
     turning, GeoCalib's gravity readings (``turned``: from the picture turned a quarter)
@@ -597,7 +596,6 @@ def picture_view(
         source = np.arange(len(signals.throttle.values)) / signals.throttle.fps
         throttle = np.interp(times, source, signals.throttle.values, left=np.nan, right=np.nan)
 
-    tall = (signals.lens or Lens()).tall(signals.height) if signals.height else 0.0
     view = View(
         signals.rotation,
         cuts.fps,
@@ -608,7 +606,6 @@ def picture_view(
         climb=climbing(signals.altitude, count, cuts.fps),
         uptilt=found.uptilt,
         reads=USUAL_READS if signals.lens is None else READS,
-        shutter=SHUTTER / (tall * (frame_rate or cuts.fps)) if tall else 0.0,
     )
     tilt = tilt_of(view.turning, view.confidence, view.fps)
     return view if tilt is None else dataclasses.replace(view, uptilt=tilt)
@@ -1059,7 +1056,6 @@ def measure_turns(
                 {**gravity, **plain, **between},
                 turned,
                 found,
-                clip.info.video.frame_rate,
             )
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
     infos = {clip.index: clip.info for clip, _ in clips}

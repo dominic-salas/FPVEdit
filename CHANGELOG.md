@@ -8,6 +8,11 @@
   footage itself how wide the camera sees and how it draws, and measures through that. A
   flight too dark to tell takes the lens of other recordings of the same kind. Two cameras
   whose clocks run apart are lined up along the whole flight.
+- **Flying past things is no longer taken for turning.** Low over grass or along a wall, near
+  things sweep by as fast as in a flip, and the app read hundreds of degrees a second of roll
+  that never happened. It now finds how the camera turned and which way it flew together. It
+  also allows for the sensor being read row by row, which made back flips read too long and
+  front flips too short.
 - **Orbits and figure 8s.** Circling something with the nose kept on it is now named. The app
   works out from how the quad leans whether it slid round sideways (an orbit) or flew round
   nose first (an ordinary banked turn), and from the picture whether one thing stayed in the

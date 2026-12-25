@@ -66,9 +66,9 @@ CACHE_FORMAT = 3
 # cached measurements of other versions are then measured again. Other edits keep the
 # cache, so app updates don't re-analyse every clip. tests/test_cache_key.py pins the
 # measuring code, so editing it forces that decision.
-MEASUREMENT_VERSION = 5
+MEASUREMENT_VERSION = 6
 MEASUREMENT_MODULES = (
-    *("analysis.py", "lens.py", "measure.py", "motion.py", "picture.py", "media.py"),
+    *("analysis.py", "lens.py", "measure.py", "motion.py", "travel.py", "picture.py", "media.py"),
 )
 LENS_SHARE = 0.1  # of the measuring time, for the progress shown
 # Per-frame signals in the analysis JSON are summarised to this rate to keep it readable.
@@ -217,7 +217,9 @@ def _measure(
         frames: Iterator[GrayFrame] = decoded
         if rest is not None:
             frames = _reporting(decoded, round(fps * (info.duration or 0.0)), rest)
-        measurements = measure_frames(frames, fps, layout, config.measure, lens)
+        measurements = measure_frames(
+            frames, fps, layout, config.measure, lens, info.video.frame_rate
+        )
     overlay_fraction = float(layout.overlay.mean()) if layout.overlay is not None else 0.0
     return area, overlay_fraction, measurements, tuple(report.warnings)
 

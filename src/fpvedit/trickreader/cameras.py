@@ -50,16 +50,11 @@ class View:
     # What ``rotation`` reads of a true pitch, yaw and roll: it depends on the lens (`lens`).
     reads: tuple[float, float, float] = (FLOW_READS, FLOW_READS, FLOW_READS)
     level_gravity: Sequence[GravityReading] = ()  # from the picture drawn upright by `guesses`
-    # How much longer than it is a nose-up turn reads, per deg/s of it: the sensor is read row
-    # by row (`motion.SHUTTER`).
-    shutter: float = 0.0
 
     @property
     def turning(self) -> FloatArray:
         """The true turning per frame, deg/s, as far as it was read."""
-        read = np.nan_to_num(self.rotation)
-        longer = np.clip(1.0 + self.shutter * read[:, :1], 0.6, 1.6)
-        return np.asarray(read / longer / self.reads, dtype=np.float64)
+        return np.asarray(np.nan_to_num(self.rotation) / self.reads, dtype=np.float64)
 
     def track(self, config: TrackConfig | None = None) -> Track:
         track = from_picture(
@@ -265,7 +260,6 @@ def together(own: View, other: View, shift: float, config: ViewConfig | None = N
         own,
         rotation=rotation,
         reads=(1.0, 1.0, 1.0),
-        shutter=0.0,
         uptilt=tilt_of(rotation, np.maximum(sure, their_sure), own.fps) or own.uptilt,
         confidence=np.maximum(sure, their_sure),
         gravity=sorted([*own.gravity, *readings(other.gravity)], key=lambda one: one[0]),

@@ -164,17 +164,6 @@ def test_a_level_reading_puts_right_what_the_picture_as_it_was_misread() -> None
     assert set(asked) == {1.0, 2.0} and np.asarray(asked[1.0]) @ side > 0.95
 
 
-def test_a_nose_up_turn_reads_long_as_the_sensor_is_read_downwards() -> None:
-    # 800 deg/s at 60 fps through a picture 77 deg high: 0.8 * 800 / (60 * 77) = 14% longer.
-    shutter = 0.8 / (60 * 77)
-    true = np.array([[800.0, 0.0, 100.0], [-800.0, 0.0, 0.0], [0.0, 500.0, 0.0]])
-    # A point moves p / 60 degrees and is seen again that much of the read-out later.
-    read = true / (1.0 - shutter * true[:, :1])
-    view = View(read, 60.0, np.ones(3), reads=(1.0, 1.0, 1.0), shutter=shutter)
-    assert view.turning == pytest.approx(true, abs=1e-6)
-    assert read[0, 0] > 900 and -read[1, 0] < 720
-
-
 def test_two_cameras_find_the_tilt_one_alone_cannot() -> None:
     names = ["roll", "yaw spin", "roll", "back flip", "yaw spin"]
     flight = simulate.flight(names, seed=3, gap_s=1.0)

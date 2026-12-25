@@ -127,8 +127,10 @@ class ClipSignals:
     attitude: Attitude | None = None  # turns measured with gravity (`attitude.py`)
     # (frames, 2) deg/s: how the middle of the picture moves right and down, where it shows
     middle: FloatArray | None = None
+    # (frames, 3): the way flown in the camera's axes, as long as things to the side slide by
+    # (radians/s); all 0 where nothing is near
+    way: FloatArray | None = None
     lens: Lens | None = None  # what the rotation was measured through, if known
-    height: float = 0.0  # of the picture, in widths; 0 unknown
     track: Track | None = None  # the quad's attitude through the clip (`trickreader.track`)
 
 

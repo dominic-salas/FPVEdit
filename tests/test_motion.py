@@ -12,6 +12,7 @@ from fpvedit.motion import (
     MIDDLE_Y,
     PITCH,
     ROLL,
+    SHUTTER,
     YAW,
     Lens,
     MotionConfig,
@@ -32,9 +33,11 @@ def _shifted(picture: np.ndarray, right: float) -> np.ndarray:
     return np.asarray(cv2.warpAffine(picture, move, SIZE, borderMode=cv2.BORDER_REFLECT))
 
 
-def _estimator(usable: np.ndarray | None = None) -> MotionEstimator:
+def _estimator(usable: np.ndarray | None = None, lens: Lens | None = None) -> MotionEstimator:
     seen = np.ones(SIZE[::-1], dtype=bool) if usable is None else usable
-    return MotionEstimator(*SIZE, seen, 60.0, MotionConfig())
+    estimator = MotionEstimator(*SIZE, seen, 60.0, MotionConfig(), lens)
+    estimator.shutter = 0.0  # these made-up pictures are seen at once, not row by row
+    return estimator
 
 
 def test_the_middle_moves_with_the_picture_or_stays() -> None:
@@ -99,7 +102,7 @@ def test_what_stays_still_does_not_shorten_a_slow_turn(rate: float) -> None:
 @pytest.mark.parametrize("lens", [Lens(), Lens(110, 0.95, 1.02), Lens(127, 0.42), Lens(115, -0.35)])
 def test_the_middle_of_a_picture_moves_as_the_lens_draws_it(lens: Lens) -> None:
     before = _scenery(7)
-    estimator = MotionEstimator(*SIZE, np.ones(SIZE[::-1], dtype=bool), 60.0, MotionConfig(), lens)
+    estimator = _estimator(lens=lens)
     ys, xs = np.mgrid[0 : SIZE[1], 0 : SIZE[0]]
     rays = estimator.camera.rays(np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32))
     turn, _ = cv2.Rodrigues(np.radians([0.0, 100.0, 0.0]) / 60.0)
@@ -108,3 +111,25 @@ def test_the_middle_of_a_picture_moves_as_the_lens_draws_it(lens: Lens) -> None:
     motion = estimator(before, after)
     assert -motion[MIDDLE_X] / lens.centre == pytest.approx(100, abs=6)
     assert motion[YAW] == pytest.approx(100, abs=4)
+
+
+@pytest.mark.parametrize("pitch", [700.0, -700.0])
+def test_rows_read_one_after_the_other_do_not_stretch_a_turn(pitch: float) -> None:
+    before = _scenery(3)
+    estimator = _estimator()
+    estimator.shutter = SHUTTER
+    ys, xs = np.mgrid[0 : SIZE[1], 0 : SIZE[0]]
+    rays = estimator.camera.rays(np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32))
+
+    def seen(start: float) -> np.ndarray:
+        """The scenery as a sensor sees it that starts to read ``start`` frames in."""
+        looks = np.empty_like(rays)
+        for row in range(SIZE[1]):
+            when = start + SHUTTER * (row / SIZE[1] - 0.5)
+            turn, _ = cv2.Rodrigues(np.radians([pitch, 0.0, 0.0]) * when / 60.0)
+            looks[ys.ravel() == row] = rays[ys.ravel() == row] @ turn.T
+        across, down = estimator.camera.pixels(looks).T.reshape(2, SIZE[1], SIZE[0])
+        return np.asarray(cv2.remap(before, across, down, cv2.INTER_LINEAR), dtype=np.uint8)
+
+    motion = estimator(seen(-0.5), seen(0.5))
+    assert motion[PITCH] == pytest.approx(pitch, abs=0.04 * abs(pitch))
