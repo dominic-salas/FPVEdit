@@ -215,8 +215,9 @@ def test_rotated_odd_sized_input_renders(tmp_path: Path) -> None:
     subprocess.run(
         [
             *("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=8"),
-            *("-vf", "scale=321:181,format=yuv444p", "-c:v", "libx264", "-preset", "ultrafast"),
-            str(plain),
+            # The test picture stands still but for a few moving parts, which is not flying.
+            *("-vf", "scroll=horizontal=0.01,scale=321:181,format=yuv444p"),
+            *("-c:v", "libx264", "-preset", "ultrafast", str(plain)),
         ],
         check=True,
     )

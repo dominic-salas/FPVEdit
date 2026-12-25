@@ -44,7 +44,7 @@ from fpvedit.picture import Area
 FloatArray = NDArray[np.float64]
 Strip = NDArray[np.float32]
 
-VERSION = 7  # bump when the readings change (it names their cache)
+VERSION = 8  # bump when the readings change (it names their cache)
 FPS = 12.0  # throttle samples per second
 WIDTH, HEIGHT = 960, 720  # a 4:3 picture is read at this size (analog OSD: 32 px a character)
 SAMPLES = 150  # frames sampled to find the OSD elements
@@ -116,6 +116,9 @@ class OsdConfig:
     altitude_jump: float = 4.0
     altitude_jumps: float = 0.05  # share
     altitude_unit: float = 0.8  # what follows the number is the same this often at least
+    # ... and above this height (m), no one number is read in more than this share of them.
+    altitude_still: float = 1.0
+    altitude_same: float = 0.4
 
 
 @dataclass(frozen=True)
@@ -499,14 +502,6 @@ def line_of(frame: NDArray[np.uint8], box: Box, m: Metrics) -> NDArray[np.uint8]
     return np.asarray(strokes(out) * 255, np.uint8)
 
 
-def _told_apart(core: NDArray[np.float32]) -> NDArray[np.float32]:
-    """The rows of the digits' pictures that differ from digit to digit. The rest is empty
-    or belongs to the lines above and below, which are others at another element."""
-    differ = core.std(axis=0).sum(axis=1)
-    rows = np.flatnonzero(differ >= 0.35 * differ.max())
-    return core[:, max(0, int(rows[0]) - 1) : int(rows[-1]) + 2]
-
-
 BLANK, OTHER = -1, -2  # what a character is when it is not a digit
 
 
@@ -515,7 +510,6 @@ def _line_digits(
 ) -> NDArray[np.int64]:
     """What each character of every line is, on the grid that shows the most digits."""
     core = digits.images[:, m.slack : digits.images.shape[1] - m.slack, m.trim : m.cell - m.trim]
-    core = _told_apart(core)
     high, wide = core.shape[1:]
     fits = np.empty(
         (len(lines), 10, lines.shape[1] - high + 1, lines.shape[2] - wide + 1), np.float32
@@ -609,9 +603,17 @@ def read_altitude(
         or jumps > config.altitude_jumps
         or known.min() > config.altitude_ground
         or np.ptp(known) < config.altitude_range
+        or _stuck(known, config)
     ):
         return None
     return values
+
+
+def _stuck(known: FloatArray, config: OsdConfig) -> bool:
+    """Whether one number is read far more than a flight could stay at that height: on one
+    recording four different small numbers all read as 7.2."""
+    said, times = np.unique(known[known > config.altitude_still], return_counts=True)
+    return len(said) > 0 and int(times.max()) > config.altitude_same * len(known)
 
 
 def _smooth(values: FloatArray, reach: int, jump: float) -> tuple[FloatArray, float]:

@@ -264,6 +264,14 @@ def test_the_clock_is_read_wherever_in_a_second_the_recording_starts() -> None:
     assert timed == 4  # the clock, and nothing else
 
 
+def test_a_height_no_flight_keeps_is_a_misread_one() -> None:
+    config = osd.OsdConfig()
+    climbing = np.round(np.linspace(0.2, 12.0, 400), 1)
+    assert not osd._stuck(climbing, config)
+    assert not osd._stuck(np.append(np.full(900, 0.0), climbing), config)  # armed, on the ground
+    assert osd._stuck(np.append(np.full(900, 7.2), climbing), config)
+
+
 def test_other_numbers_are_not_taken_for_an_altitude() -> None:
     clip = HdClip(fps=int(FPS))  # a pack voltage with one decimal, and no altitude
     frames = list(clip.frames())

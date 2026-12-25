@@ -39,7 +39,7 @@ FIELDS = 8
 # The share of a true pitch, yaw and roll that is measured, against the gyro on four
 # recordings (2026-12-24), at any speed: through the usual lens, whatever the real one ...
 USUAL_READS = (0.85, 0.94, 0.92)
-READS = (0.93, 0.93, 0.93)  # ... and through the recording's own
+READS = (1.0, 0.95, 0.96)  # ... and through the recording's own
 
 
 @dataclass(frozen=True)
