@@ -23,10 +23,13 @@ from fpvedit.trickreader.track import (
     SameScene,
     Track,
     TrackConfig,
+    body_from_camera,
     from_picture,
 )
 
 FloatArray = NDArray[np.float64]
+
+GUESS_DEG = 50.0  # up is a guess where it is this sure
 
 
 @dataclass(frozen=True)
@@ -44,6 +47,7 @@ class View:
     scenes: Sequence[SameScene] = ()  # the same view before and after a turn (`comeback`)
     # What ``rotation`` reads of a true pitch, yaw and roll: it depends on the lens (`lens`).
     reads: tuple[float, float, float] = (FLOW_READS, FLOW_READS, FLOW_READS)
+    level_gravity: Sequence[GravityReading] = ()  # from the picture drawn upright by `guesses`
 
     @property
     def turning(self) -> FloatArray:
@@ -57,6 +61,7 @@ class View:
             confidence=self.confidence,
             gravity=self.gravity,
             turned_gravity=self.turned_gravity,
+            level_gravity=self.level_gravity,
             scenes=self.scenes,
             throttle=self.throttle,
             uptilt=self.uptilt,
@@ -68,6 +73,19 @@ class View:
         times = track.start + np.arange(len(track)) / track.rate_hz
         frame = np.clip((times * self.fps).astype(int), 0, len(self.climb) - 1)
         return replace(track, climb=self.climb[frame])
+
+    def guesses(self, times: Sequence[float]) -> list[tuple[float, tuple[float, float, float]]]:
+        """About which way was up (camera axes) at those of ``times`` where that is known at
+        all: good enough to draw the picture upright, for `level_gravity`."""
+        track = self.track(TrackConfig(known_deg=GUESS_DEG))
+        up = body_from_camera(track.up, -self.uptilt)
+        found = []
+        for t in times:
+            index = track.index(t)
+            if 0 <= index < len(up) and np.isfinite(up[index]).all():
+                x, y, z = (float(v) for v in up[index])
+                found.append((t, (x, y, z)))
+        return found
 
 
 @dataclass(frozen=True)
@@ -240,5 +258,8 @@ def together(own: View, other: View, shift: float, config: ViewConfig | None = N
         ),
         throttle=shown(own.throttle, other.throttle),
         climb=shown(own.climb, other.climb),
+        level_gravity=sorted(
+            [*own.level_gravity, *readings(other.level_gravity)], key=lambda one: one[0]
+        ),
         scenes=[*own.scenes, *map(scene, other.scenes)],
     )

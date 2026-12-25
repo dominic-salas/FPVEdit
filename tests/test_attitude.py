@@ -256,7 +256,7 @@ def test_gravity_readings_are_cached(tmp_path: Path, monkeypatch: pytest.MonkeyP
         def __init__(self, device: str) -> None:
             pass
 
-        def __call__(self, frames: list[np.ndarray]) -> list[Gravity]:
+        def __call__(self, frames: list[np.ndarray], focal: float | None) -> list[Gravity]:
             calls.extend(1.0 for _ in frames)
             return [reading(UP) for _ in frames]
 
@@ -282,7 +282,7 @@ def test_a_picture_turned_a_quarter_is_read_only_on_a_gpu_and_turned_back(
         def __init__(self, device: str) -> None:
             pass
 
-        def __call__(self, frames: list[np.ndarray]) -> list[Gravity]:
+        def __call__(self, frames: list[np.ndarray], focal: float | None) -> list[Gravity]:
             # Says up is where the picture is brightest: the middle of an edge.
             found = []
             for frame in frames:
@@ -304,6 +304,38 @@ def test_a_picture_turned_a_quarter_is_read_only_on_a_gpu_and_turned_back(
     Model.on_gpu = True
     plain, turned = attitude.read_gravity(TOOLS, wanted)
     assert plain == turned == {1.0: ((1.0, 0.0, 0.0), 3.0)}
+
+
+def test_a_picture_with_a_guess_is_read_upright_and_turned_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"x")
+    info = type("Info", (), {"path": video})()
+    shown: list[tuple[tuple[int, ...], float | None]] = []
+
+    class Model:
+        on_gpu = True
+
+        def __init__(self, device: str) -> None:
+            pass
+
+        def __call__(self, frames: list[np.ndarray], focal: float | None) -> list[Gravity]:
+            shown.extend((frame.shape, focal) for frame in frames)
+            return [((0.0, -1.0, 0.0), 3.0) for _ in frames]  # "that is level"
+
+    monkeypatch.setattr(attitude, "GravityModel", Model)
+    monkeypatch.setattr(attitude, "grab_picture", lambda *_: np.zeros((36, 64, 3), np.uint8))
+    on_its_side = (0.98, 0.0, 0.2)
+    asked = attitude.Wanted(info, [1.0], extra=True, guesses=[on_its_side], lens=Lens())
+    (found,) = attitude.read_gravity(TOOLS, [asked], cache_dir=tmp_path)
+    reading = found[1.0]
+    assert reading is not None
+    assert np.array(reading[0]) == pytest.approx(np.array(on_its_side), abs=0.05)
+    ((shape, focal),) = shown
+    assert shape == (attitude.VIEW, attitude.VIEW, 3) and focal is not None
+    assert attitude.read_gravity(TOOLS, [asked], cache_dir=tmp_path) == [found]
+    assert len(shown) == 1  # the second time from the cache
 
 
 def test_gravity_is_read_often_only_where_the_quad_turned() -> None:

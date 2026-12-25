@@ -111,6 +111,9 @@ class TrackConfig:
     calm_rate: float = 150.0  # deg/s, over `calm_s` about the reading
     calm_s: float = 0.3
     on_its_side: float = 1.0
+    # Where the picture was also read as a level camera would have taken it (`level_gravity`),
+    # what it costs to believe the picture as it was instead.
+    unlevelled: float = 1.0
     # The model never says more than about 40 degrees up or down: past this (sine) it may
     # have been looking straight up or down, so unsure (deg).
     steep: float = 0.5
@@ -809,6 +812,7 @@ def from_picture(
     confidence: FloatArray | None = None,
     gravity: Sequence[GravityReading] = (),
     turned_gravity: Sequence[GravityReading] = (),
+    level_gravity: Sequence[GravityReading] = (),
     scenes: Sequence[SameScene] = (),
     throttle: FloatArray | None = None,
     uptilt: float = 0.0,
@@ -817,8 +821,9 @@ def from_picture(
 ) -> Track:
     """The track of a recording without a gyro log: the flow's per-frame ``rotation``
     (deg/s, camera pitch, yaw, roll, of which it ``reads`` these shares), ``gravity`` readings
-    (seconds, unit up in camera axes, uncertainty deg) and the OSD's ``throttle`` per
-    frame (percent; NaN unread). Samples are the frames."""
+    (seconds, unit up in camera axes, uncertainty deg; ``turned_gravity`` from the pictures
+    turned a quarter, ``level_gravity`` from them drawn upright by a first track)
+    and the OSD's ``throttle`` per frame (percent; NaN unread). Samples are the frames."""
     config = config or TrackConfig()
     count = len(rotation)
     turning = np.nan_to_num(rotation)
@@ -830,7 +835,12 @@ def from_picture(
     speed = np.linalg.norm(rates, axis=1)
     reach = max(1, round(config.calm_s * fps / 2))
     readings: dict[int, Reading] = {}
-    for side, given in ((0.0, gravity), (config.on_its_side, turned_gravity)):
+    levelled: set[int] = set()
+    for given, side in (
+        (level_gravity, None),
+        (gravity, 0.0),
+        (turned_gravity, config.on_its_side),
+    ):
         for seconds, vector, uncertainty in given:
             index = round(seconds * fps)
             if uncertainty > config.max_uncertainty or not 0 <= index < count:
@@ -841,10 +851,13 @@ def from_picture(
             seen = np.asarray(vector, dtype=np.float64)
             seen /= max(float(np.linalg.norm(seen)), 1e-9)
             unsure = max(uncertainty, config.least_uncertainty)
-            meant = [(seen, side, unsure), (-seen, side, unsure)]
-            if abs(seen[2]) >= config.steep:
+            if side is None:
+                levelled.add(index)
+            own = (side or 0.0) + config.unlevelled * (side is not None and index in levelled)
+            meant = [(seen, own, unsure), (-seen, own, unsure)]
+            if side is not None and abs(seen[2]) >= config.steep:
                 straight = np.array([0.0, 0.0, math.copysign(1.0, seen[2])])
-                meant.append((straight, side + config.straight_cost, config.straight_unsure))
+                meant.append((straight, own + config.straight_cost, config.straight_unsure))
             ways = readings[index].ways if index in readings else ()
             for up_camera, cost, spread in meant:
                 body = body_from_camera(up_camera, uptilt)

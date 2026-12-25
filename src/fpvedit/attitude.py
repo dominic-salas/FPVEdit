@@ -70,6 +70,10 @@ class Wanted(NamedTuple):
     times: Sequence[float]
     turned: bool = False  # read from the picture turned a quarter: a quad on its side
     extra: bool = False  # worth it only on a GPU: left out on a CPU
+    # About which way was up at each of ``times`` (camera axes): each picture is then read as
+    # an `upright_view` through ``lens``.
+    guesses: Sequence[Vector] = ()
+    lens: Lens | None = None
 
 
 class AttitudeError(FPVEditError):
@@ -554,33 +558,79 @@ def upright_view(
     rays = np.stack([x, y, np.ones_like(x)], axis=-1).reshape(-1, 3)
     rays /= np.linalg.norm(rays, axis=1, keepdims=True)
     height, width = frame.shape[:2]
-    swing = min(abs(steep), most)
-    while True:
+
+    def swung(swing: float) -> FloatArray:
         looks = math.radians(steep - math.copysign(swing, steep))
         forward = math.cos(looks) * level + math.sin(looks) * above
         down = math.sin(looks) * level - math.cos(looks) * above
-        turn = np.column_stack([np.cross(down, forward), down, forward])
-        at = lens.points(rays @ turn.T) * (width / 2) + [(width - 1) / 2, (height - 1) / 2]
-        inside = ((at >= 0) & (at <= [width - 1, height - 1])).all(axis=1)
-        if swing <= 0 or inside.mean() >= seen:
+        return np.column_stack([np.cross(down, forward), down, forward])
+
+    def places(turn: FloatArray, some: FloatArray) -> FloatArray:
+        middle = [(width - 1) / 2, (height - 1) / 2]
+        return np.asarray(lens.points(some @ turn.T) * (width / 2) + middle)
+
+    swing, few = min(abs(steep), most), rays[:: VIEW // 2 + 7]
+    while swing > 0:
+        at = places(swung(swing), few)
+        if ((at >= 0) & (at <= [width - 1, height - 1])).all(axis=1).mean() >= seen:
             break
         swing = max(0.0, swing - 4.0)
-    left, top = at.astype(np.float32).T.reshape(2, VIEW, VIEW)
+    turn = swung(swing)
+    left, top = places(turn, rays).astype(np.float32).T.reshape(2, VIEW, VIEW)
     view = cv2.remap(frame, left, top, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     return np.asarray(view, dtype=np.uint8), turn, focal
 
 
-def quarter_turned(gravity: Gravity) -> Gravity:
-    """What gravity read from a picture turned a quarter to the left (`numpy.rot90`) says of
-    the picture as it was."""
-    (x, y, z), unsure = gravity
-    return (-y, x, z), unsure
+# From the axes of a picture turned a quarter to the left (`numpy.rot90`) to the picture's own.
+QUARTER = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
 
 
-def _key(info: MediaInfo, seconds: float, turned: bool = False) -> str:
+GUESS_STEP = 20  # a guess at "up" is rounded to parts of this many, to be read once
+
+
+def _rounded(guess: Vector) -> Vector:
+    size = max(1e-9, math.sqrt(sum(v * v for v in guess)))
+    x, y, z = (round(v / size * GUESS_STEP) / GUESS_STEP for v in guess)
+    return x, y, z
+
+
+@dataclass(frozen=True)
+class _Way:
+    """How a picture is shown to the model: as it is, turned a quarter, or upright."""
+
+    turned: bool = False
+    guess: Vector | None = None
+    lens: Lens | None = None
+
+    @property
+    def name(self) -> str:
+        if self.guess is None or self.lens is None:
+            return "|turned" if self.turned else ""
+        lens = self.lens
+        about = ",".join(f"{v:g}" for v in self.guess)
+        return f"|upright {about}|{lens.width:.0f},{lens.curve:.2f},{lens.stretch:.2f}"
+
+    def show(self, frame: NDArray[np.uint8]) -> tuple[NDArray[np.uint8], FloatArray, float | None]:
+        """The picture for the model, the rotation from its axes to the camera's, and its
+        focal length where that is known."""
+        if self.guess is not None and self.lens is not None:
+            return upright_view(frame, self.lens, self.guess)
+        if self.turned:
+            return np.ascontiguousarray(np.rot90(frame)), QUARTER, None
+        return frame, np.eye(3), None
+
+
+def _ways(one: Wanted) -> list[tuple[float, _Way]]:
+    """Each time ``one`` asks for, and how it wants its picture shown."""
+    if one.guesses:
+        shown = [_Way(guess=_rounded(guess), lens=one.lens or Lens()) for guess in one.guesses]
+        return list(zip(one.times, shown, strict=True))
+    return [(t, _Way(turned=one.turned)) for t in one.times]
+
+
+def _key(info: MediaInfo, seconds: float, way: _Way) -> str:
     stat = info.path.stat()
-    way = "|turned" if turned else ""
-    return f"{info.path}|{stat.st_size}|{stat.st_mtime_ns}|{seconds:.2f}|v{VERSION}{way}"
+    return f"{info.path}|{stat.st_size}|{stat.st_mtime_ns}|{seconds:.2f}|v{VERSION}{way.name}"
 
 
 def _pictures(
@@ -613,57 +663,58 @@ def read_gravity(
     cache_file = cache_dir / GRAVITY_CACHE_NAME if cache_dir is not None else None
     cache = load_cache(cache_file)
 
-    def missing(one: Wanted) -> list[float]:
-        return [t for t in one.times if _key(one.info, t, one.turned) not in cache]
+    def missing(one: Wanted) -> list[tuple[float, _Way]]:
+        return [(t, way) for t, way in _ways(one) if _key(one.info, t, way) not in cache]
 
     if any(missing(one) for one in asked):
         model = GravityModel(device)
         if not model.on_gpu:
-            asked = [one._replace(times=()) if one.extra else one for one in asked]
+            asked = [one._replace(times=(), guesses=()) if one.extra else one for one in asked]
         # Per recording: which ways to read each picture that is not known yet.
-        todo: dict[Path, tuple[MediaInfo, dict[float, list[bool]]]] = {}
+        todo: dict[Path, tuple[MediaInfo, dict[float, list[_Way]]]] = {}
         for one in asked:
             ways = todo.setdefault(one.info.path, (one.info, {}))[1]
-            for seconds in missing(one):
-                if one.turned not in ways.setdefault(seconds, []):
-                    ways[seconds].append(one.turned)
+            for seconds, way in missing(one):
+                if way not in ways.setdefault(seconds, []):
+                    ways[seconds].append(way)
         total = sum(len(ways) for _, times in todo.values() for ways in times.values())
         done = saved = 0
-        held: dict[tuple[int, ...], list[tuple[str, bool, NDArray[np.uint8]]]] = {}
+        # By size and focal length: what waits to be read together.
+        held: dict[Any, list[tuple[str, FloatArray, NDArray[np.uint8]]]] = {}
 
-        def read(batch: list[tuple[str, bool, NDArray[np.uint8]]]) -> None:
-            for (key, turned, _), found in zip(batch, model([f for *_, f in batch]), strict=True):
-                vector, unsure = quarter_turned(found) if turned else found
-                cache[key] = [*vector, unsure]
+        def read(focal: float | None, batch: list[tuple[str, FloatArray, Any]]) -> None:
+            found = model([picture for *_, picture in batch], focal)
+            for (key, back, _), (vector, unsure) in zip(batch, found, strict=True):
+                cache[key] = [*(back @ np.asarray(vector)).tolist(), unsure]
             batch.clear()
 
         for info, times in todo.values():
             for seconds, frame in _pictures(tools, info, sorted(times)):
                 if progress is not None:
                     progress("Measuring the tricks' turns", done / total)
-                for turned in times[seconds]:
+                for way in times[seconds]:
                     done += 1
-                    key = _key(info, seconds, turned)
+                    key = _key(info, seconds, way)
                     if frame is None:
                         cache[key] = None
                         continue
-                    picture = np.ascontiguousarray(np.rot90(frame)) if turned else frame
-                    batch = held.setdefault(picture.shape, [])
-                    batch.append((key, turned, picture))
+                    picture, back, focal = way.show(frame)
+                    batch = held.setdefault((picture.shape, focal), [])
+                    batch.append((key, back, picture))
                     if len(batch) >= BATCH:
-                        read(batch)
+                        read(focal, batch)
                 if done - saved >= 50:
                     saved = done
                     save_cache(cache_file, cache)  # a cancelled run keeps what it read
-        for batch in held.values():
+        for (_, focal), batch in held.items():
             if batch:
-                read(batch)
+                read(focal, batch)
         save_cache(cache_file, cache)
     result = []
     for one in asked:
         found: dict[float, Gravity | None] = {}
-        for seconds in one.times:
-            value = cache.get(_key(one.info, seconds, one.turned))
+        for seconds, way in _ways(one):
+            value = cache.get(_key(one.info, seconds, way))
             found[round(seconds, 2)] = (
                 ((float(value[0]), float(value[1]), float(value[2])), float(value[3]))
                 if isinstance(value, list) and len(value) == 4

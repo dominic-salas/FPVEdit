@@ -147,3 +147,18 @@ def _cuts(view: View) -> CutMap:
         crashes=(),
     )
     return CutMap(np.ones(count, bool), np.zeros(count), np.zeros(count, bool), signals)
+
+
+def test_a_level_reading_puts_right_what_the_picture_as_it_was_misread() -> None:
+    fps, count = 60.0, 240
+    side = (1.0, 0.0, 0.0)  # the quad hangs on its side, and the model makes something up
+    still = np.zeros((count, 3))
+    sure = np.ones(count)
+    times = [k / 4 for k in range(1, 15)]
+    wrong = [(t, (0.3, -0.9, 0.3), 8.0) for t in times]
+    alone = View(still, fps, sure, gravity=wrong)
+    levelled = View(still, fps, sure, gravity=wrong, level_gravity=[(t, side, 6.0) for t in times])
+    assert alone.track().up[count // 2] @ side < 0.5
+    assert levelled.track().up[count // 2] @ side > 0.95
+    asked = dict(levelled.guesses([1.0, 2.0, 99.0]))
+    assert set(asked) == {1.0, 2.0} and np.asarray(asked[1.0]) @ side > 0.95

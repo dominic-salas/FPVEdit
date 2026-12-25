@@ -567,6 +567,18 @@ ALTITUDE_GAP_S = 1.0  # the altitude blinks: across longer gaps it is not known
 PAIRED = "paired gyro"  # `Attitude.source` of goggle turns taken from the camera's gyro
 
 
+def known_readings(
+    readings: Mapping[float, tuple[Any, float] | None],
+) -> list[GravityReading]:
+    """The gravity readings there are, in order of time."""
+    return [
+        (t, (float(up[0]), float(up[1]), float(up[2])), float(uncertainty))
+        for t, reading in sorted(readings.items())
+        if reading is not None
+        for up, uncertainty in [reading]
+    ]
+
+
 def picture_view(
     cuts: CutMap,
     gravity: Mapping[float, tuple[Any, float] | None],
@@ -584,20 +596,12 @@ def picture_view(
         source = np.arange(len(signals.throttle.values)) / signals.throttle.fps
         throttle = np.interp(times, source, signals.throttle.values, left=np.nan, right=np.nan)
 
-    def known(readings: Mapping[float, tuple[Any, float] | None]) -> list[GravityReading]:
-        return [
-            (t, (float(up[0]), float(up[1]), float(up[2])), float(uncertainty))
-            for t, reading in sorted(readings.items())
-            if reading is not None
-            for up, uncertainty in [reading]
-        ]
-
     return View(
         signals.rotation,
         cuts.fps,
         signals.confidence,
-        gravity=known(gravity),
-        turned_gravity=known(turned),
+        gravity=known_readings(gravity),
+        turned_gravity=known_readings(turned),
         throttle=throttle,
         climb=climbing(signals.altitude, count, cuts.fps),
         uptilt=found.uptilt,
@@ -922,6 +926,42 @@ def lens_spins(cuts: CutMap) -> list[tuple[float, float]]:
     return [(start / cuts.fps, end / cuts.fps) for start, end in runs(lens)]
 
 
+def levelled(
+    tools: Tools,
+    infos: Mapping[int, MediaInfo],
+    views: Mapping[int, View],
+    cuts: Mapping[int, CutMap],
+    cache_dir: Path | None,
+    device: str,
+    progress: Progress | None,
+) -> dict[int, View]:
+    """``views`` with gravity read again where the quad turned, from each picture drawn as a
+    level camera would have taken it (`attitude.upright_view`)."""
+    guesses = {
+        i: view.guesses(attitude.grid_times(cuts[i].signals.rotation, cuts[i].fps)[0])
+        for i, view in views.items()
+    }
+    asked = [
+        attitude.Wanted(
+            infos[i],
+            [t for t, _ in found],
+            extra=True,
+            guesses=[up for _, up in found],
+            lens=cuts[i].signals.lens,
+        )
+        for i, found in guesses.items()
+    ]
+    if not any(one.times for one in asked):
+        return dict(views)
+    read = attitude.read_gravity_in_process(
+        tools, asked, cache_dir=cache_dir, device=device, progress=progress
+    )
+    return {
+        i: dataclasses.replace(view, level_gravity=known_readings(found))
+        for (i, view), found in zip(views.items(), read, strict=True)
+    }
+
+
 def measure_turns(
     tools: Tools,
     plan: MontagePlan,
@@ -1006,6 +1046,7 @@ def measure_turns(
             views[clip.index] = picture_view(cuts, {**gravity, **plain, **between}, turned, found)
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
     infos = {clip.index: clip.info for clip, _ in clips}
+    views = levelled(tools, infos, views, measured, cache_dir, device, progress)
     turns = {i: comeback.turns_to_check(strokes(view.track())) for i, view in views.items()}
     scenes = comeback.find_all(
         tools,
