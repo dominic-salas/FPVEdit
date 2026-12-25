@@ -222,8 +222,8 @@ def test_the_hd_throttle_is_found_and_read(pitch: int) -> None:
     assert np.mean(values[read] == truth[read]) >= 0.97
 
 
-@pytest.mark.parametrize(("pitch", "blinks"), [(24, False), (24, True), (28, False)])
-def test_the_altitude_is_found_among_the_other_numbers_and_read(pitch: int, blinks: bool) -> None:
+@pytest.mark.parametrize(("pitch", "blinks"), [(24, True), (25.6, False), (28, False)])
+def test_the_altitude_is_found_among_the_other_numbers_and_read(pitch: float, blinks: bool) -> None:
     clip = HdClip(fps=int(FPS), pitch=pitch, altitude=True, blinks=blinks)
     frames = list(clip.frames())
     read = osd.read_frames(frames, *osd.plan(frames[:: len(frames) // 150]))

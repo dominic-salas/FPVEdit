@@ -44,7 +44,7 @@ from fpvedit.picture import Area
 FloatArray = NDArray[np.float64]
 Strip = NDArray[np.float32]
 
-VERSION = 4  # bump when the readings change (it names their cache)
+VERSION = 5  # bump when the readings change (it names their cache)
 FPS = 12.0  # throttle samples per second
 WIDTH, HEIGHT = 960, 720  # a 4:3 picture is read at this size (analog OSD: 32 px a character)
 SAMPLES = 150  # frames sampled to find the OSD elements
@@ -105,6 +105,8 @@ class OsdConfig:
     presence: float = 0.25  # share of sampled frames a glyph pixel shows in
     min_score: float = 0.5  # a character must match its digit at least this well ...
     min_margin: float = 0.03  # ... and this much better than any other digit
+    pitch_off: float = 3.0  # px: the characters' true distance is this near the measured one
+    pitch_better: float = 1.03  # ... if that fits the digits this many times better
     blank_ink: float = 0.3  # a character with less ink than this share of usual is blank
     # The altitude: seen in this share of the samples, down to the first height and over a
     # range of the second at least, and seldom further than the third from those around it.
@@ -348,18 +350,21 @@ def learn_digits(timer: _Timer) -> tuple[float, NDArray[np.float32]] | None:
     # A clock's last digit is another one every second, and the same one every ten.
     last = _norm(timer.last).reshape(len(timer.last), -1)
     likest = (last @ _norm(by_phase).reshape(10, -1).T).argmax(axis=1)
-    counting = float((likest == (np.arange(len(last)) - r0) % 10).mean())
+    ink = timer.tens.reshape(len(timer.tens), -1).sum(axis=1)
+    shown = ink >= 0.3 * np.median(ink)  # off the screen, it says nothing
+    counting = float((likest == (np.arange(len(last)) - r0) % 10)[shown].mean())
     if counting < 0.5:
         return None
     best: tuple[float, NDArray[np.float32]] | None = None
     tens = _norm(timer.tens).reshape(len(timer.tens), -1)
     rolled = np.isin(np.arange(1, len(timer.tens)), timer.rollovers)
+    both = shown[1:] & shown[:-1]
     for offset in range(10):
         temps = np.roll(by_phase, offset, axis=0)
         read = (tens @ _norm(temps).reshape(10, -1).T).argmax(axis=1)
         steps = np.diff(read)
-        fit = float(np.where(rolled, steps % 6 == 1, steps == 0).mean() + (read <= 5).mean())
-        fit += counting
+        follows = np.where(rolled, steps % 6 == 1, steps == 0)[both].mean()
+        fit = float(follows + (read[shown] <= 5).mean() + counting)
         if best is None or fit > best[0] + NUMBERING_MARGIN:
             best = (fit, temps)
     return best
@@ -505,16 +510,26 @@ def _line_digits(
         for d, digit in enumerate(core):
             fits[i, d] = cv2.matchTemplate(image, digit, cv2.TM_CCOEFF_NORMED)
     best = fits.max(axis=1)
-    pitch, cells = m.pitch, fits.shape[3] // m.pitch
-    clear = np.where(best >= config.min_score, best, 0.0).mean(axis=0)
-    grid = np.stack([clear[:, k * pitch : (k + 1) * pitch] for k in range(cells)]).sum(axis=0)
-    row, column = (int(v) for v in np.unravel_index(int(grid.argmax()), grid.shape))
+    # The characters stand a fraction of a pixel further apart than whole ones (25.6 in a
+    # screen of 50), which over a line comes to half of one.
+    clear = np.maximum(best - config.min_score, 0.0).mean(axis=0)  # letters fit a digit a bit
+    cells = fits.shape[3] // m.pitch
+    clear = np.pad(clear, ((0, 0), (0, 2 * m.pitch)))
+    fitted = (0.0, 0, np.zeros(cells, np.int64))
+    off = np.arange(-config.pitch_off, config.pitch_off + 0.01, 0.2)
+    for pitch in m.pitch + off[np.argsort(np.abs(off), kind="stable")]:
+        steps = np.round(np.arange(cells) * pitch).astype(np.int64)
+        grid = np.stack([clear[:, step : step + m.pitch] for step in steps]).sum(axis=0)
+        row, column = (int(v) for v in np.unravel_index(int(grid.argmax()), grid.shape))
+        if grid[row, column] > fitted[0] * config.pitch_better:
+            fitted = (float(grid[row, column]), row, column + steps)
+    _, row, places = fitted
     near = max(1, m.slack // 3)
     ink = lines.astype(np.float32).sum(axis=1).cumsum(axis=1)
     found = np.full((len(lines), cells), OTHER)
     amounts = np.empty((len(lines), cells))
     for k in range(cells):
-        at = column + k * pitch
+        at = min(int(places[k]), fits.shape[3] - 1)
         window = fits[:, :, max(0, row - near) : row + near + 1, max(0, at - near) : at + near + 1]
         scores = window.max(axis=(2, 3))
         ranked = np.sort(scores, axis=1)

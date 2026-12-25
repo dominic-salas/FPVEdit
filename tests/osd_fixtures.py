@@ -78,7 +78,7 @@ class Grid:
 
     width: int
     height: int
-    pitch: int
+    pitch: float
     weight: int = 3  # stroke weight: 3 is bold, 2 is thin
 
     @property
@@ -101,7 +101,7 @@ class Grid:
         """Draw ``text`` from ``column`` (or ending at it, if ``right``) on ``row``."""
         if right:
             column -= len(text) - 1
-        x0 = (self.width - COLUMNS * self.pitch) // 2 + column * self.pitch
+        x0 = (self.width - COLUMNS * self.pitch) / 2 + column * self.pitch
         y0 = (
             (self.height - ROWS * self.cell_h) // 2
             + row * self.cell_h
@@ -111,7 +111,7 @@ class Grid:
             if char == " ":
                 continue
             ink, grown = _glyph(char, self.ink_w, self.ink_h, self.outline, self.weight)
-            x = x0 + k * self.pitch + (self.pitch - ink.shape[1]) // 2
+            x = round(x0 + k * self.pitch + (self.pitch - ink.shape[1]) / 2)
             y = y0 - self.outline
             region = frame[y : y + ink.shape[0], x : x + ink.shape[1]]
             h, w = region.shape
@@ -128,7 +128,7 @@ class HdClip:
         width: int = 1280,
         height: int = 720,
         fps: int = 60,
-        pitch: int | None = None,
+        pitch: float | None = None,
         weight: int = 3,
         seconds: float = 32.0,
         boot: float = 1.5,
