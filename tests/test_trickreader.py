@@ -29,7 +29,7 @@ from fpvedit.trickreader.circles import Circle, flown_round
 from fpvedit.trickreader.decode import strictness
 from fpvedit.trickreader.dictionary import TRICKS, Step, TrickDef
 from fpvedit.trickreader.strokes import Stroke
-from fpvedit.trickreader.track import FLOW_READS, Track, body_from_camera, uptilt_from_turns
+from fpvedit.trickreader.track import Track, body_from_camera, uptilt_from_turns
 
 
 def _read(names: list[str], seed: int) -> tuple[simulate.Flight, list[tuple[str, float, float]]]:
@@ -455,7 +455,7 @@ def _watching(track: Track, stayed: float) -> Track:
     """``track`` with the picture's middle moving as turning alone would move it, less the
     share ``stayed``."""
     camera = body_from_camera(track.rates, -track.uptilt)
-    swung = FLOW_READS * np.stack([-camera[:, 1], camera[:, 0]], axis=1)
+    swung = np.stack([-camera[:, 1], camera[:, 0]], axis=1)
     return track.seeing(track.rate_hz, np.zeros(len(track)), (1.0 - stayed) * swung)
 
 
@@ -480,7 +480,7 @@ def test_one_second_round_something_near_makes_a_quick_orbit() -> None:
     turn = _circling(50, 5, 330, 2.0)
     camera = body_from_camera(turn.rates, -turn.uptilt)
     stayed = np.where(np.abs(np.arange(len(turn)) / 200.0 - 3.0) < 0.6, 0.9, 0.2)[:, None]
-    middle = (1.0 - stayed) * FLOW_READS * np.stack([-camera[:, 1], camera[:, 0]], axis=1)
+    middle = (1.0 - stayed) * np.stack([-camera[:, 1], camera[:, 0]], axis=1)
     for grew, names in ((3.0, ["orbit"]), (1.0, [])):  # near, and far away
         seen = turn.seeing(200.0, np.full(len(turn), grew), middle)
         assert seen.held(2.0, 4.0) < 0.7

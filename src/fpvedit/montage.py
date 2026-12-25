@@ -333,6 +333,7 @@ def cut_map(
         crashes=tuple(c.start for c in selection.cuts if c.reason is CutReason.CRASH),
         throttle=throttle,
         lens=measurements.lens,
+        height=measurements.thumbnails.shape[1] / max(1, measurements.thumbnails.shape[2]),
     )
     return CutMap(usable, calm, turning, signals)
 

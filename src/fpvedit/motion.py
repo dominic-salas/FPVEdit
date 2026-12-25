@@ -40,6 +40,10 @@ FIELDS = 8
 # recordings (2026-12-24), at any speed: through the usual lens, whatever the real one ...
 USUAL_READS = (0.85, 0.94, 0.92)
 READS = (1.0, 0.95, 0.96)  # ... and through the recording's own
+# The sensor is read from the top row to the bottom one, which takes this share of a frame: on
+# the same recordings 0.7 to 0.9. A nose-up turn moves the scene down, along with the reading, so
+# a point is seen again later than a frame on and the turn reads long; nose down it reads short.
+SHUTTER = 0.8
 
 
 @dataclass(frozen=True)
@@ -73,6 +77,17 @@ class Lens:
         if self.curve > 0:
             return np.asarray(np.tan(turned) / np.tan(bent * half), dtype=np.float64)
         return np.asarray(np.sin(turned) / np.sin(bent * half), dtype=np.float64)
+
+    @property
+    def centre(self) -> float:
+        """How much larger or smaller the middle of the picture is drawn than all of it on
+        average: a turn moves it by this share of what `MotionEstimator` takes a pixel for."""
+        return float(np.radians(self.width / 2) / (self.angle(np.array([1e-6]))[0] / 1e-6))
+
+    def tall(self, share: float) -> float:
+        """Degrees from the top of the picture to its bottom, ``share`` of its width apart."""
+        top, bottom = self.rays(np.array([[0.0, -share], [0.0, share]]))
+        return float(np.degrees(np.arccos(np.clip(top @ bottom, -1.0, 1.0))))
 
     def rays(self, points: FloatArray) -> FloatArray:
         """Unit rays for points given in half widths right of and below the centre."""

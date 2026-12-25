@@ -25,11 +25,13 @@ from fpvedit.trickreader.track import (
     TrackConfig,
     body_from_camera,
     from_picture,
+    uptilt_from_turns,
 )
 
 FloatArray = NDArray[np.float64]
 
 GUESS_DEG = 50.0  # up is a guess where it is this sure
+CLEAR = 0.5  # frames this sure tell how the camera sits on the quad
 
 
 @dataclass(frozen=True)
@@ -48,15 +50,20 @@ class View:
     # What ``rotation`` reads of a true pitch, yaw and roll: it depends on the lens (`lens`).
     reads: tuple[float, float, float] = (FLOW_READS, FLOW_READS, FLOW_READS)
     level_gravity: Sequence[GravityReading] = ()  # from the picture drawn upright by `guesses`
+    # How much longer than it is a nose-up turn reads, per deg/s of it: the sensor is read row
+    # by row (`motion.SHUTTER`).
+    shutter: float = 0.0
 
     @property
     def turning(self) -> FloatArray:
         """The true turning per frame, deg/s, as far as it was read."""
-        return np.asarray(np.nan_to_num(self.rotation) / self.reads, dtype=np.float64)
+        read = np.nan_to_num(self.rotation)
+        longer = np.clip(1.0 + self.shutter * read[:, :1], 0.6, 1.6)
+        return np.asarray(read / longer / self.reads, dtype=np.float64)
 
     def track(self, config: TrackConfig | None = None) -> Track:
         track = from_picture(
-            self.rotation,
+            self.turning,
             self.fps,
             confidence=self.confidence,
             gravity=self.gravity,
@@ -65,7 +72,7 @@ class View:
             scenes=self.scenes,
             throttle=self.throttle,
             uptilt=self.uptilt,
-            reads=self.reads,
+            reads=(1.0, 1.0, 1.0),
             config=config,
         )
         if self.climb is None or len(self.climb) == 0:
@@ -107,6 +114,13 @@ class ViewConfig:
     alike: float = 0.6
     windows: int = 5
     most_drift: float = 0.003  # s per s
+
+
+def tilt_of(turning: FloatArray, confidence: FloatArray, fps: float) -> float | None:
+    """How far (deg) a camera is tilted up on the quad, from its ``turning`` (deg/s, camera
+    axes) in the frames that read it well; None if they do not tell."""
+    sure = np.nan_to_num(confidence) >= CLEAR
+    return uptilt_from_turns(turning * sure[:, None], fps)
 
 
 def mount(own: FloatArray, other: FloatArray) -> FloatArray:
@@ -251,6 +265,8 @@ def together(own: View, other: View, shift: float, config: ViewConfig | None = N
         own,
         rotation=rotation,
         reads=(1.0, 1.0, 1.0),
+        shutter=0.0,
+        uptilt=tilt_of(rotation, np.maximum(sure, their_sure), own.fps) or own.uptilt,
         confidence=np.maximum(sure, their_sure),
         gravity=sorted([*own.gravity, *readings(other.gravity)], key=lambda one: one[0]),
         turned_gravity=sorted(

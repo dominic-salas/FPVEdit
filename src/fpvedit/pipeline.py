@@ -63,7 +63,7 @@ from fpvedit.montage import (
     find_moments,
     pick_shots,
 )
-from fpvedit.motion import READS, USUAL_READS
+from fpvedit.motion import READS, SHUTTER, USUAL_READS, Lens
 from fpvedit.overlay import (
     VERTICAL,
     OverlayConfig,
@@ -82,7 +82,7 @@ from fpvedit.picture import (
     sample_size,
     scale_area,
 )
-from fpvedit.rating import rate_shot
+from fpvedit.rating import ClipSignals, rate_shot
 from fpvedit.render import (
     EncodeConfig,
     Fit,
@@ -101,9 +101,9 @@ from fpvedit.render import (
 from fpvedit.source import AUTO, Source, SourceKind
 from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
-from fpvedit.trickreader.cameras import View, together
+from fpvedit.trickreader.cameras import View, tilt_of, together
 from fpvedit.trickreader.strokes import strokes
-from fpvedit.trickreader.track import FLOW_READS, GravityReading, Track, uptilt_from_turns
+from fpvedit.trickreader.track import FLOW_READS, GravityReading, Track
 from fpvedit.tricks import (
     PATTERNS,
     SPIN_PARTS,
@@ -563,7 +563,6 @@ def combine_clips(
     )
 
 
-SURE = 0.5  # frames whose turning tells how far the camera is tilted up on the quad
 ALTITUDE_GAP_S = 1.0  # the altitude blinks: across longer gaps it is not known
 PAIRED = "paired gyro"  # `Attitude.source` of goggle turns taken from the camera's gyro
 
@@ -585,6 +584,7 @@ def picture_view(
     gravity: Mapping[float, tuple[Any, float] | None],
     turned: Mapping[float, tuple[Any, float] | None],
     found: attitude.Attitude,
+    frame_rate: float | None = None,
 ) -> View:
     """What a recording without a gyro log tells of the quad's attitude: the flow's
     turning, GeoCalib's gravity readings (``turned``: from the picture turned a quarter)
@@ -597,11 +597,8 @@ def picture_view(
         source = np.arange(len(signals.throttle.values)) / signals.throttle.fps
         throttle = np.interp(times, source, signals.throttle.values, left=np.nan, right=np.nan)
 
-    reads = USUAL_READS if signals.lens is None else READS
-    sure = np.nan_to_num(signals.confidence) >= SURE
-    turning = np.nan_to_num(signals.rotation) / reads * sure[:, None]
-    tilt = uptilt_from_turns(turning, cuts.fps)
-    return View(
+    tall = (signals.lens or Lens()).tall(signals.height) if signals.height else 0.0
+    view = View(
         signals.rotation,
         cuts.fps,
         signals.confidence,
@@ -609,9 +606,12 @@ def picture_view(
         turned_gravity=known_readings(turned),
         throttle=throttle,
         climb=climbing(signals.altitude, count, cuts.fps),
-        uptilt=found.uptilt if tilt is None else tilt,
-        reads=reads,
+        uptilt=found.uptilt,
+        reads=USUAL_READS if signals.lens is None else READS,
+        shutter=SHUTTER / (tall * (frame_rate or cuts.fps)) if tall else 0.0,
     )
+    tilt = tilt_of(view.turning, view.confidence, view.fps)
+    return view if tilt is None else dataclasses.replace(view, uptilt=tilt)
 
 
 def climbing(altitude: osd.Reading | None, count: int, fps: float) -> NDArray[np.float64] | None:
@@ -631,6 +631,14 @@ def climbing(altitude: osd.Reading | None, count: int, fps: float) -> NDArray[np
     return np.asarray(np.where(gap <= ALTITUDE_GAP_S, steps * fps, np.nan), dtype=np.float64)
 
 
+def true_middle(signals: ClipSignals) -> NDArray[np.float64] | None:
+    """How the middle of the picture moved (deg/s right and down), its lens accounted for."""
+    if signals.middle is None:
+        return None
+    share = FLOW_READS if signals.lens is None else signals.lens.centre
+    return np.asarray(signals.middle / share, dtype=np.float64)
+
+
 def picture_tracks(
     views: Mapping[int, View], cuts: Mapping[int, CutMap], pairs: Sequence[Pair]
 ) -> dict[int, Track]:
@@ -639,12 +647,7 @@ def picture_tracks(
 
     def seen(view: View, index: int) -> Track:
         signals = cuts[index].signals
-        middle = signals.middle
-        if middle is not None:
-            # The middle moves across with a yaw and down with a pitch, read as those are.
-            pitch, yaw, _ = views[index].reads
-            middle = middle * [FLOW_READS / yaw, FLOW_READS / pitch]
-        return view.track().seeing(cuts[index].fps, signals.approach, middle)
+        return view.track().seeing(cuts[index].fps, signals.approach, true_middle(signals))
 
     alone = {index: seen(view, index) for index, view in views.items()}
     tracks = dict(alone)
@@ -658,6 +661,9 @@ def picture_tracks(
                 continue
             both = together(views[own], views[other], late)
             if both is not None:
+                if tilt_of(views[own].turning, views[own].confidence, views[own].fps) is None:
+                    # Alone it could not tell how far it is tilted up; the two together can.
+                    alone[own] = seen(dataclasses.replace(views[own], uptilt=both.uptilt), own)
                 theirs = alone[other]
                 moved = dataclasses.replace(theirs, start=theirs.start - late)
                 tracks[own] = dataclasses.replace(seen(both, own), others=(alone[own], moved))
@@ -1048,7 +1054,13 @@ def measure_turns(
         signals = dataclasses.replace(cuts.signals, attitude=found)
         if signals.track is None:
             plain, between, turned = through_all[clip.index]
-            views[clip.index] = picture_view(cuts, {**gravity, **plain, **between}, turned, found)
+            views[clip.index] = picture_view(
+                cuts,
+                {**gravity, **plain, **between},
+                turned,
+                found,
+                clip.info.video.frame_rate,
+            )
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
     infos = {clip.index: clip.info for clip, _ in clips}
     views = levelled(tools, infos, views, measured, cache_dir, device, progress)
@@ -1266,7 +1278,7 @@ def _plan_clip(job: ClipJob, step: Callable[[float], None]) -> ClipResult:
     )
     if track is not None:
         seen = cuts.signals
-        track = track.seeing(cuts.fps, seen.approach, seen.middle)
+        track = track.seeing(cuts.fps, seen.approach, true_middle(seen))
         cuts = dataclasses.replace(cuts, signals=dataclasses.replace(seen, track=track))
     moments = find_moments(measured, cuts.usable, job.montage)
     if covered is not None:

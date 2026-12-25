@@ -13,6 +13,7 @@ from fpvedit.motion import (
     PITCH,
     ROLL,
     YAW,
+    Lens,
     MotionConfig,
     MotionEstimator,
 )
@@ -93,3 +94,17 @@ def test_what_stays_still_does_not_shorten_a_slow_turn(rate: float) -> None:
     after[:, 90:150] = before[:, 90:150]  # a quarter of the picture hangs on the quad
     motion = _estimator()(before, after)
     assert motion[YAW] == pytest.approx(rate, abs=0.04 * rate)
+
+
+@pytest.mark.parametrize("lens", [Lens(), Lens(110, 0.95, 1.02), Lens(127, 0.42), Lens(115, -0.35)])
+def test_the_middle_of_a_picture_moves_as_the_lens_draws_it(lens: Lens) -> None:
+    before = _scenery(7)
+    estimator = MotionEstimator(*SIZE, np.ones(SIZE[::-1], dtype=bool), 60.0, MotionConfig(), lens)
+    ys, xs = np.mgrid[0 : SIZE[1], 0 : SIZE[0]]
+    rays = estimator.camera.rays(np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32))
+    turn, _ = cv2.Rodrigues(np.radians([0.0, 100.0, 0.0]) / 60.0)
+    across, down = estimator.camera.pixels(rays @ turn.T).T.reshape(2, SIZE[1], SIZE[0])
+    after = np.asarray(cv2.remap(before, across, down, cv2.INTER_LINEAR), dtype=np.uint8)
+    motion = estimator(before, after)
+    assert -motion[MIDDLE_X] / lens.centre == pytest.approx(100, abs=6)
+    assert motion[YAW] == pytest.approx(100, abs=4)

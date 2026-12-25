@@ -128,6 +128,7 @@ class ClipSignals:
     # (frames, 2) deg/s: how the middle of the picture moves right and down, where it shows
     middle: FloatArray | None = None
     lens: Lens | None = None  # what the rotation was measured through, if known
+    height: float = 0.0  # of the picture, in widths; 0 unknown
     track: Track | None = None  # the quad's attitude through the clip (`trickreader.track`)
 
 

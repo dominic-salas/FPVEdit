@@ -76,10 +76,10 @@ class TrackConfig:
     clipped_weight: float = 0.3
     push_smooth_s: float = 0.03
     # Flow in blurred frames (`through_blur`): trusted under this little, filled from this
-    # close (s), where the frames about it turned at least this fast (deg/s, flow scale).
+    # close (s), where the frames about it turned at least this fast (deg/s).
     blur_confidence: float = 0.3
     blur_reach_s: float = 0.08
-    blur_rate: float = 120.0
+    blur_rate: float = 150.0
     blur_share: float = 80.0  # percentile of the neighbours' turning about the axis
     # Height from the push: what it lifts beyond gravity, summed twice. Each sum drifts, so
     # each is kept about zero over this long (s, Gaussian sigma).
@@ -150,8 +150,7 @@ class Track:
     # (n,) 1/s: how fast what the camera sees grows (closing in on it) or shrinks (drawing
     # away), from the picture; None unknown.
     closing: FloatArray | None = None
-    # (n, 2) deg/s: how the middle of the picture moves right and down, as the flow read it;
-    # None or NaN unknown.
+    # (n, 2) deg/s: how the middle of the picture moves right and down; None or NaN unknown.
     middle: FloatArray | None = None
     others: tuple[Track, ...] = ()  # the same flight read otherwise, on the same clock
 
@@ -190,7 +189,7 @@ class Track:
         seen = self.middle[a:b]
         turned = body_from_camera(self.rates[a:b], -self.uptilt)[: len(seen)]
         # What turning on the spot does to the middle: it runs against a yaw, with a pitch.
-        swung = FLOW_READS * np.stack([-turned[:, 1], turned[:, 0]], axis=1)
+        swung = np.stack([-turned[:, 1], turned[:, 0]], axis=1)
         known = np.isfinite(seen).all(axis=1)
         size = float((swung[known] ** 2).sum())
         if known.mean() < 0.5 or size < known.sum() * LEAST_SWING**2:
