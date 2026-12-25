@@ -220,6 +220,7 @@ def test_a_slow_lens_spin_is_named_by_where_the_camera_looked(
         return [{round(t, 2): reading(up) for t in one.times} for one in wanted]
 
     monkeypatch.setattr(attitude, "read_gravity_in_process", fake)
+    monkeypatch.setattr(comeback, "turns_to_check", lambda _: [])  # there is no recording
     measured = measure_turns(TOOLS, plan)
     assert len([t for t in asked if 1.0 <= t <= 4.0]) >= 5  # gravity is read through it
     moments = measured.shots[0].moments

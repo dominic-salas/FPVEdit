@@ -169,7 +169,11 @@ class MotionEstimator:
         self.scale = width / 240.0
         self.step = max(4, round(config.grid_step * self.scale))
         self.flow = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST)
-        self.exact_flow = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+        # A finer flow, twice as exact. Smoothing it over the picture would drag the edges of
+        # near things along with what is behind them.
+        self.exact_flow = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_FAST)
+        self.exact_flow.setFinestScale(1)
+        self.exact_flow.setVariationalRefinementIterations(0)
         # Sample points whose whole cell is usable.
         cell_ok = cv2.erode(usable.astype(np.uint8), np.ones((self.step, self.step), np.uint8))
         ys, xs = np.mgrid[self.step // 2 : height : self.step, self.step // 2 : width : self.step]
@@ -230,6 +234,8 @@ class MotionEstimator:
         rough = self._turn(*self._over_a_frame(start, self.camera.rays(end)))
         guesses += [] if rough is None else [rough]
         turn: Travel | None = None
+        if len(guesses) == 2 and _angle(guesses[0].T @ guesses[1]) < self.guided:
+            guesses.pop()  # turning the picture back by either leaves as little to find
         for guess in guesses:
             turn = _better(turn, self._follow(previous, current, self.grid[textured], guess))
             if turn is not None and turn.inliers >= self.config.good_share * turn.points:
@@ -303,9 +309,9 @@ class MotionEstimator:
             rays = rays @ guess.T
             seen = self._inside(self.camera.pixels(rays))
             points, rays = points[seen], rays[seen]
-        a, b = self._over_a_frame(points, rays)
-        turn = self._turn(a, b)
-        return None if turn is None else self.travel(a, b, turn)
+        if len(points) < self.config.min_points:
+            return None
+        return self.travel(*self._over_a_frame(points, rays), guess)
 
 
 def _angle(rotation: FloatArray) -> float:
