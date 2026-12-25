@@ -285,6 +285,22 @@ def test_half_a_flip_and_a_corkscrew_flown_tail_first_are_a_vanny_roll() -> None
         assert [r.name for r in decode([half, rolls], seen).tricks] == [name]
 
 
+def test_leaning_back_after_a_spin_at_the_ground_makes_no_corkscrew() -> None:
+    # As the picture showed one on 2026-12-01 at 2:21, named a tornado dive.
+    down = {"up_start": 0.26, "up_end": 0.07, "up_mid": 0.16, "up_low": -0.66, "spin": 290.0}
+    spin = _stroke(
+        (0.1, -0.36, 0.93), 347, 1.0, seconds=1.15, push=math.nan, nose=-67.0, look=-67.0, **down
+    )
+    leant = {"up_start": 0.08, "up_end": 0.55, "up_mid": 0.3, "up_low": 0.08, "spin": 60.0}
+    back = _stroke(
+        (0.12, 0.47, 0.87), 187, 2.2, seconds=1.8, push=math.nan, nose=-26.0, look=-26.0, **leant
+    )
+    ones = np.ones(1000)
+    up = np.tile([0.0, -1.0, 0.0], (1000, 1))
+    track = Track(200.0, 0.0, np.zeros((1000, 3)), up, ones, ones, "picture")
+    assert [r.name for r in decode([spin, back], track).tricks] == ["tornado dive"]
+
+
 def test_height_is_read_from_the_push() -> None:
     sim = simulate.Simulator(seed=60, uptilt=28.0)
     sim.cruise(2.0)

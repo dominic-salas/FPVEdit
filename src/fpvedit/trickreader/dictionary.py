@@ -334,7 +334,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
     ),
     TrickDef(  # diving at the ground, it may spin as fast as it likes
         "tornado dive",
-        (Step("lens", 300, 75, where="straight down", min_rate=150),),
+        (Step("lens", 360, 130, where="straight down", min_rate=150),),
         clean=False,
     ),
     TrickDef(  # ... and slower with the nose nearly there, though it stops a little short

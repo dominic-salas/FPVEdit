@@ -130,6 +130,8 @@ class DecodeConfig:
     rolls_pitch: float = 0.55  # ... and in any part of several rolls in a row
     # ... and of yaw the same way. A camera's tilt, taken out wrong, leaves less.
     roll_yaw: float = 0.5
+    # The slowest of several rolls in a row turns at least this much as fast as the fastest.
+    dawdles: float = 0.4
     # Two turns of at least ``whole`` degrees with a dip between are two tricks, unless they
     # keep up this share of their peak rate through it. A pilot's two rolls in a row kept 0.41.
     whole: float = 250.0
@@ -451,6 +453,11 @@ def _one_axis(
         return True
     # Rolls in a row with a pitch as big as a roll among them are another trick.
     if step.degrees > 500 and any(abs(m.axis[0]) > config.rolls_pitch for m in members):
+        return False
+    # Rolls in a row keep rolling: leaning back slowly after a spin is no part of it.
+    if step.degrees > 500 and min(m.rate for m in members) < config.dawdles * max(
+        m.rate for m in members
+    ):
         return False
     # A whole roll that came out level and slowed down there is over: what follows is another.
     if step.degrees > 500 and group.mean_rate < config.joined * group.peak:
