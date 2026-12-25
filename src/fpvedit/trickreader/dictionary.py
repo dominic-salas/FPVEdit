@@ -89,7 +89,11 @@ class TrickDef:
     level_end: bool = False  # ends about level, not in a dive
     alone: bool = False  # no other turn runs into it or straight out of it
     max_s: float = INF
-    backwards: bool = False  # flown tail first: what the camera sees draws away
+    # What the camera sees drew away: it was flown tail first (True), or it did not (False).
+    # Where that is not known, only a trick that needs it is ruled out. None: either way.
+    backwards: bool | None = None
+    # It flies out of its last turn: no other turn the same way runs straight on from it.
+    flies_out: bool = False
 
 
 def _rocking(
@@ -198,6 +202,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
             ),
         ),
         clean=False,
+        backwards=False,
     ),
     TrickDef(
         "corkscrew",
@@ -215,6 +220,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
             ),
         ),
         clean=False,
+        backwards=False,
     ),
     # Drawn out this long, it is one without a push too, as a pilot's on 2026-12-03 was.
     TrickDef(
@@ -232,11 +238,13 @@ _WRITTEN: tuple[TrickDef, ...] = (
             ),
         ),
         clean=False,
+        backwards=False,
     ),
     # Three turns or more without a stop are a corkscrew however fast.
     TrickDef(
         "corkscrew",
         (Step("roll", 1080, 90, more=True, min_rate=220, where="rolled", soft=True),),
+        backwards=False,
     ),
     # A spin has to come about all the way round: a pilot called turns of 240-293 degrees
     # no trick, or named what came after them, and spins of 300 and more yaw spins.
@@ -456,6 +464,9 @@ _WRITTEN: tuple[TrickDef, ...] = (
             Step("roll", 180, 50, over_by=0.8),
             Step("pitch", 180, 55, sign="back", over_by=0.8, stray=130.0),
         ),
+        # A pilot's half roll and pull that went straight on into a back flip was "a half
+        # roll only", and another no trick.
+        flies_out=True,
         drops=True,
         level_start=True,
         level_end=True,
@@ -490,7 +501,19 @@ _WRITTEN: tuple[TrickDef, ...] = (
     ),
     TrickDef(
         "Vanny roll",
-        (Step("roll", 600, 150, push="high", slow=1.2, more=True, min_rate=100, where="rolled"),),
+        (
+            Step(
+                "roll",
+                600,
+                190,
+                push="high",
+                slow=1.2,
+                more=True,
+                exact=True,
+                min_rate=100,
+                where="rolled",
+            ),
+        ),
         clean=False,
         backwards=True,
     ),

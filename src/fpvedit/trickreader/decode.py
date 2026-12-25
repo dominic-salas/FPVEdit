@@ -126,16 +126,18 @@ class DecodeConfig:
     # Two turns of at least ``whole`` degrees with a dip between are two tricks, unless they
     # keep up this share of their peak rate through it. A pilot's two rolls in a row kept 0.41.
     whole: float = 250.0
+    level_between: float = 0.9  # cosine from level between rolls that are not a corkscrew
     joined: float = 0.5
     # A half turn (deg) this soon (s) after another is a part of the same trick.
     half: tuple[float, float] = (130.0, 220.0)
     joined_s: float = 0.1
+    runs_on: float = 180.0  # ... and a turn of this much straight after goes on with it
     receding: float = -1.0  # 1/s: what the camera sees shrinks this fast, flown tail first
     drop_m: float = 0.5  # a trick that drops loses at least this much height
     # Without the height, what slides by tells it (`Track.flown`): of its way it flew this
-    # share downwards, or this share upwards and it did not drop.
+    # share downwards, or at least this share upwards and it did not drop.
     flown_down: float = 0.15
-    flown_up: float = 0.1
+    flown_up: float = -0.05
     pause_upright: float = 0.5  # |cosine from level| through a held pause
     trim_deg: float = 75.0  # a turn upside down under this only trims a pause there
     step_weight: float = 0.5  # cost of a step at its tolerance limits is up to 1
@@ -321,7 +323,7 @@ def _angle_tolerance(
     if not (math.isfinite(group.up_start) and math.isfinite(group.up_end)):
         return tol
     if _turned_over(step, group) and step.degrees == 180 and step.axis in ("pitch", "roll"):
-        return max(tol, step.stray)
+        return max(tol, step.stray * (config.picture_slack if picture else 1.0))
     # The flow loses degrees in a snapped turn; upright before and after, it went round
     # (unless it turned about the vertical, which leaves it upright however far it goes).
     round_again = min(group.up_start, group.up_end) >= 0.5 and group.peak >= 550.0
@@ -430,6 +432,12 @@ def _one_axis(
     # Rolls in a row with a pitch as big as a roll among them are another trick.
     if step.degrees > 500 and any(abs(m.axis[0]) > config.rolls_pitch for m in members):
         return False
+    # A whole roll that came out level and slowed down there is over: what follows is another.
+    if step.degrees > 500 and group.mean_rate < config.joined * group.peak:
+        whole = [m.degrees >= config.whole for m in members]
+        level = [m.up_start >= config.level_between for m in members]
+        if any((whole[k - 1] or whole[k]) and level[k] for k in range(1, len(members))):
+            return False
     return not _flicked(step, members, axis, config)
 
 
@@ -683,6 +691,16 @@ def _alone(strokes: Sequence[Stroke], first: int, last: int, config: DecodeConfi
     return not any(least <= s.degrees <= most for s in (*before, *after))
 
 
+def _runs_on(strokes: Sequence[Stroke], last: int, config: DecodeConfig) -> bool:
+    """Whether another big turn the same way runs straight on from stroke ``last``."""
+    if last + 1 >= len(strokes):
+        return False
+    here, after = strokes[last], strokes[last + 1]
+    same = float(np.dot(here.axis, after.axis)) >= config.join_cos
+    soon = after.start - here.end <= config.joined_s
+    return same and soon and after.degrees >= config.runs_on
+
+
 def _heads(trick: TrickDef, change: float, config: DecodeConfig) -> bool:
     if trick.heading == "same" and math.isfinite(change):
         return change <= config.same_heading
@@ -755,9 +773,11 @@ def decode(
                     continue
                 if trick.alone and not _alone(strokes, first, last, config):
                     continue
-                if trick.backwards and not _closing(track, strokes[first], strokes[last]) <= (
-                    config.receding
-                ):
+                if trick.backwards is not None:
+                    closing = _closing(track, strokes[first], strokes[last])
+                    if trick.backwards != (closing <= config.receding):
+                        continue
+                if trick.flies_out and _runs_on(strokes, last, config):
                     continue
                 if trick.drops and not _dropped(
                     trick, track, strokes[first], strokes[last], config

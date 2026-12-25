@@ -70,6 +70,15 @@ picture|roll|2026-11-30 1:34.86
 cut|roll, roll|2026-12-03 1:42.09 and 1:43.37, named one by one
 +0.11 1.09s -1/-103/297 up .6>.7>1.0 low -.9 el 11 look 12 pk 865 sp 79
 +1.19 0.74s 4/-24/343 up 1.0>.8>1.0 low -1.0 el 6 look 10 pk 888 sp -33
+gyro|roll, roll|2026-12-03 1:42.09, the half turn after them
++0.11 1.09s -1/-103/297 up .6>.7>1.0 low -.9 el 11 look 12 pk 865 sp 79
++1.19 0.74s 4/-24/343 up 1.0>.8>1.0 low -1.0 el 6 look 10 pk 888 sp -33
++2.08 0.95s 0/20/143 up 1.0>.5>.4 low .2 el 11 look 5 pk 400 sp 20
+picture|back flip|2026-12-08 2:19, a half roll and a pull that goes on into a back flip
+-1.03 0.94s 0/0/143 up 1.0>.2>-.7 low -.7 el 5 look 0 pk 350 sp 0
+-0.09 0.83s 46/10/33 up -.7>-.7>-.3 low -.7 el 20 look 0 pk 150 sp 0
++0.74 0.78s 80/0/0 up -.3>.3>1.0 low -.3 el 5 look 0 pk 250 sp 0
++1.52 0.90s 365/-3/19 up 1.0>.0>1.0 low -1.0 el 5 look 0 pk 857 sp 0
 picture|split-S|2026-11-30 1:40.12
 +0.08 0.90s 23/-36/-213 up .8>-.1>-.1 low -.3 el 62 look -55 pk 423 sp 187
 +0.98 0.75s 91/1/10 up -.1>.6>1.0 low -.1 el 2 look -11 pk 155 sp 8
