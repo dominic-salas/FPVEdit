@@ -27,9 +27,9 @@ class Recorded:
     from_name: bool  # False: the file's modified time
 
     def label(self) -> str:
-        """'REC 10 OCT 2026 20:38' or 'FILE 9 OCT 2026 22:57'."""
-        kind = "REC" if self.from_name else "FILE"
-        return f"{kind} {self.when.day} {self.when:%b %Y %H:%M}".upper()
+        """'Rec 10 Oct 2026 20:38' or 'File 9 Oct 2026 22:57'."""
+        kind = "Rec" if self.from_name else "File"
+        return f"{kind} {self.when.day} {self.when:%b %Y %H:%M}"
 
 
 def recorded_at(path: Path) -> Recorded | None:
@@ -68,10 +68,10 @@ def clock(seconds: float) -> str:
 
 
 def describe_clip(info: MediaInfo) -> str:
-    """'3:10   720P 60   REC 10 OCT 2026 20:38' for the clip list."""
-    parts = [clock(info.duration) if info.duration else "LENGTH UNKNOWN"]
+    """'3:10   720p 60   Rec 10 Oct 2026 20:38' for the clip list."""
+    parts = [clock(info.duration) if info.duration else "Length unknown"]
     rate = info.video.nominal_rate
-    parts.append(f"{info.video.height}P {round(float(rate))}" if rate else f"{info.video.height}P")
+    parts.append(f"{info.video.height}p {round(float(rate))}" if rate else f"{info.video.height}p")
     recorded = recorded_at(info.path)
     if recorded is not None:
         parts.append(recorded.label())

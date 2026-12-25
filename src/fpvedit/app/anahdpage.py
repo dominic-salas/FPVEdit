@@ -10,8 +10,10 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
+import logging
 import os
 import sys
+from collections import deque
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
@@ -40,7 +42,10 @@ UNINSTALL_KEY = (
 )
 MIN_VERSION = (0, 1, 5)  # the first AnaHD that can run inside another window
 FIND_WINDOW_MS = 60_000
+KEPT_LINES = 60  # of what AnaHD printed, for the log
+CLEANED = "A recording AnaHD has cleaned can be added to FPVEdit like any other."
 Version = tuple[int, ...]
+log = logging.getLogger("fpvedit.app")
 
 
 def find_anahd(local_programs: Path | None = None) -> Path | None:
@@ -136,6 +141,9 @@ class EmbeddedAnaHD(QObject):
         super().__init__(parent)
         self._host = parent
         self._process = QProcess(self)
+        self._process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        self._process.readyRead.connect(self._read)
+        self._printed: deque[str] = deque(maxlen=KEPT_LINES)
         self._process.finished.connect(self._ended)
         self._process.errorOccurred.connect(self._error)
         self._timer = QTimer(self)
@@ -155,6 +163,8 @@ class EmbeddedAnaHD(QObject):
         self._process.setProcessEnvironment(environment)
         self._waited = 0
         self._handle = 0
+        self._printed.clear()
+        log.info("opening AnaHD")
         self._process.start(str(program), list(arguments))
         self._timer.start()
 
@@ -175,15 +185,25 @@ class EmbeddedAnaHD(QObject):
             self.ready.emit(QWidget.createWindowContainer(foreign, self._host))
         elif self._waited >= FIND_WINDOW_MS:
             self._timer.stop()
+            log.warning("AnaHD showed no window in %d s", FIND_WINDOW_MS // 1000)
             self._process.kill()
+
+    def _read(self) -> None:
+        text = bytes(self._process.readAll().data()).decode("utf-8", "replace")
+        self._printed.extend(line for line in text.splitlines() if line.strip())
 
     def _error(self, error: QProcess.ProcessError) -> None:
         if error == QProcess.ProcessError.FailedToStart:
+            log.warning("AnaHD could not be started: %s", self._process.errorString())
             self._ended()
 
     def _ended(self, *_status: object) -> None:
         self._timer.stop()
         self._handle = 0
+        self._read()
+        log.info("AnaHD ended with code %d", self._process.exitCode())
+        for line in self._printed:
+            log.info("AnaHD: %s", line)
         self.stopped.emit()
 
 
@@ -336,8 +356,8 @@ class AnaHDPage(QWidget):
         self._bar.hide()
         self._status = QLabel()
         self._status.setProperty("role", "status")
-        self._action = button("DOWNLOAD ANAHD", self._act, primary=True)
-        self._cancel = button("CANCEL", self._cancel_download)
+        self._action = button("Download AnaHD", self._act, primary=True)
+        self._cancel = button("Cancel", self._cancel_download)
         self._cancel.hide()
         column = QVBoxLayout()
         column.setSpacing(16)
@@ -374,10 +394,10 @@ class AnaHDPage(QWidget):
     def status_text(self) -> str:
         """Where AnaHD stands, for the Home page."""
         if self._session.running:
-            return "OPEN"
+            return "Open"
         if self._find() is None:
-            return "NOT INSTALLED"
-        return "UPDATE AVAILABLE" if self._outdated() else "INSTALLED"
+            return "Not installed"
+        return "Update available" if self._outdated() else "Installed"
 
     def refresh(self) -> None:
         """Show AnaHD, starting it if needed, or say what it takes to get it."""
@@ -389,13 +409,13 @@ class AnaHDPage(QWidget):
                 "AnaHD is not installed",
                 "AnaHD repairs analog breakup and upscales your goggle footage to HD. It is a "
                 "free optional download of about 2 GB and needs an NVIDIA graphics card.",
-                "DOWNLOAD ANAHD",
+                "Download AnaHD",
             )
         elif self._outdated():
             self._offer(
                 "AnaHD needs an update",
                 "This version of AnaHD cannot open inside okFPV yet. Your settings are kept.",
-                "UPDATE ANAHD",
+                "Update AnaHD",
             )
         else:
             self._start(program)
@@ -411,7 +431,7 @@ class AnaHDPage(QWidget):
         self._bar.hide()
         self._cancel.hide()
         self._status.setText("")
-        self._action.setText(action if self._can_install else "OPEN ANAHD WEBSITE")
+        self._action.setText(action if self._can_install else "Open AnaHD website")
         self._action.show()
 
     def _waiting(self, heading: str) -> None:
@@ -422,7 +442,9 @@ class AnaHDPage(QWidget):
 
     def _start(self, program: Path) -> None:
         self._waiting("Opening AnaHD")
-        self._bar.hide()
+        self._text.setText(CLEANED)
+        self._bar.setRange(0, 0)
+        self._bar.show()
         self._cancel.hide()
         self._status.setText("")
         self._session.start(program, [str(path) for path in self._clips()], self._theme())
@@ -437,10 +459,16 @@ class AnaHDPage(QWidget):
         if widget is not None:
             self._stack.removeWidget(widget)
             widget.deleteLater()
-        self._offer(
-            "AnaHD stopped", "AnaHD closed. Your recordings were not changed.", "OPEN ANAHD"
-        )
-        self._action.setText("OPEN ANAHD")
+            self._offer("AnaHD closed", f"Your recordings were not changed. {CLEANED}", "")
+            self._action.setText("Open AnaHD")
+        else:
+            self._offer(
+                "AnaHD did not open",
+                "It ended before its window appeared. Your recordings were not changed. "
+                "Menu, Open the log folder has the details.",
+                "",
+            )
+            self._action.setText("Try again")
 
     def _act(self) -> None:
         program = self._find()

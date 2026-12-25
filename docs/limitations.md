@@ -49,6 +49,9 @@ but are less tested.
   wrong place. The render is unaffected.
 - Closing the app during a step that reports no progress (probing, joining, the final check)
   waits for that step to finish.
+- Closing the app does not ask about an edited montage that was not exported; the edits are lost.
+- On a wide screen the clip list, progress and Done pages leave part of the window empty.
+- Cleaned recordings are not passed from AnaHD to FPVEdit by themselves: add them like any other.
 
 ## Distribution
 

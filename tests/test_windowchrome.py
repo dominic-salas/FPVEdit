@@ -176,6 +176,10 @@ REAL_WINDOW = textwrap.dedent(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows draws and hit-tests this")
+@pytest.mark.skipif(
+    os.environ.get("FPVEDIT_WINDOW_TESTS") != "1" and os.environ.get("GITHUB_ACTIONS") != "true",
+    reason="opens a real window over whatever is on screen; FPVEDIT_WINDOW_TESTS=1 runs it",
+)
 def test_a_real_window_answers_hit_tests_and_maximises() -> None:
     env = {key: value for key, value in os.environ.items() if key != "QT_QPA_PLATFORM"}
     done = subprocess.run(

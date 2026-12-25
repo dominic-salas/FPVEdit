@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QByteArray, QSettings
 
 ENCODERS = ("auto", "cpu")  # the GPU when it works, or always the CPU
+MOST_STARS = 4  # the highest limit for leaving shots out: below 5 would drop nearly all
 
 
 class AppSettings:
@@ -143,8 +144,8 @@ class AppSettings:
             value = int(str(self._store.value("review/min_stars", 3)))
         except ValueError:
             return 3
-        return min(5, max(1, value))
+        return min(MOST_STARS, max(1, value))
 
     @min_stars.setter
     def min_stars(self, value: int) -> None:
-        self._store.setValue("review/min_stars", min(5, max(1, int(value))))
+        self._store.setValue("review/min_stars", min(MOST_STARS, max(1, int(value))))

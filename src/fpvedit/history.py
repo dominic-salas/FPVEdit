@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS flights (
     scored_on TEXT
 )
 """
+REMOVED = "CREATE TABLE IF NOT EXISTS removed (key TEXT PRIMARY KEY)"  # by the pilot
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,7 @@ class FlightHistory:
         self._config = config or ScoringConfig()
         with self._db:
             self._db.execute(SCHEMA)
+            self._db.execute(REMOVED)
             self._migrate()
 
     def _migrate(self) -> None:
@@ -148,8 +150,9 @@ class FlightHistory:
         self._db.close()
 
     def flights(self) -> list[Flight]:
-        """Every saved flight, oldest first."""
-        rows = self._db.execute(f"SELECT {', '.join(_FIELDS)} FROM flights ORDER BY id")  # noqa: S608 - fixed column names
+        """Every saved flight, oldest import first, by name within an import."""
+        query = f"SELECT {', '.join(_FIELDS)} FROM flights ORDER BY batch, name, id"  # noqa: S608 - fixed
+        rows = self._db.execute(query)
         flights = [_flight(row) for row in rows]
         if self._names_file is None:
             return flights
@@ -158,19 +161,34 @@ class FlightHistory:
             return flights
         return [_relabelled(flight, taught) for flight in flights]
 
-    def record(self, scored: Iterable[tuple[Path, FlightScore]], today: date | None = None) -> int:
+    def next_batch(self) -> int:
+        """The number of a new import."""
+        row = self._db.execute("SELECT COALESCE(MAX(batch), 0) + 1 FROM flights").fetchone()
+        return int(row[0])
+
+    def record(
+        self,
+        scored: Iterable[tuple[Path, FlightScore]],
+        today: date | None = None,
+        batch: int | None = None,
+        again: bool = False,
+    ) -> int:
         """Save one import of scored recordings; returns how many were new or re-scored.
+        ``batch`` (from `next_batch`) keeps recordings saved one at a time in one import.
 
         A flight already saved by this scorer is left alone, and a re-scored one keeps its
-        place in the history.
+        place in the history. A flight the pilot removed stays away unless they add it
+        ``again`` themselves.
         """
-        batch = int(
-            self._db.execute("SELECT COALESCE(MAX(batch), 0) + 1 FROM flights").fetchone()[0]
-        )
+        batch = batch if batch is not None else self.next_batch()
         changed = 0
         with self._db:
             for path, score in sorted(scored, key=lambda item: item[0].name):
                 key = flight_key(path)
+                if again:
+                    self._db.execute("DELETE FROM removed WHERE key = ?", (key,))
+                elif self._db.execute("SELECT 1 FROM removed WHERE key = ?", (key,)).fetchone():
+                    continue
                 row = self._db.execute(
                     "SELECT id, version FROM flights WHERE key = ?", (key,)
                 ).fetchone()
@@ -188,6 +206,14 @@ class FlightHistory:
             self._db.execute(
                 "UPDATE flights SET count_anyway = ? WHERE id = ?", (int(counted), flight_id)
             )
+
+    def remove(self, flight_id: int) -> None:
+        """Forget one flight; the recording it was scored from is not touched."""
+        with self._db:
+            self._db.execute(
+                "INSERT OR IGNORE INTO removed SELECT key FROM flights WHERE id = ?", (flight_id,)
+            )
+            self._db.execute("DELETE FROM flights WHERE id = ?", (flight_id,))
 
     def set_longest_line(self, path: Path, seconds: float) -> None:
         """Note the longest line found in a recording; nothing happens if it was never scored.

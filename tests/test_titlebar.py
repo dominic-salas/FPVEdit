@@ -164,6 +164,10 @@ READ_BACK = textwrap.dedent(
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="DWM exists only on Windows")
+@pytest.mark.skipif(
+    os.environ.get("FPVEDIT_WINDOW_TESTS") != "1" and os.environ.get("GITHUB_ACTIONS") != "true",
+    reason="opens a real window over whatever is on screen; FPVEDIT_WINDOW_TESTS=1 runs it",
+)
 def test_windows_reports_back_the_colours_it_was_given() -> None:
     env = {key: value for key, value in os.environ.items() if key != "QT_QPA_PLATFORM"}
     done = subprocess.run(

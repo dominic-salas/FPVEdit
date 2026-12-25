@@ -39,14 +39,16 @@ never touched.
 3. **Your montage**: the shots play one after another. Click a shot on the timeline to loop
    it; trim its start or end, remove it, drag it to a new place, swap it for another shot
    from the same clip, or add any shot from any clip. Drag the playhead to scan through.
-   Add background music if you like. Ctrl+Z undoes.
+   Add background music if you like; without it the exported video keeps the
+   recordings' own sound, which the preview does not play. Ctrl+Z undoes.
+   If you have edited the montage, the app asks before anything starts it again.
 4. **Export**: an H.264 MP4, as recorded (landscape) or **vertical 1080x1920 for Reels, Shorts
    and TikTok** (the middle of each shot, filling the screen). Your recordings are never changed.
 
 **Rate shots** (1-5 stars, on the montage page or the Rate shots screen) to teach FPVEdit
 what you like. With Settings > My ratings turned on, the next montage leaves out shots it
 predicts you would rate low; you can always add them back. Ratings never change the montage
-you are editing.
+you are editing. **Label tricks** teaches it the tricks' names. Both are under Menu > Teach the app.
 
 <p>
   <img src="docs/images/clips.png" width="49%" alt="Clips being analysed in the background as soon as they are added">
@@ -89,7 +91,8 @@ with or without sound) and works out for itself what made each one:
   `.gcsv` files off the card with the videos, and turn the camera's stabilisation off.
 
 The kind is shown for each recording when the command line finishes. If it guesses wrong, name
-it yourself with `--source analog|hdzero|action`.
+it yourself with `--source analog|hdzero|action`. In the app the kind is on each clip's card: click
+it to choose another.
 
 ## Privacy
 
@@ -97,7 +100,7 @@ Everything runs on your computer. Nothing is uploaded and there is no account or
 Your ratings, saved measurements and log are kept in `%LOCALAPPDATA%\FPVEdit`
 (Linux: `~/.local/share/FPVEdit`) and settings in the registry under
 `HKEY_CURRENT_USER\Software\FPVEdit`. Settings > Saved measurements > Clear and
-Settings > Clear my ratings empty them.
+Settings > Clear my ratings empty them. FlowFlight > Remove flight takes one flight out of your scores.
 
 ## Troubleshooting
 
@@ -106,7 +109,8 @@ Settings > Clear my ratings empty them.
   refused; convert them first with `ffmpeg -i in.mp4 -fps_mode cfr -r 60 out.mp4`.
 - **Export is slow**: without an NVIDIA GPU (or with Settings > Video encoding set to CPU)
   the video is encoded on the CPU, which takes longer.
-- **Something went wrong**: Menu > Show the log file, and attach the log to a
+- **Something went wrong**: the app says so in one sentence and keeps the details in its log.
+  Menu > Open the log folder, and attach `fpvedit.log` to a
   [bug report](https://github.com/dominic-salas/FPVEdit/issues/new/choose).
 
 Known limitations are listed in [docs/limitations.md](docs/limitations.md).
@@ -198,7 +202,7 @@ FPVEdit is free and open source. If it saves you editing time, you can buy me a 
 
 FPVEdit is MIT licensed ([LICENSE](LICENSE)). The Windows build includes FFmpeg (GPL build,
 run as a separate program; source at https://ffmpeg.org), Qt for Python (LGPL-3.0), Python,
-NumPy, OpenCV and the fonts Instrument Sans, Geist Mono and Saira (SIL Open Font License); their
+NumPy, OpenCV and the fonts Sofia Sans, Martian Mono and Saira (SIL Open Font License); their
 licences are in the `licenses` folder of the installation. The
 optional image model's weights are Google's SigLIP 2 (Apache-2.0), downloaded on first use
 and never shipped. The optional gravity model is GeoCalib by Veicht, Sarlin, Lindenberger and

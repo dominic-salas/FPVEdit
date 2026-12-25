@@ -251,7 +251,7 @@ answers per kind of trick are enough.
 
 ## The Tricks page
 
-The Pilot page's TRICKS button lists every trick the app names, how often it is in the
+The Tricks button on the FlowFlight page lists every trick the app names, how often it is in the
 scored flights, and the best one playing on a loop.
 
 Replays can play a sound as each trick lands, one step higher per trick in the combo,

@@ -39,5 +39,5 @@ body:
     id: log
     attributes:
       label: Log
-      description: Menu > Show the log file; paste the end of fpvedit.log.
+      description: Menu > Open the log folder; paste the end of fpvedit.log.
       render: text

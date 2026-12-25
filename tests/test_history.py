@@ -157,3 +157,14 @@ def test_a_database_from_before_combos_gains_the_columns(tmp_path: Path) -> None
     FlightHistory(path).close()
     columns = {row[1] for row in sqlite3.connect(path).execute("PRAGMA table_info(flights)")}
     assert {"longest_line_s", "combos", "source"} <= columns
+
+
+def test_a_removed_flight_stays_away_until_it_is_added_again(tmp_path: Path) -> None:
+    history = FlightHistory(":memory:")
+    scored = [(clip(tmp_path, "a.mp4", b"1"), GOOD)]
+    history.record(scored)
+    history.remove(history.flights()[0].id)
+    assert history.record(scored) == 0 and history.flights() == []
+    assert history.record(scored, again=True) == 1
+    history.record(scored)
+    assert len(history.flights()) == 1

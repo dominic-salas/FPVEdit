@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -80,16 +81,32 @@ class TricksPanel(QWidget):
 
     def show_flights(self, flights: Sequence[Flight]) -> None:
         """List the tricks with the pilot's own examples from ``flights``."""
+        row = self._list.currentRow()
+        looking_at = self._rows[row] if 0 <= row < len(self._rows) else None
         self._rows = card_rows(sightings(flights))
         self._list.blockSignals(True)
         self._list.clear()
         for entry, seen in self._rows:
             count = f"{seen.count}x" if seen else "not yet"
-            self._list.addItem(QListWidgetItem(f"{title(entry.name).upper()}   {count}"))
+            self._list.addItem(QListWidgetItem(f"{title(entry.name)}   {count}"))
         self._list.blockSignals(False)
-        if self._rows:
-            self._list.setCurrentRow(0)
-            self._select(0)
+        if not self._rows:
+            return
+        names = [entry.name for entry, _ in self._rows]
+        kept = names.index(looking_at[0].name) if looking_at and looking_at[0].name in names else 0
+        self._list.blockSignals(True)
+        self._list.setCurrentRow(kept)
+        self._list.blockSignals(False)
+        if self._rows[kept] != looking_at or not self._playing():
+            self._select(kept)  # else its example goes on playing
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._playing():
+            self._select(self._list.currentRow())
+
+    def _playing(self) -> bool:
+        return self._player is not None and self._player.playing
 
     def stop(self) -> None:
         if self._player is not None:
@@ -99,21 +116,23 @@ class TricksPanel(QWidget):
         if not 0 <= row < len(self._rows):
             return
         entry, seen = self._rows[row]
-        self._name.setText(title(entry.name).upper())
+        self._name.setText(title(entry.name))
         self._looks.setText(entry.looks)
         if seen is None:
-            self._count.setText("NOT IN YOUR FLIGHTS YET")
+            self._count.setText("Not in your flights yet")
             self._where.setText("Land one and it shows up here.")
             if self._player is not None:
                 self._player.clear_picture()
                 self._player.hide()  # no black box for a trick with no example
             return
-        times = "ONCE" if seen.count == 1 else f"{seen.count} TIMES"
-        self._count.setText(f"IN YOUR FLIGHTS {times}")
+        times = "once" if seen.count == 1 else f"{seen.count} times"
+        self._count.setText(f"In your flights {times}")
         start, end = example_span(seen)
         self._where.setText(
             f"Your best one: {seen.flight.name} at {int(start // 60)}:{int(start % 60):02d}"
         )
+        if not self.isVisible():
+            return  # it plays once it is seen
         info = self._info(seen.flight)
         if self._player is None or info is None:
             return

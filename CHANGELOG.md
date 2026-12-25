@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+- **okFPV works as one app.** Add flights straight on the FlowFlight page: they are read and
+  scored there, and it says which file could not be used. The app is called okFPV and its
+  scores page FlowFlight everywhere; FPVEdit on its own keeps its name. The module tabs show
+  their names when the window is wide enough, and Home says which score is which.
+- **Edits are not lost.** Anything that would start an edited montage again asks first.
+  Removing the last shot keeps you in Review, where Undo brings it back. Closing while shots
+  are being found asks too.
+- **Every page fits a 1080p screen at 150% scaling.**
+- **Replays and score clips** have their buttons at the top of the flight's card and finish on
+  the Done page, like a montage.
+- **Busy means busy.** While shots are found or a video is made, what cannot be used is greyed
+  out and says why.
+- **Rate shots and Label tricks** are together under Menu > Teach the app. With no clips added,
+  both work from a folder; Label tricks says which recordings it added, and a folder without
+  any says so. Back and Forward reach Label tricks.
+- **Plain reasons.** A clip that cannot be used says why on its card, Notes are single
+  sentences, and FFmpeg's own output is only in the log. Click the recording type on a card to
+  change it.
+- **AnaHD** shows that it is opening, and if it never appears the page says so and offers to try
+  again. What it printed is kept in the log.
+- Without music, Review and Export now say that the exported video keeps the recordings' own
+  sound, and that the preview has none.
+- **Remove a flight** from your FlowFlight history, such as a test clip. The recording is not
+  deleted, and the flight stays away until you add it to FlowFlight again.
+- **Find a missed shot**: click anywhere along the bar to go there, or press Left and Right to
+  move 5 s.
+- **Controls where you use them.** Timeline colours are chosen beside their legend in Review,
+  the save folder only when exporting and the video encoding only in Settings, which is now in
+  four groups. The first page only asks for clips; Rate shots and Label tricks are under Menu
+  and on the clips page.
+- **Clearer words.** Trim buttons say Longer and Shorter, the FlowFlight lists say what they
+  choose, and hovering a part of a score explains it. Adding recordings that are already listed
+  says so, clearing saved measurements asks first, and the menu turns off what would do nothing.
+- Leaving out shots by predicted stars stops at 4: "below 5" left out nearly everything.
 - **Each camera's own lens.** Turns were measured as if every camera had the same fisheye
   lens. An action camera's "linear" picture draws its edges far larger than its middle, so in
   a fast turn half of it seemed to disagree with the rest. The app now works out from the
@@ -66,7 +100,7 @@
 - **Mouse side buttons.** The Back and Forward buttons on the side of the mouse (and the Back and
   Forward keys) now work in FPVEdit and okFPV. Back does what the page's own back control does:
   Review goes to Clips (first closing an open shot editor, chooser or finder panel), Done to
-  Review, Rate and Pilot to Clips, and in okFPV the Edit, Pilot and AnaHD tabs to Home. Forward
+  Review, Rate and FlowFlight to Clips, and in okFPV the three module tabs to Home. Forward
   redoes the last Back until you go somewhere else. Both do nothing while work is running. Over
   the AnaHD window itself the click goes to AnaHD.
 - **Tricks from an action camera's gyro.** When a `.gcsv` gyro log (Gyroflow's format, as a
@@ -132,7 +166,7 @@
   Analog results are unchanged. Black bars alone no longer mean analog: a clean picture with bars (HDZero in 4:3) is HDZero.
 - **Recording type on the clip cards.** Once a clip is analysed its card shows what kind of
   recording it is (Analog, HDZero or Action cam), and hovering the card says why. If it guessed
-  wrong, right-click the card, pick Recording type and name the kind (the card then reads
+  wrong, click the type on the card (or right-click the card) and name the kind (the card then reads
   "(set)"); only that clip is analysed again, quickly, since its measurements are kept. Auto
   goes back to what was found.
 - **HD on-screen display.** The throttle, arming and disarming are read from recordings whose
@@ -155,8 +189,11 @@
   the impact, failed move included. Each recording gives its longest line and any other line
   at least 80% as long (3 at most); every line plays whole, in input order, with sound,
   vertical and music as in a normal montage.
-- **A new text font.** The app's text is set in Instrument Sans (SIL Open Font License,
-  bundled) instead of the previous face.
+- **A new look, the same as dvsalas.com**, in dark and light: neutral greys, plain labels
+  instead of small capitals, condensed headings, and red only for what is live (the playhead
+  and running work). Ratings, recordings, scores, warnings and the module colours keep their
+  own colours, and the app and module names stay in dot-matrix letters. Moving with the keyboard puts a clear outline around the button you are on.
+  The fonts Sofia Sans and Martian Mono (SIL Open Font License) are bundled.
 - **Blurred flips are found.** Where the picture smears so badly that motion tracking gives
   up, a turn of 110 degrees in a second now counts as a flip.
 - **A clearer review page.** One preview instead of two, a shorter shot title, timeline
@@ -165,8 +202,7 @@
 - **Fewer flips left out.** Without a target length, the shots are chosen to show as many
   flips as possible; before, a flip beside a stronger shot could be dropped. On 12 test
   recordings every turn of 180 degrees or more now has a shot (6 of 49 did not).
-- **The header logo is the dot-matrix title**, and the app has its own taskbar icon when run
-  from source.
+- **The app has its own taskbar icon** when run from source.
 - **Vertical exports are 1080x1920**, the size Reels, Shorts and TikTok expect, instead of
   the recording's own height (404x720 from 720p). The Export window says when a vertical
   montage is longer than 3 minutes.

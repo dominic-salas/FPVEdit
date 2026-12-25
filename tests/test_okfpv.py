@@ -64,7 +64,7 @@ def test_home_rows_open_their_modules(tmp_path: Path) -> None:
     window._open_home()
     window._home.rows["fpvedit"].click()
     assert window._pages.currentIndex() == window.CLIPS
-    assert window._home.rows["anahd"].status.text() == "NOT INSTALLED"
+    assert window._home.rows["anahd"].status.text() == "Not installed"
 
 
 def test_home_panels_fill_the_window(tmp_path: Path) -> None:
@@ -161,13 +161,15 @@ def _with_shots(window, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """Pretend a montage was found and exported, so Review and Done can be shown."""
     monkeypatch.setattr(window, "_current_shots", lambda: [object()])
     monkeypatch.setattr(window._review, "refresh", lambda: None)
-    window._last_output = Path("montage.mp4")
+    from fpvedit.app.window import Finished
+
+    window._montage_done = Finished(Path("montage.mp4"), "Ready", window.REVIEW)
 
 
 def test_back_walks_review_done_and_forward_redoes(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     window = make_window(tmp_path, combined=False)
     _with_shots(window, monkeypatch)
-    window._show_page(window.DONE)
+    window._show_done(window._montage_done)
     _back(window)
     assert window._pages.currentIndex() == window.REVIEW
     _back(window)
@@ -200,7 +202,7 @@ def test_back_keys_work_and_one_click_acts_once(tmp_path: Path, monkeypatch) -> 
 
     window = make_window(tmp_path, combined=False)
     _with_shots(window, monkeypatch)
-    window._show_page(window.DONE)
+    window._show_done(window._montage_done)
     QTest.keyClick(window._pages.currentWidget(), Qt.Key.Key_Back)
     assert window._pages.currentIndex() == window.REVIEW
     QTest.keyClick(window._pages.currentWidget(), Qt.Key.Key_Forward)

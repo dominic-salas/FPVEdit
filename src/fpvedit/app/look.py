@@ -1,5 +1,5 @@
-"""Things drawn in code, so no image or font file has to ship: the app icon, the
-dot-matrix title and the status dot."""
+"""Things drawn in code, so no image has to ship: the app icon, the dot-matrix
+names of the app and its modules, and the status dot."""
 
 from __future__ import annotations
 
@@ -17,6 +17,10 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from fpvedit.app.theme import DARK
+
+# The app's own colour, in its name and icon: on the dark and the light theme.
+BRAND = ("#f2a93b", "#b45309")
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 
@@ -28,10 +32,10 @@ def icon_pixmap(size: int) -> QPixmap:
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     s = float(size)
-    painter.setPen(QPen(QColor("#3d3d3d"), max(1.0, s / 64)))
-    painter.setBrush(QColor("#121212"))
+    painter.setPen(QPen(QColor(DARK.border_strong), max(1.0, s / 64)))
+    painter.setBrush(QColor(DARK.bg))
     edge = max(0.5, s / 128)
-    painter.drawRoundedRect(QRectF(edge, edge, s - 2 * edge, s - 2 * edge), 0.2 * s, 0.2 * s)
+    painter.drawRoundedRect(QRectF(edge, edge, s - 2 * edge, s - 2 * edge), 0.14 * s, 0.14 * s)
     goggles = QPainterPath()
     goggles.addRoundedRect(QRectF(0.1 * s, 0.26 * s, 0.8 * s, 0.5 * s), 0.14 * s, 0.14 * s)
     nose = QPainterPath()
@@ -54,14 +58,14 @@ def icon_pixmap(size: int) -> QPixmap:
     )
     centre = QPointF(s / 2, 0.5 * s)
     for angle, alpha, width in (*trails, (10, 255, 0.08 if small else 0.05)):
-        colour = QColor("#f2a93b")
+        colour = QColor(BRAND[0])
         colour.setAlpha(alpha)
         painter.setPen(QPen(colour, width * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
         dx, dy = math.cos(math.radians(angle)) * s, math.sin(math.radians(angle)) * s
         painter.drawLine(centre - QPointF(dx, dy), centre + QPointF(dx, dy))
     painter.restore()
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.setPen(QPen(QColor("#ededed"), max(1.0, (0.05 if small else 0.035) * s)))
+    painter.setPen(QPen(QColor(DARK.text), max(1.0, (0.05 if small else 0.035) * s)))
     painter.drawPath(goggles)
     painter.end()
     return pixmap
@@ -74,10 +78,10 @@ def app_icon() -> QIcon:
     return icon
 
 
-# A 5-dot-wide dot-matrix face for the title, after the Doto face on dvsalas.com. Drawn
-# as dots, so it needs no font file. Rows 0-1 hold ascenders, rows 2-6 the x-height (the
-# baseline is row 6) and rows 7-8 descenders, so every lowercase letter lines up. Letters
-# not listed are left blank.
+# A 5-dot-wide dot-matrix face, kept for the names of the app and its modules only; all
+# other text is in the theme's fonts. Drawn as dots, so it needs no font file. Rows 0-1 hold
+# ascenders, rows 2-6 the x-height (the baseline is row 6) and rows 7-8 descenders, so every
+# lowercase letter lines up. Letters not listed are left blank.
 X_TOP, BASELINE, ROWS = 2, 6, 9
 GLYPHS: dict[str, tuple[str, ...]] = {
     "a": (".....", ".....", ".###.", "....#", ".####", "#...#", ".####", ".....", "....."),
@@ -115,7 +119,7 @@ class DotTitle(QWidget):
         super().__init__(parent)
         self._text = text.lower()
         self._cell = cell
-        self._colour = QColor("#ededed")
+        self._colour = QColor(DARK.text)
         self._accent = self._colour
         self._accent_from = len(self._text) if accent_from is None else accent_from
         columns = sum(6 for _ in self._text) - 1
@@ -134,6 +138,8 @@ class DotTitle(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
+        if not self.isEnabled():
+            painter.setOpacity(0.35)
         solid = self._cell <= SOLID_CELL  # separate dots this small read as an optical illusion
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, not solid)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -160,8 +166,8 @@ class StatusDot(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setFixedSize(10, 10)
-        self._idle = QColor("#8c8c8c")
-        self._accent = QColor("#f2a93b")
+        self._idle = QColor(DARK.muted)
+        self._accent = QColor(DARK.accent)
         self._busy = False
         self._phase = 0
         self._timer = QTimer(self)

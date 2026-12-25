@@ -6,7 +6,7 @@ Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 
 Use the [issue templates](https://github.com/dominic-salas/FPVEdit/issues/new/choose). For
 bugs, say what you did, what you expected and what happened, and attach the log (in the
-app: Menu > Show the log file). Please do not attach your recordings unless you are happy
+app: Menu > Open the log folder). Please do not attach your recordings unless you are happy
 for them to be public; a description of the footage (goggles/DVR, resolution, frame rate,
 .ts or .mp4, with or without OSD) is usually enough.
 
@@ -33,6 +33,8 @@ editing rules in `app/model.py`. Known limitations are in `docs/limitations.md`.
   test time; never commit footage, renders, model weights or credentials
   (`uv run python scripts/check_staged.py` checks what is staged).
 - Tests must not need a GPU or a model download; mark those that do with `@pytest.mark.model`.
+- Tests stay off the screen. The few that open a real window are skipped unless
+  `FPVEDIT_WINDOW_TESTS=1` is set; CI on Windows runs them.
 - Prefer tests that measure the output (frames, durations, pixels) over tests that repeat the
   code's own arithmetic.
 - Run the same checks as CI before opening a pull request:

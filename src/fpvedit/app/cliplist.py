@@ -28,7 +28,10 @@ from PySide6.QtGui import (
     QDragEnterEvent,
     QDragMoveEvent,
     QDropEvent,
+    QFont,
+    QFontMetrics,
     QIcon,
+    QMouseEvent,
     QPainter,
     QPaintEvent,
     QPen,
@@ -37,6 +40,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QListWidget,
+    QListWidgetItem,
     QMenu,
     QStyle,
     QStyledItemDelegate,
@@ -59,6 +63,7 @@ SOURCE = Qt.ItemDataRole.UserRole + 6  # str: the kind of recording, once analys
 FOUND = Qt.ItemDataRole.UserRole + 7  # str: the kind analysis found by itself (label)
 CHOICE = Qt.ItemDataRole.UserRole + 8  # str: the kind the user named, or "auto"
 BASE_TIP = Qt.ItemDataRole.UserRole + 9  # str: the card's tooltip before the kind's reason
+REASON = Qt.ItemDataRole.UserRole + 10  # str: why the clip gives nothing, on its second line
 
 CARD_HEIGHT = 84
 THUMB_SIZE = QSize(112, 63)
@@ -152,6 +157,8 @@ class ClipList(QListWidget):
             self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
             self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             self.setAcceptDrops(True)
+            self.setMouseTracking(True)  # the hand over the kind of recording
+        self._pressed: QListWidgetItem | None = None  # whose kind of recording was pressed
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
@@ -173,23 +180,57 @@ class ClipList(QListWidget):
             super().dropEvent(event)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        """Right-click a card whose clip is analysed: name the kind of recording."""
+        """Right-click a card (or click its kind of recording) once its clip is analysed."""
         item = None if self._compact else self.itemAt(event.pos())
-        found = item.data(FOUND) if item is not None else None
-        if item is None or not found:
+        if item is not None:
+            self._choose_source(item, event.globalPos())
+
+    def source_rect(self, item: QListWidgetItem) -> QRect:
+        """Where ``item``'s kind of recording is written; empty when it cannot be chosen."""
+        if self._compact or not item.data(FOUND):
+            return QRect()
+        return self.card.source_rect(self.visualItemRect(item), self.indexFromItem(item))
+
+    def _source_at(self, position: QPoint) -> QListWidgetItem | None:
+        item = self.itemAt(position)
+        return item if item is not None and self.source_rect(item).contains(position) else None
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        left = event.button() == Qt.MouseButton.LeftButton
+        self._pressed = self._source_at(event.position().toPoint()) if left else None
+        if self._pressed is None:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        over = self._source_at(event.position().toPoint()) is not None
+        shape = Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.ArrowCursor
+        self.viewport().setCursor(shape)
+        if self._pressed is None:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        pressed, self._pressed = self._pressed, None
+        if pressed is None:
+            super().mouseReleaseEvent(event)
+        elif self._source_at(event.position().toPoint()) is pressed:
+            self._choose_source(pressed, event.globalPosition().toPoint())
+
+    def _choose_source(self, item: QListWidgetItem, position: QPoint) -> None:
+        found = item.data(FOUND)
+        if not found:
             return
         current = str(item.data(CHOICE) or AUTO)
         menu = QMenu(self)
-        heading = menu.addAction("RECORDING TYPE")
+        heading = menu.addAction("Recording type")
         heading.setEnabled(False)  # a label, not an option
         menu.addSeparator()
-        mark = check_icon(self.card.palette.accent)
+        mark = check_icon(self.card.palette.text)
         blank = check_icon(None)
         options = [(f"Auto ({found})", AUTO)] + [(k.label, k.value) for k in SourceKind]
         for text, value in options:
             action = menu.addAction(mark if value == current else blank, text)
             action.setData(value)
-        chosen = menu.exec(event.globalPos())
+        chosen = menu.exec(position)
         if chosen is not None and str(chosen.data()) != current:
             self.source_chosen.emit(str(item.data(PATH)), str(chosen.data()))
 
@@ -214,7 +255,7 @@ class ClipCard(QStyledItemDelegate):
         self.height = COMPACT_HEIGHT if compact else CARD_HEIGHT
         self.thumb = COMPACT_THUMB if compact else THUMB_SIZE
         self.palette = theme.DARK
-        self.fonts = theme.Fonts("Segoe UI", "Consolas", None)
+        self.fonts = theme.Fonts("Segoe UI", "Segoe UI", "Consolas")
 
     def set_theme(self, palette: theme.Palette, fonts: theme.Fonts) -> None:
         self.palette, self.fonts = palette, fonts
@@ -241,12 +282,12 @@ class ClipCard(QStyledItemDelegate):
         edge = p.border_strong if selected or hovered else p.border
         painter.setPen(QPen(QColor(edge), 1))
         painter.setBrush(QColor(fill))
-        painter.drawRoundedRect(rect, 8, 8)
+        painter.drawRoundedRect(rect, theme.PANEL_RADIUS, theme.PANEL_RADIUS)
 
         # Number in playing order.
-        mono = theme.mono_font(self.fonts, 8)
+        mono = theme.data_font(self.fonts)
         painter.setFont(mono)
-        painter.setPen(QColor(p.faint))
+        painter.setPen(QColor(p.muted))
         number = QRect(rect.left() + 14, rect.top(), 28, rect.height())
         painter.drawText(number, Qt.AlignmentFlag.AlignVCenter, f"{index.row() + 1:02d}")
 
@@ -260,7 +301,7 @@ class ClipCard(QStyledItemDelegate):
         pixmap = index.data(THUMB)
         painter.setPen(QPen(QColor(p.border), 1))
         painter.setBrush(QColor(p.surface_2))
-        painter.drawRoundedRect(box, 4, 4)
+        painter.drawRoundedRect(box, theme.MEDIA_RADIUS, theme.MEDIA_RADIUS)
         if isinstance(pixmap, QPixmap) and not pixmap.isNull():
             scaled = pixmap.scaled(
                 box.size(),
@@ -280,8 +321,11 @@ class ClipCard(QStyledItemDelegate):
         share = index.data(SHARE)
         status_width = 150 if self.compact else 190
         right = QRect(rect.right() - status_width - 16, rect.top(), status_width, rect.height())
-        painter.setFont(mono)
-        painter.setPen(QColor(p.accent if index.data(PROBLEM) else p.muted))
+        status_font = painter.font()
+        status_font.setFamily(self.fonts.sans)
+        status_font.setPointSizeF(10)
+        painter.setFont(status_font)
+        painter.setPen(QColor(p.error if index.data(PROBLEM) else p.muted))
         painter.drawText(right, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, status)
         if isinstance(share, float):
             below = 10 if self.compact else 13
@@ -293,12 +337,11 @@ class ClipCard(QStyledItemDelegate):
             painter.drawRect(QRect(track.left(), track.top(), round(120 * share), 2))
 
         # Name and details.
-        text_left = box.right() + 18
-        text = QRect(text_left, rect.top(), right.left() - text_left - 12, rect.height())
+        text = self._text_rect(option.rect)
         name_font = painter.font()
         name_font.setFamily(self.fonts.sans)
-        name_font.setPointSizeF(9.5 if self.compact else 10.5)
-        name_font.setLetterSpacing(name_font.letterSpacingType(), 0)
+        name_font.setPointSizeF(10.5 if self.compact else 12)
+        name_font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(name_font)
         painter.setPen(QColor(p.text))
         name = Path(str(index.data(PATH))).name
@@ -306,16 +349,53 @@ class ClipCard(QStyledItemDelegate):
         name = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, text.width())
         top = QRect(text.left(), text.top(), text.width(), text.height() // 2 - 2)
         painter.drawText(top, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft, name)
-        painter.setFont(mono)
-        painter.setPen(QColor(p.faint))
-        bottom = QRect(text.left(), text.center().y() + 4, text.width(), text.height() // 2)
-        details = str(index.data(DETAILS) or "READING…")
-        if self.compact:
-            details = details.split("   ")[0]  # just the length
-        elif index.data(SOURCE):
-            details = f"{details}   {str(index.data(SOURCE)).upper()}"
-        painter.drawText(bottom, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, details)
+        painter.setPen(QColor(p.muted))
+        bottom = self._details_rect(text)
+        line = Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
+        reason = index.data(REASON)
+        if reason:
+            painter.setFont(status_font)
+            why = painter.fontMetrics().elidedText(
+                str(reason), Qt.TextElideMode.ElideRight, bottom.width()
+            )
+            painter.drawText(bottom, line, why)
+        else:
+            painter.setFont(mono)
+            painter.drawText(bottom, line, self._details(index))
+            if index.data(SOURCE) and not self.compact:
+                if index.data(FOUND):  # it can be clicked
+                    painter.setPen(QColor(p.text))
+                painter.drawText(self.source_rect(option.rect, index), line, self._source(index))
         painter.restore()
+
+    def _text_rect(self, card: QRect) -> QRect:
+        """The name and details, between the thumbnail and the status."""
+        rect = card.adjusted(0, 3, -1, -4)
+        left = rect.left() + 14 + 27 + 4 + self.thumb.width() - 1 + 18
+        status = rect.right() - (150 if self.compact else 190) - 16
+        return QRect(left, rect.top(), status - left - 12, rect.height())
+
+    @staticmethod
+    def _details_rect(text: QRect) -> QRect:
+        return QRect(text.left(), text.center().y() + 4, text.width(), text.height() // 2)
+
+    def _details(self, index: QModelIndex | QPersistentModelIndex) -> str:
+        details = str(index.data(DETAILS) or "Reading…")
+        return details.split("   ")[0] if self.compact else details  # compact: just the length
+
+    @staticmethod
+    def _source(index: QModelIndex | QPersistentModelIndex) -> str:
+        return f"{index.data(SOURCE)} ▾" if index.data(FOUND) else str(index.data(SOURCE))
+
+    def source_rect(self, card: QRect, index: QModelIndex | QPersistentModelIndex) -> QRect:
+        """Where the kind of recording is written, after the details."""
+        if index.data(REASON) or not index.data(SOURCE):
+            return QRect()
+        metrics = QFontMetrics(theme.data_font(self.fonts))
+        bottom = self._details_rect(self._text_rect(card))
+        before = metrics.horizontalAdvance(f"{self._details(index)}   ")
+        width = metrics.horizontalAdvance(self._source(index)) + 2
+        return QRect(bottom.left() + before, bottom.top(), width, metrics.height())
 
 
 def check_icon(color: str | None) -> QIcon:
