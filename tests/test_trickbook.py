@@ -10,7 +10,8 @@ from fpvedit.combo import COMBO_VERSION, ComboRun, Trick, combo_of, trick_points
 from fpvedit.history import FlightHistory
 from fpvedit.learned import NOT_A_TRICK
 from fpvedit.scoring import SCORER_VERSION, FlightScore, Status
-from fpvedit.trickbook import BY_NAME, PICKS, base_name, sightings
+from fpvedit.trickbook import BY_NAME, ENTRIES, PICKS, base_name, sightings
+from fpvedit.trickreader.dictionary import TRICKS
 from fpvedit.tricks import COMBOS
 
 
@@ -22,6 +23,7 @@ from fpvedit.tricks import COMBOS
         ("half yaw spin", "yaw spin"),
         ("1 1/2 rolls", "roll"),
         ("rodeo flip", "rodeo flip"),
+        ("double flip Matty", "double flip Matty"),
         ("tic-toc", "tic-toc"),
     ],
 )
@@ -32,7 +34,9 @@ def test_the_size_is_not_part_of_the_trick(name: str, base: str) -> None:
 def test_every_name_the_app_gives_is_in_the_book() -> None:
     given = {"back flip", "front flip", "roll", "yaw spin", "corkscrew", *COMBOS.values()}
     given |= {"power loop", "tic-toc", "trippy spin", "tornado dive"}
-    assert given <= set(BY_NAME)
+    given |= {base_name(trick.name) for trick in TRICKS}  # the whole-flight reader's
+    given |= {"orbit", "figure 8", "perch"}
+    assert given <= {entry.name for entry in ENTRIES if entry.named}
     assert "close pass" not in BY_NAME
     assert NOT_A_TRICK in PICKS and len(set(PICKS)) == len(PICKS)
 

@@ -33,7 +33,7 @@ from fpvedit.app.myratings import MyRatings
 from fpvedit.app.preview import PreviewView, Segment
 from fpvedit.app.widgets import BusyBar
 from fpvedit.combo import ComboRun, Trick, title
-from fpvedit.learned import GENERAL, NOT_A_TRICK, RADIUS, LearnedNames, distance
+from fpvedit.learned import GENERAL, NOT_A_TRICK, LearnedNames
 from fpvedit.media import MediaInfo, Tools
 from fpvedit.trickbook import TRICKTIONARY
 
@@ -96,9 +96,9 @@ def teaching_order(items: Sequence[Item], learned: LearnedNames) -> list[Item]:
     groups: dict[tuple[bool, str], list[tuple[int, Item]]] = {}
     for item in items:
         trick = item[1]
-        shown = learned.name(trick.name, trick.turn)
+        shown = learned.name(trick.name, trick.turn, trick.quad_axes)
         turn = trick.turn or (0.0, 0.0, 0.0)
-        close = sum(1 for e in learned.examples if distance(e.turn, turn) <= RADIUS)
+        close = len(learned.close(turn, trick.quad_axes))
         groups.setdefault((trick.name not in GENERAL, shown), []).append((close, item))
     queues = [
         [item for _, item in sorted(group, key=lambda pair: pair[0])]
@@ -330,7 +330,9 @@ class LabelPage(QWidget):
         info, trick = self._current
         shown = self._shown(trick)
         try:
-            self._mine.note_name(info.path, trick.start, shown, answer, trick.turn)
+            self._mine.note_name(
+                info.path, trick.start, shown, answer, trick.turn, quad_axes=trick.quad_axes
+            )
         except OSError as exc:
             self._about.setText(f"COULD NOT SAVE YOUR ANSWER: {exc}")
             return
@@ -343,7 +345,7 @@ class LabelPage(QWidget):
         self._toast(f"SAVED: {title(said).upper()}   BACKSPACE UNDOES IT")
 
     def _shown(self, trick: Trick) -> str:
-        return self._mine.learned().name(trick.name, trick.turn)
+        return self._mine.learned().name(trick.name, trick.turn, trick.quad_axes)
 
     def _reorder(self) -> None:
         waiting = [i for i in self._items if i is not self._current]

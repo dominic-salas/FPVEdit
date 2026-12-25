@@ -28,27 +28,43 @@ ENTRIES = (
     Entry("back flip", "The horizon sweeps up through the picture and round again."),
     Entry("front flip", "The horizon sweeps down through the picture and round again."),
     Entry("roll", "The horizon turns around the middle of the picture."),
-    Entry("yaw spin", "The horizon stays level while the world slides sideways."),
-    Entry("corkscrew", "Several big barrel rolls in a row while flying forward."),
     Entry(
-        "rodeo flip", "A flip turning on pitch, roll and yaw at once: the horizon sweeps and tilts."
+        "yaw spin",
+        "The world slides sideways all the way round and the quad is never upside down.",
     ),
-    Entry("laser flip", "A flip and a roll at once: a fast rubix cube."),
-    Entry("hurricane flip", "Two rolls, the second with a yaw spin at the same time.", False),
+    Entry("barrel roll", "One wide roll around a line while flying forward."),
+    Entry("corkscrew", "Several barrel rolls in a row."),
+    Entry("wacky roll", "Nose up, a full roll, nose back down."),
+    Entry("tic-toc", "Rocks from side to side and moves across."),
+    Entry("flippy-floppy", "Quick half rolls back and forth."),
+    Entry("split-S", "Half a roll, then half a back flip down: it leaves lower, the other way."),
+    Entry("split-S reverse", "Half a roll, then pitches forward upright and carries on backwards."),
+    Entry("Immelmann", "Half a loop up, then half a roll to level."),
+    Entry("power loop", "One slow back flip up and over an object, throttle on."),
+    Entry("moonwalk", "A back flip that stays upside down a while, flying backwards."),
+    Entry("Matty flip", "Over an object, then pitching forward to reverse back through it."),
+    Entry("double flip Matty", "A front flip over an object, then a Matty flip back through it."),
+    Entry("roll Matty flip", "A roll over an object, then a Matty flip back through it."),
+    Entry("look back", "Half a front flip, a look back upside down, then the other half."),
+    Entry("juicy flick", "Half a flip over an object, then half a roll and half a yaw to face on."),
+    Entry("Vanny roll", "Half a yaw to face backwards, then a corkscrew in reverse."),
+    Entry("Rubix cube", "Half a flip, a full roll upside down, then the other half."),
+    Entry("laser flip", "A Rubix cube done fast, so the flip and the roll run together."),
+    Entry("sick flip", "Half a flip, then rolls upright and round again before finishing it."),
+    Entry("hurricane flip", "Two rolls, the second with a yaw spin at the same time."),
+    Entry("rodeo flip", "Half a flip up, a quarter yaw, a full roll, a quarter yaw, half a flip."),
     Entry("makita flip", "A yaw spin with the quad on its side: the horizon stands on end."),
-    Entry("inverted yaw spin", "A back flip and a yaw spin in one turn."),
-    Entry("power loop", "A slow full loop, two seconds or more, with no fast flip in it."),
-    Entry("tic-toc", "Quarter turns rocking back and forth, about one a second."),
+    Entry("inverted yaw spin", "Upside down, then spins on yaw there."),
+    Entry("knife edge front flip", "On its side through a gap, then a front flip."),
+    Entry("knife edge back flip", "On its side through a gap, then a back flip."),
+    Entry("tornado dive", "Rolls steadily while facing the ground and coming down."),
     Entry(
         "trippy spin",
         "A reverse orbit round a tree or pillar, top facing it, looking up: a steady spin.",
     ),
-    Entry("tornado dive", "The same slow spin about the lens, looking clearly down."),
-    Entry("split-S", "Half roll, then half back flip, coming back the way it went.", False),
-    Entry("Matty flip", "Over an object, then pitching forward to reverse back through it.", False),
-    Entry("juicy flick", "A flick over an object, then a half roll and a half yaw.", False),
     Entry("orbit", "Circles a pole or tree that stays in the middle."),
     Entry("figure 8", "An orbit one way, then straight into one the other way."),
+    Entry("perch", "Lands on top of something and takes off again."),
     Entry("dive", "Drops straight down a face.", False),
 )
 BY_NAME = {entry.name: entry for entry in ENTRIES}
@@ -154,7 +170,7 @@ _SIZE = re.compile(r"^(?:double |triple |\d+x |quarter |half |3/4 |\d+ \d/\d )")
 def base_name(name: str) -> str:
     """The trick without its size: "double back flip" and "1 1/2 rolls" -> the trick."""
     sized = _SIZE.match(name)
-    if sized is None:
+    if sized is None or name in BY_NAME:  # a "double flip Matty" is no "flip Matty" twice
         return name
     rest = name[sized.end() :]
     plural = re.match(r"^\d+ \d/\d ", sized.group(0)) is not None

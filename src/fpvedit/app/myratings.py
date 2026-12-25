@@ -131,10 +131,13 @@ class MyRatings:
         shown: str,
         answer: str,
         turn: tuple[float, float, float] | None = None,
+        *,
+        quad_axes: bool = False,
     ) -> None:
         """Remember the pilot's answer to "right name?" for the trick at ``time`` (seconds)
         of the recording at ``path``: "yes", "no" or the right name, with the ``turn`` it
-        was about (net degrees: pitch, yaw, roll) so the app can learn from it."""
+        was about (net degrees: pitch, yaw, roll; ``quad_axes``: how they were measured) so
+        the app can learn from it."""
         entry: dict[str, Any] = {
             "key": moment_key(path, time),
             "recording": str(path),
@@ -145,6 +148,8 @@ class MyRatings:
         }
         if turn is not None:
             entry["turn"] = [round(v, 1) for v in turn]
+            if quad_axes:
+                entry["quad_axes"] = True
         self._names[entry["key"]] = entry
         self._learned = None
         _append(self.names_file, [entry])

@@ -247,6 +247,9 @@ class Trick:
     clean: bool
     points: int  # the same for every trick of the same name
     turn: tuple[float, float, float] | None = None  # net degrees (pitch, yaw, roll) if a turn
+    # The turn is in true degrees about the quad's axes (the whole-flight reader's), not in
+    # what the picture showed about the camera's.
+    quad_axes: bool = False
 
 
 @dataclass(frozen=True)
@@ -620,7 +623,8 @@ def score_combos(
     tricks = []
     for start, end, shown, turns, clean, turned in found:
         name = specific_name(shown, turned)
-        tricks.append(Trick(start, end, name, turns, clean, trick_points(name), turned))
+        read = signals.track is not None and signals.track.start <= start < signals.track.stop
+        tricks.append(Trick(start, end, name, turns, clean, trick_points(name), turned, read))
     groups: list[list[Trick]] = []
     for trick in tricks:
         last = groups[-1][-1] if groups else None
@@ -651,7 +655,7 @@ def relabel(run: ComboRun, learned: LearnedNames) -> ComboRun:
     for combo in run.combos:
         tricks = []
         for trick in combo.tricks:
-            name = learned.name(trick.name, trick.turn)
+            name = learned.name(trick.name, trick.turn, trick.quad_axes)
             if name != NOT_A_TRICK:
                 tricks.append(replace(trick, name=name, points=trick_points(name)))
         if tricks:

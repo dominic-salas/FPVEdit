@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,26 @@ def test_one_answer_changes_nothing() -> None:
 def test_two_agreeing_answers_rename_close_turns() -> None:
     names = taught((ROLL, "barrel roll"), ((10.0, 40.0, 330.0), "barrel roll"))
     assert names.name("roll", (15.0, 55.0, 340.0)) == "barrel roll"
+
+
+def test_answers_teach_only_turns_measured_the_same_way() -> None:
+    # A back flip read 240 degrees by the picture's axes, and 360 by the whole-flight reader.
+    old = [
+        {"key": f"a|{i}", "turn": [250, 10, 20], "shown": "back flip", "answer": "split-S"}
+        for i in range(2)
+    ]
+    new = [{**entry, "key": f"b|{i}", "quad_axes": True} for i, entry in enumerate(old)]
+    flip = (355.0, 5.0, 10.0)
+    assert from_answers(old).name("back flip", flip) == "split-S"
+    assert from_answers(old).name("back flip", flip, quad_axes=True) == "back flip"
+    assert from_answers(new).name("back flip", flip, quad_axes=True) == "split-S"
+    run = _run()
+    whole = replace(run.combos[0].tricks[0], quad_axes=True)
+    run = replace(run, combos=(replace(run.combos[0], tricks=(whole,)),))
+    names = taught((ROLL, "double roll"), (ROLL, "double roll"))
+    assert relabel(run, names).combos[0].tricks[0].name == "roll"
+    back = run_from_json(run_to_json(run))
+    assert back is not None and back.combos[0].tricks == (whole,)
 
 
 def test_a_turn_far_from_every_answer_keeps_the_rules_name() -> None:

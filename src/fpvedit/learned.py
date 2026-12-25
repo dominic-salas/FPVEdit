@@ -12,6 +12,10 @@ A new turn takes a learned name when at least ``MIN_VOTES`` answered turns are c
 stays, so a few answers change little and one odd answer changes nothing. Left and right
 are the same trick: a turn is compared with its mirror image too. Turns the pilot calls
 "not a trick" teach the same way, and a turn that learns it leaves the combo score.
+
+Turns are measured in two ways that cannot be compared: by the picture's own axes, where a
+turn reads about two thirds of what it was, and by the whole-flight reader in true degrees
+about the quad's axes. An answer about the one teaches nothing about the other.
 """
 
 from __future__ import annotations
@@ -86,19 +90,26 @@ class Example:
     turn: Turn
     name: str
     shown: str = ""  # the rules' name for the turn when it was answered
+    quad_axes: bool = False  # true degrees about the quad's axes, not the picture's
 
 
 @dataclass(frozen=True)
 class LearnedNames:
     examples: tuple[Example, ...] = ()
 
-    def name(self, shown: str, turn: Sequence[float] | None) -> str:
-        """The learned name for ``turn`` if the pilot's answers agree on one, else
-        ``shown`` (the rules' name). A turn the rules could only call a plain "flip" is
-        named after the closest Tricktionary turn, so the app says which way it went."""
+    def close(self, turn: Sequence[float], quad_axes: bool = False) -> list[Example]:
+        """The answered turns close to ``turn`` that were measured the same way."""
+        same = (e for e in self.examples if e.quad_axes == quad_axes)
+        return [e for e in same if distance(e.turn, turn) <= RADIUS]
+
+    def name(self, shown: str, turn: Sequence[float] | None, quad_axes: bool = False) -> str:
+        """The learned name for ``turn`` (``quad_axes``: how it was measured) if the pilot's
+        answers agree on one, else ``shown`` (the rules' name). A turn the rules could only
+        call a plain "flip" is named after the closest Tricktionary turn, so the app says
+        which way it went."""
         if turn is None or len(turn) != 3:
             return shown
-        votes = Counter(e.name for e in self.examples if distance(e.turn, turn) <= RADIUS)
+        votes = Counter(e.name for e in self.close(turn, quad_axes))
         total = sum(votes.values())
         if total >= MIN_VOTES:
             best, count = votes.most_common(1)[0]
@@ -117,7 +128,8 @@ class LearnedNames:
                 continue
             others = LearnedNames(self.examples[:i] + self.examples[i + 1 :])
             total += 1
-            now += others.name(example.shown, example.turn) == example.name
+            told = others.name(example.shown, example.turn, example.quad_axes)
+            now += told == example.name
             before += example.shown == example.name
         return now, before, total
 
@@ -142,7 +154,8 @@ def from_answers(entries: Iterable[Mapping[str, Any]]) -> LearnedNames:
         if answer == "no" or not isinstance(name, str) or not name:
             continue
         turn3 = (float(turn[0]), float(turn[1]), float(turn[2]))
-        examples.append(Example(turn3, name, shown if isinstance(shown, str) else ""))
+        said = shown if isinstance(shown, str) else ""
+        examples.append(Example(turn3, name, said, entry.get("quad_axes") is True))
     return LearnedNames(tuple(examples))
 
 
