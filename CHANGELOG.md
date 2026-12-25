@@ -19,6 +19,8 @@
   tornado dive has to lose height to be called one.
 - **Fast turns are measured in full.** A snapped flip or roll used to read well short of what it
   turned. It is now measured a second time with the picture turned back by the first answer.
+  Slow turns read short too, as bare sky, the OSD and the props stay still; those points no
+  longer count.
   Recordings are measured again once after this update.
 - **A spin that comes back to the same view went all the way round.** The app compares the
   sharpest pictures just before and just after each fast turn. Where both show the same scene,

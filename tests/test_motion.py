@@ -84,3 +84,12 @@ def test_a_snapped_turn_is_measured_in_full(rates: tuple[float, float, float]) -
         np.array(rates), abs=0.02 * float(np.linalg.norm(rates)) + 3
     )
     assert motion[CONFIDENCE] > 0.5
+
+
+@pytest.mark.parametrize("rate", [110, 150, 250])
+def test_what_stays_still_does_not_shorten_a_slow_turn(rate: float) -> None:
+    before = _scenery(5)
+    after = _turned(before, np.array([0.0, rate, 0.0]), 60.0)
+    after[:, 90:150] = before[:, 90:150]  # a quarter of the picture hangs on the quad
+    motion = _estimator()(before, after)
+    assert motion[YAW] == pytest.approx(rate, abs=0.04 * rate)

@@ -66,7 +66,7 @@ CACHE_FORMAT = 3
 # cached measurements of other versions are then measured again. Other edits keep the
 # cache, so app updates don't re-analyse every clip. tests/test_cache_key.py pins the
 # measuring code, so editing it forces that decision.
-MEASUREMENT_VERSION = 4
+MEASUREMENT_VERSION = 5
 MEASUREMENT_MODULES = (
     *("analysis.py", "lens.py", "measure.py", "motion.py", "picture.py", "media.py"),
 )

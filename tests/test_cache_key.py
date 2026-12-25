@@ -23,7 +23,7 @@ from fpvedit.media import MediaInfo, Tools, VideoStream
 # called while measuring, so cached measurements are unchanged.
 # Version 2 also keeps how the middle of the picture moves, which shows an orbit.
 # Version 4 measures through each recording's own lens (`lens`).
-PINNED = {4: "a17f1aa5df372740f208b4ca0a1fb0b045fa70f3281a9768188f670ec192329e"}
+PINNED = {5: "14aa6f4fa9ffc66c56597bc65e1e802f506e23626e876b75da9beba4dac9a152"}
 
 
 def test_measuring_code_matches_its_measurement_version() -> None:

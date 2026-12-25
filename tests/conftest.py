@@ -68,12 +68,15 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
         return
     from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtWidgets import QApplication
+    from shiboken6 import isValid
 
     app = QApplication.instance()
     if not isinstance(app, QApplication):
         return
     for widget in app.topLevelWidgets():
-        widget.close()
-        widget.deleteLater()
+        if isValid(widget):  # closing one may have taken others with it
+            widget.close()
+        if isValid(widget):
+            widget.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()

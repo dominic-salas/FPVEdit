@@ -100,6 +100,7 @@ class MotionConfig:
     # A turn that moves the picture further than this (px at 240 wide) is measured again with
     # the second frame turned back by the first answer, or by the last pair's turn.
     guided_px: float = 3.0
+    guided_rounds: int = 1  # ... so many times over
     # The middle of the picture: this share of its width and of its height, and at least so
     # many textured points in it.
     middle: tuple[float, float] = (0.2, 0.34)
@@ -245,8 +246,9 @@ class MotionEstimator:
         """The turn most points agree on, measured again around the likely answers."""
         if before is not None and before.angle > self.guided:
             turn = _better(turn, self._turned_back(previous, current, points, before.rotation))
-        if turn is not None and turn.angle > self.guided:
-            turn = _better(turn, self._turned_back(previous, current, points, turn.rotation))
+        for _ in range(self.config.guided_rounds):
+            if turn is not None and turn.angle > self.guided:
+                turn = _better(turn, self._turned_back(previous, current, points, turn.rotation))
         return turn
 
     def _turned_back(
@@ -296,10 +298,19 @@ def _kabsch(a: FloatArray, b: FloatArray) -> FloatArray:
     return np.asarray(vt.T @ np.diag([1.0, 1.0, sign]) @ u.T, dtype=np.float64)
 
 
+# A fit is found among the points within this share of the threshold; its last rounds keep
+# those within so many middle distances from it, though never closer than the last share.
+CORE = 0.5
+FIT_ROUNDS = 5
+NEAR = 2.0
+NEAREST = 0.2
+
+
 def solve_rotation(
     a: FloatArray, b: FloatArray, threshold: float, iterations: int, rng: np.random.Generator
 ) -> tuple[FloatArray, int, float] | None:
-    """Robust rotation with b ~ R a: (R, inlier count, rms residual in radians)."""
+    """Robust rotation with b ~ R a: (R, how many points agree within ``threshold``, and
+    their rms distance in radians)."""
     count = len(a)
     scored = rng.choice(count, 150, replace=False) if count > 150 else np.arange(count)
     # Draw point pairs in batches of 20 (the order the fit has always used), then score
@@ -316,15 +327,22 @@ def solve_rotation(
         return None
     candidates = _triads(b[i], b[j]) @ np.transpose(_triads(a[i], a[j]), (0, 2, 1))
     offsets = candidates @ a[scored].T - b[scored].T[None]  # (candidate, axis, point)
-    hits = ((offsets * offsets).sum(axis=1) < threshold**2).sum(axis=1)
-    rotation = candidates[int(np.argmax(hits))]
-    for _ in range(3):
-        inliers = np.linalg.norm(a @ rotation.T - b, axis=1) < threshold
+    # The nearer a point, the more it counts: with a plain count of those within the threshold,
+    # a turn between the true one and none at all won slow turns, as it kept the points that
+    # stay still (bare sky, the edges of the OSD, the props) as well.
+    near = CORE * threshold
+    fits = np.maximum(0.0, 1.0 - (offsets * offsets).sum(axis=1) / near**2).sum(axis=1)
+    rotation = candidates[int(np.argmax(fits))]
+    for _ in range(FIT_ROUNDS):
+        off = np.linalg.norm(a @ rotation.T - b, axis=1)
+        inliers = off < near
         if inliers.sum() < 3:
             return None
         rotation = _kabsch(a[inliers], b[inliers])
-    residual = np.linalg.norm(a[inliers] @ rotation.T - b[inliers], axis=1)
-    return rotation, int(inliers.sum()), float(np.sqrt(np.mean(residual**2)))
+        near = float(np.clip(NEAR * np.median(off[inliers]), NEAREST * threshold, near))
+    off = np.linalg.norm(a @ rotation.T - b, axis=1)
+    inliers = off < threshold
+    return rotation, int(inliers.sum()), float(np.sqrt(np.mean(off[inliers] ** 2)))
 
 
 def _confidence(points: int, inliers: int, rms_px: float) -> float:
