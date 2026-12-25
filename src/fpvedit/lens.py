@@ -35,6 +35,9 @@ GrayFrame = NDArray[np.uint8]
 
 # What the flow reads of a clear turn once the lens is known.
 FLOW_READS = 0.93
+# ... and of a pitch, a yaw and a roll when it is not: against the gyro on four recordings
+# (2026-12-24), at any speed and wherever the picture was read at all.
+USUAL_READS = (0.85, 0.94, 0.92)
 VERSION = 1  # bump when the answers change (it is part of their cache's keys)
 CACHE_NAME = "lenses.json"
 WORKERS = 4

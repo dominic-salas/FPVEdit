@@ -623,10 +623,11 @@ def seen_clearly(
     found = {}
     for i, view in views.items():
         seen = through[i]
+        reads = lens.USUAL_READS
         if seen is not None:
             pitch, yaw, roll = (share * lens.FLOW_READS for share in seen.reads())
-            view = dataclasses.replace(view, reads=(pitch, yaw, roll))
-        found[i] = view
+            reads = pitch, yaw, roll
+        found[i] = dataclasses.replace(view, reads=reads)
     turns = {i: comeback.turns_to_check(strokes(view.track())) for i, view in found.items()}
     scenes = comeback.find_all(
         tools,
