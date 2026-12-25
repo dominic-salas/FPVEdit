@@ -89,6 +89,14 @@ class CircleConfig:
     slid_share: float = 0.5
     slid_held: float = 0.6
     slid_down: float = 0.15
+    # What stands in the middle may be too thin to hold the picture there: a pilot's orbit
+    # round a lamp post held 0.33 of it, one round a small tree 0.19. Going round nearly
+    # twice, it is an orbit if the lean says that the nose was on the middle (deg) and the
+    # picture that it did not fly the way it faced (deg). Of 34 other long circles none did
+    # both: the nearest went 549 deg round, half of it on something.
+    twice_deg: float = 600.0
+    twice_facing: tuple[float, float] = (75.0, 135.0)
+    twice_slid: float = 25.0
     most_look: float = 15.0  # deg above the horizon: looking up is a reverse orbit
     # A trippy spin: the camera looks up at least this far (deg) at every moment, and the
     # nose stands this far up on average, for this many degrees and seconds round. A pilot's
@@ -274,6 +282,15 @@ def _slides(circle: Circle, config: CircleConfig) -> bool:
     return least <= circle.slid <= most and not circle.held < config.slid_held
 
 
+def _twice_round(circle: Circle, config: CircleConfig) -> bool:
+    least, most = config.twice_facing
+    return (
+        abs(circle.degrees) >= config.twice_deg
+        and least <= circle.facing <= most
+        and config.twice_slid <= circle.slid <= config.slides[1]
+    )
+
+
 def _faced(circle: Circle, config: CircleConfig) -> bool:
     """Whether the nose was on the middle of the circle: seen in the picture, or from how
     the quad leaned."""
@@ -281,7 +298,7 @@ def _faced(circle: Circle, config: CircleConfig) -> bool:
     if math.isfinite(circle.held) or slid:
         long = circle.end - circle.start >= config.watched_long_s
         watched = circle.watched and (long or circle.held >= config.watched_held)
-        kept = slid or circle.held >= config.held or watched
+        kept = slid or circle.held >= config.held or watched or _twice_round(circle, config)
         return kept and circle.look <= config.most_look
     return circle.facing >= config.facing and circle.lean >= config.least_lean
 

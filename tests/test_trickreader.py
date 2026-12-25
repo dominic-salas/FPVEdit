@@ -643,6 +643,27 @@ def test_flying_sideways_all_the_way_round_is_an_orbit() -> None:
     assert flying(-0.2, 1.0) == []  # a banked turn
 
 
+def test_nearly_twice_round_a_thin_post_is_an_orbit() -> None:
+    # As 2026-10-09 at 2:57, round a lamp post: too thin to hold the picture's middle, but the
+    # quad leant towards it and was seen to fly 35 degrees off its nose all the way.
+    def named(bank: float, degrees: float, off: float) -> list[str]:
+        turn = _circling(40, bank, degrees, degrees / 80.0)
+        camera = body_from_camera(turn.rates, -turn.uptilt)
+        swung = 0.7 * np.stack([-camera[:, 1], camera[:, 0]], axis=1)
+        up = body_from_camera(turn.up[0], -turn.uptilt)
+        level = np.array([0.0, 0.0, 1.0]) - up[2] * up  # ahead, neither climbing nor falling
+        level /= np.linalg.norm(level)
+        aside = math.radians(off)
+        way = math.cos(aside) * level + math.sin(aside) * np.cross(up, level)
+        seen = turn.seeing(200.0, np.zeros(len(turn)), swung, np.tile(2.0 * way, (len(turn), 1)))
+        return [name for name, _, _ in orbits(seen)]
+
+    assert named(-5, 700, 35) == ["orbit"]
+    assert named(-5, 450, 35) == []  # once round and a bit: a carve
+    assert named(-5, 700, 10) == []  # it flew where its nose pointed
+    assert named(25, 700, 35) == []  # it leant into the turn
+
+
 def test_one_second_round_something_near_makes_a_quick_orbit() -> None:
     # As 2026-11-30 at 141.7 s: round in 2 s, only the middle second with the nose on it.
     turn = _circling(50, 5, 330, 2.0)
