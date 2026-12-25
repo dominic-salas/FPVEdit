@@ -157,10 +157,9 @@ def _matched(
     if len(kept) < config.few:
         return None
     height, width = size
-    # The lens's width is that of the whole picture, bars and all.
-    half = (width if lens is None else config.width) / 2
+    middle = [(width - 1) / 2, (height - 1) / 2]
     first, second = (
-        (lens or Lens()).rays((points.astype(np.float64) - [width / 2, height / 2]) / half)
+        (lens or Lens()).rays((points.astype(np.float64) - middle) / (width / 2))
         for points in (a[0][[i for i, _ in kept]], b[0][[j for _, j in kept]])
     )
     fit = solve_rotation(

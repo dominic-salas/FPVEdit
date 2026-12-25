@@ -120,9 +120,9 @@ def test_answers_are_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     path.write_bytes(b"x")
     asked = []
 
-    def pairs_of(tools: object, info: object, seconds: list[float]) -> list[Pair]:
+    def pairs_of(tools: object, info: object, seconds: list[float]) -> tuple[list[Pair], float]:
         asked.append(len(seconds))
-        return _turns(Lens(140), seed=5) if len(asked) == 1 else []
+        return _turns(Lens(140), seed=5) if len(asked) == 1 else [], 0.75
 
     class Info:
         def __init__(self, path: Path) -> None:
@@ -136,4 +136,12 @@ def test_answers_are_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     again = lenses.lenses(None, wanted, cache_dir=tmp_path)  # type: ignore[arg-type]
     assert first == again and first[0] is not None
     assert first[0].width == pytest.approx(140, abs=6)
+    assert first[0].tall == 0.75
     assert len(asked) == 1
+
+
+def test_black_bars_are_no_part_of_the_picture() -> None:
+    frame = np.zeros((270, 480), np.uint8)
+    frame[:, 60:420] = 90
+    assert lenses._lit([frame, frame]) == (slice(0, 270), slice(60, 420))
+    assert lenses._lit([np.zeros_like(frame)]) == (slice(0, 270), slice(0, 480))

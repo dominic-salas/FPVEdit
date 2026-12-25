@@ -624,8 +624,7 @@ def seen_clearly(
     for i, view in views.items():
         seen = through[i]
         if seen is not None:
-            tall = infos[i].video.height / max(1, infos[i].video.width)
-            pitch, yaw, roll = (share * lens.FLOW_READS for share in seen.reads(tall))
+            pitch, yaw, roll = (share * lens.FLOW_READS for share in seen.reads())
             view = dataclasses.replace(view, reads=(pitch, yaw, roll))
         found[i] = view
     turns = {i: comeback.turns_to_check(strokes(view.track())) for i, view in found.items()}

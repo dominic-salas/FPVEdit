@@ -17,7 +17,7 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import astuple, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +75,7 @@ class Lens:
     width: float = MotionConfig().hfov_deg  # deg from the left edge to the right one
     bend: float = 0.0  # more than 0: the edges take in more than their share
     stretch: float = 1.0  # a round thing is drawn this many times as wide as high
+    tall: float = 9 / 16  # the picture's height over its width, black bars left out
 
     def angle(self, reach: FloatArray) -> FloatArray:
         """Radians from the axis at ``reach`` half widths from the centre."""
@@ -102,11 +103,11 @@ class Lens:
         round_ones = rays[:, :2] * (reach / flat)[:, None]
         return np.asarray(round_ones / [1.0, self.stretch], dtype=np.float64)
 
-    def reads(self, tall: float = 9 / 16) -> tuple[float, float, float]:
-        """The share of a pitch, a yaw and a roll that comes out when this lens's picture,
-        ``tall`` times as high as wide, is measured as if through the usual one."""
+    def reads(self) -> tuple[float, float, float]:
+        """The share of a pitch, a yaw and a roll that comes out when this lens's picture is
+        measured as if through the usual one."""
         across, down = np.meshgrid(np.linspace(-0.95, 0.95, 25), np.linspace(-0.95, 0.95, 15))
-        points = np.column_stack([across.ravel(), down.ravel() * tall])
+        points = np.column_stack([across.ravel(), down.ravel() * self.tall])
         usual = Lens()
         shares = []
         for axis in range(3):
@@ -152,10 +153,10 @@ def misfit(pairs: Sequence[Pair], lens: Lens, near: float) -> float:
     return total / max(1, len(pairs))
 
 
-def _widest(pairs: Sequence[Pair], config: LensConfig, near: float) -> float | None:
+def _widest(pairs: Sequence[Pair], tall: float, config: LensConfig, near: float) -> float | None:
     """The best width of a plain lens; None when it is at an end of the widths tried."""
     widths = np.arange(*config.widths)
-    costs = [misfit(pairs, Lens(float(width)), near) for width in widths]
+    costs = [misfit(pairs, Lens(float(width), tall=tall), near) for width in widths]
     k = int(np.argmin(costs))
     if k in (0, len(widths) - 1):
         return None
@@ -184,19 +185,23 @@ def _refined(pairs: Sequence[Pair], lens: Lens, config: LensConfig, near: float)
     return lens
 
 
-def fit(pairs: Sequence[Pair], config: LensConfig | None = None) -> Lens | None:
-    """The lens ``pairs`` were seen through; None when they do not tell."""
+def fit(
+    pairs: Sequence[Pair], tall: float = Lens.tall, config: LensConfig | None = None
+) -> Lens | None:
+    """The lens ``pairs`` were seen through, in pictures ``tall`` times as high as wide;
+    None when they do not tell."""
     config = config or LensConfig()
     if len(pairs) < config.fewest:
         return None
     near = config.near_px / (config.width / 2)
-    width = _widest(pairs, config, near)
+    width = _widest(pairs, tall, config, near)
     if width is None:
         return None
-    halves = [_refined(pairs[k::2], Lens(width), config, near).reads() for k in range(2)]
+    plain = Lens(width, tall=tall)
+    halves = [_refined(pairs[k::2], plain, config, near).reads() for k in range(2)]
     if max(abs(a - b) for a, b in zip(*halves, strict=True)) > config.agree:
         return None
-    lens = _refined(pairs, Lens(width), config, near)
+    lens = _refined(pairs, plain, config, near)
     return lens if misfit(pairs, lens, near) <= config.most_misfit else None
 
 
@@ -277,17 +282,33 @@ def _grab(tools: Tools, info: MediaInfo, second: float, config: LensConfig) -> l
     ]
 
 
+def _lit(frames: Sequence[GrayFrame]) -> tuple[slice, slice]:
+    """The rows and columns that show a picture in any of the ``frames``, not black bars."""
+    brightest = np.max(np.stack(frames), axis=0)
+    sides = []
+    for level in (brightest.mean(axis=1), brightest.mean(axis=0)):
+        lit = np.flatnonzero(level > 12)
+        whole = len(lit) < len(level) // 3  # too dark to tell
+        sides.append(slice(0, len(level)) if whole else slice(int(lit[0]), int(lit[-1]) + 1))
+    return sides[0], sides[1]
+
+
 def pairs_of(
     tools: Tools, info: MediaInfo, seconds: Sequence[float], config: LensConfig | None = None
-) -> list[Pair]:
+) -> tuple[list[Pair], float]:
+    """The details followed at each of the ``seconds``, and the picture's height over its
+    width, the black bars beside it left out."""
     config = config or LensConfig()
-
-    def one(second: float) -> Pair | None:
-        frames = _grab(tools, info, second, config)
-        return follow(frames[0], frames[1], config) if len(frames) == 2 else None
-
     with ThreadPoolExecutor(WORKERS) as pool:
-        return [pair for pair in pool.map(one, seconds) if pair is not None]
+        grabbed = list(pool.map(lambda second: _grab(tools, info, second, config), seconds))
+    grabbed = [frames for frames in grabbed if len(frames) == 2]
+    if not grabbed:
+        return [], Lens.tall
+    rows, columns = _lit([frame for frames in grabbed for frame in frames])
+    cut = [[np.ascontiguousarray(one[rows, columns]) for one in frames] for frames in grabbed]
+    pairs = [follow(before, after, config) for before, after in cut]
+    tall = (rows.stop - rows.start) / (columns.stop - columns.start)
+    return [pair for pair in pairs if pair is not None], tall
 
 
 Wanted = tuple[MediaInfo, FloatArray, FloatArray, float]  # its turning, confidence, and fps
@@ -310,9 +331,9 @@ def lenses(
         if key not in cache:
             if progress is not None:
                 progress("Working out how wide the cameras see", done / len(wanted))
-            lens = fit(pairs_of(tools, info, moments(rotation, confidence, fps)))
-            cache[key] = [lens.width, lens.bend, lens.stretch] if lens is not None else None
+            lens = fit(*pairs_of(tools, info, moments(rotation, confidence, fps)))
+            cache[key] = list(astuple(lens)) if lens is not None else None
             save_cache(path, cache)
         row = cache[key]
-        found.append(Lens(*row) if isinstance(row, list) and len(row) == 3 else None)
+        found.append(Lens(*row) if isinstance(row, list) and len(row) == 4 else None)
     return found
