@@ -227,7 +227,9 @@ class ComboConfig:
     min_turns: float = 0.5  # smaller turns are not tricks
     clean_dip: float = 0.5  # a turn whose rate falls below this share of its peak ...
     clean_rise: float = 0.8  # ... and rises again above this share is not clean
-    bail_after_s: float = 2.5  # a crash this soon after a combo's last trick bails it
+    # A crash this soon after a combo's last trick bails it. A dive its pilot called failed hit
+    # the ground 2.9 s after its half roll.
+    bail_after_s: float = 3.0
     # One trick, not two: a turn that pauses and goes on the same way within `join_gap_s`,
     # or a part turn (under `part_turns`) that is finished within `finish_gap_s`.
     join_gap_s: float = 0.35
