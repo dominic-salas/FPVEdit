@@ -18,7 +18,7 @@ import zipfile
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import closing
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, astuple, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ from numpy.typing import NDArray
 from fpvedit import __version__
 from fpvedit.flight import FlightConfig, FlightState, detect_flight
 from fpvedit.highlights import Selection, SelectionConfig, select_highlights
+from fpvedit.lens import lens_of
 from fpvedit.measure import (
     DecodeReport,
     GrayFrame,
@@ -39,7 +40,7 @@ from fpvedit.measure import (
     plan_layout,
 )
 from fpvedit.media import MediaInfo, Tools, output_rate
-from fpvedit.motion import SPEED
+from fpvedit.motion import SPEED, Lens
 from fpvedit.picture import (
     Area,
     PictureConfig,
@@ -65,8 +66,11 @@ CACHE_FORMAT = 3
 # cached measurements of other versions are then measured again. Other edits keep the
 # cache, so app updates don't re-analyse every clip. tests/test_cache_key.py pins the
 # measuring code, so editing it forces that decision.
-MEASUREMENT_VERSION = 3
-MEASUREMENT_MODULES = ("analysis.py", "measure.py", "motion.py", "picture.py", "media.py")
+MEASUREMENT_VERSION = 4
+MEASUREMENT_MODULES = (
+    *("analysis.py", "lens.py", "measure.py", "motion.py", "picture.py", "media.py"),
+)
+LENS_SHARE = 0.1  # of the measuring time, for the progress shown
 # Per-frame signals in the analysis JSON are summarised to this rate to keep it readable.
 DOCUMENT_RATE = 10
 _ARRAYS = ("brightness", "contrast", "noise", "change", "motion", "layout", "text", "thumbnails")
@@ -186,11 +190,23 @@ def _measure(
     layout = plan_layout(samples, sample_area, size, config.measure, config.picture)
     fps = float(output_rate(info))
     report = DecodeReport()
+    # First how the lens draws, a small part of the work, then every frame through it.
+    first, rest = (lambda _: None), progress
+    if progress is not None:
+        told = progress
+
+        def first(share: float) -> None:
+            told(LENS_SHARE * share)
+
+        def rest(share: float) -> None:
+            told(LENS_SHARE + (1.0 - LENS_SHARE) * share)
+
+    lens = lens_of(tools, info, area, progress=first)
     with closing(decode_frames(tools, info, area, size, fps, report)) as decoded:
         frames: Iterator[GrayFrame] = decoded
-        if progress is not None:
-            frames = _reporting(decoded, round(fps * (info.duration or 0.0)), progress)
-        measurements = measure_frames(frames, fps, layout, config.measure)
+        if rest is not None:
+            frames = _reporting(decoded, round(fps * (info.duration or 0.0)), rest)
+        measurements = measure_frames(frames, fps, layout, config.measure, lens)
     overlay_fraction = float(layout.overlay.mean()) if layout.overlay is not None else 0.0
     return area, overlay_fraction, measurements, tuple(report.warnings)
 
@@ -238,7 +254,10 @@ def _read_cache(path: Path) -> tuple[Area, float, Measurements, tuple[str, ...]]
             meta: dict[str, Any] = json.loads(str(data["meta"]))
             arrays = {name: data[name] for name in _ARRAYS}
         measurements = Measurements(
-            fps=float(meta["fps"]), thumbnail_every=int(meta["thumbnail_every"]), **arrays
+            fps=float(meta["fps"]),
+            thumbnail_every=int(meta["thumbnail_every"]),
+            lens=Lens(*(float(v) for v in meta["lens"])) if meta["lens"] else None,
+            **arrays,
         )
         return (
             Area(*(int(v) for v in meta["area"])),
@@ -264,6 +283,7 @@ def _write_cache(
         "area": [area.x, area.y, area.width, area.height],
         "overlay_fraction": overlay_fraction,
         "warnings": list(warnings),
+        "lens": None if measurements.lens is None else list(astuple(measurements.lens)),
     }
     arrays = {name: getattr(measurements, name) for name in _ARRAYS}
     # A name of its own: another process may be writing the same measurements right now.

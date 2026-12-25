@@ -3,18 +3,19 @@
 FPV tricks are fast camera rotations (flips peak near 900 deg/s and last 0.1-0.4 s), so
 they are only visible when every frame is analysed. Dense optical flow (DIS) is sampled
 on a grid of textured points outside the OSD, the points are turned into viewing rays
-through an equidistant fisheye model, and a robust rotation-only fit (2-point RANSAC,
-then Kabsch) gives the camera's pitch, yaw and roll rates. A snapped flip moves the
-picture further between two frames than the flow can follow, so a big turn is measured
-again with the second frame first turned back by a guess, which leaves little to find.
+through the recording's own lens (`lens`, told from its footage), and a robust
+rotation-only fit (2-point RANSAC, then Kabsch) gives the camera's pitch, yaw and roll
+rates. A snapped flip moves the picture further between two frames than the flow can
+follow, so a big turn is measured again with the second frame first turned back by a
+guess, which leaves little to find.
 
 An affine fit of the same points gives the expansion rate (divergence): positive while the
 camera closes in on something, which is what gap and obstacle passes look like. How the
 middle of the picture moves is kept apart: in an orbit the thing circled stays there while
 the rest swings past.
 
-The lens field of view is unknown for most DVR footage; 120 degrees fits the analog
-flights tested. Degree values scale with it, so later stages compare rates within a
+Where the footage does not tell the lens, a fisheye of 120 degrees is taken, which fits the
+analog flights tested. Degree values scale with it, so later stages compare rates within a
 flight or use generous thresholds rather than exact angles.
 """
 
@@ -35,9 +36,62 @@ PITCH, YAW, ROLL, CONFIDENCE, SPEED, DIVERGENCE, MIDDLE_X, MIDDLE_Y = range(8)
 FIELDS = 8
 
 
+# The share of a true pitch, yaw and roll that is measured, against the gyro on four
+# recordings (2026-12-24), at any speed: through the usual lens, whatever the real one ...
+USUAL_READS = (0.85, 0.94, 0.92)
+READS = (0.93, 0.93, 0.93)  # ... and through the recording's own
+
+
+@dataclass(frozen=True)
+class Lens:
+    """How a camera's picture maps to directions. ``curve`` is 0 for an equidistant fisheye
+    (the distance from the centre is proportional to the angle), towards 1 for a picture that
+    keeps straight lines straight, as many action cameras' "linear" one."""
+
+    width: float = 120.0  # deg from the left edge to the right one
+    curve: float = 0.0
+    stretch: float = 1.0  # a round thing is drawn this many times as wide as high
+
+    def angle(self, reach: FloatArray) -> FloatArray:
+        """Radians from the axis at ``reach`` half widths from the centre."""
+        half = np.radians(self.width / 2)
+        if abs(self.curve) < 1e-3:
+            return np.asarray(half * reach, dtype=np.float64)
+        bent = abs(self.curve)
+        if self.curve > 0:
+            return np.asarray(np.arctan(reach * np.tan(bent * half)) / bent, dtype=np.float64)
+        inner = np.clip(reach * np.sin(bent * half), -1.0, 1.0)
+        return np.asarray(np.arcsin(inner) / bent, dtype=np.float64)
+
+    def reach(self, angle: FloatArray) -> FloatArray:
+        half = np.radians(self.width / 2)
+        if abs(self.curve) < 1e-3:
+            return np.asarray(angle / half, dtype=np.float64)
+        bent = abs(self.curve)
+        most = 0.499 * np.pi  # past this the picture has no place for it
+        turned = np.minimum(bent * angle, most)
+        if self.curve > 0:
+            return np.asarray(np.tan(turned) / np.tan(bent * half), dtype=np.float64)
+        return np.asarray(np.sin(turned) / np.sin(bent * half), dtype=np.float64)
+
+    def rays(self, points: FloatArray) -> FloatArray:
+        """Unit rays for points given in half widths right of and below the centre."""
+        flat = points * [1.0, self.stretch]
+        reach = np.hypot(flat[:, 0], flat[:, 1])
+        angle = self.angle(reach)
+        middle = self.angle(np.array([1e-6]))[0] / 1e-6
+        scale = np.where(reach > 1e-9, np.sin(angle) / np.maximum(reach, 1e-9), middle)
+        return np.column_stack([flat * scale[:, None], np.cos(angle)])
+
+    def points(self, rays: FloatArray) -> FloatArray:
+        flat = np.maximum(np.hypot(rays[:, 0], rays[:, 1]), 1e-9)
+        reach = self.reach(np.arctan2(flat, rays[:, 2]))
+        drawn = rays[:, :2] * (reach / flat)[:, None]
+        return np.asarray(drawn / [1.0, self.stretch], dtype=np.float64)
+
+
 @dataclass(frozen=True)
 class MotionConfig:
-    hfov_deg: float = 120.0  # horizontal field of view of an equidistant fisheye lens
     grid_step: int = 8  # flow sample spacing at 240 px wide (scales with width)
     texture: float = 12.0  # mean |gradient| a cell needs before its flow is trusted
     inlier_px: float = 2.5  # rotation-fit inlier threshold at 240 px wide
@@ -52,25 +106,20 @@ class MotionConfig:
     middle_points: int = 4
 
 
-class FisheyeCamera:
-    """Equidistant fisheye: pixel distance from the centre is proportional to the angle."""
+class Camera:
+    """A `Lens` in pixels of a picture of one size."""
 
-    def __init__(self, width: int, height: int, hfov_deg: float) -> None:
-        self.focal = (width / 2) / (np.radians(hfov_deg) / 2)
-        self.cx, self.cy = (width - 1) / 2, (height - 1) / 2
+    def __init__(self, width: int, height: int, lens: Lens) -> None:
+        self.lens = lens
+        self.focal = (width / 2) / (np.radians(lens.width) / 2)  # px per radian, on average
+        self.half = width / 2
+        self.middle = np.array([(width - 1) / 2, (height - 1) / 2])
 
     def pixels(self, rays: FloatArray) -> NDArray[np.float32]:
-        flat = np.hypot(rays[:, 0], rays[:, 1])
-        scale = np.arctan2(flat, rays[:, 2]) / np.maximum(flat, 1e-9) * self.focal
-        x, y = rays[:, 0] * scale + self.cx, rays[:, 1] * scale + self.cy
-        return np.stack([x, y], axis=1).astype(np.float32)
+        return np.asarray(self.lens.points(rays) * self.half + self.middle, dtype=np.float32)
 
     def rays(self, points: NDArray[np.float32]) -> FloatArray:
-        x = (points[:, 0] - self.cx) / self.focal
-        y = (points[:, 1] - self.cy) / self.focal
-        angle = np.hypot(x, y)
-        scale = np.where(angle > 1e-9, np.sin(angle) / np.maximum(angle, 1e-9), 1.0)
-        return np.stack([x * scale, y * scale, np.cos(angle)], axis=1)
+        return self.lens.rays((points - self.middle) / self.half)
 
 
 @dataclass(frozen=True)
@@ -94,12 +143,18 @@ class MotionEstimator:
     """
 
     def __init__(
-        self, width: int, height: int, usable: Mask, fps: float, config: MotionConfig
+        self,
+        width: int,
+        height: int,
+        usable: Mask,
+        fps: float,
+        config: MotionConfig,
+        lens: Lens | None = None,
     ) -> None:
         self.config = config
         self.width, self.height = width, height
         self.fps = fps
-        self.camera = FisheyeCamera(width, height, config.hfov_deg)
+        self.camera = Camera(width, height, lens or Lens())
         self.scale = width / 240.0
         self.step = max(4, round(config.grid_step * self.scale))
         self.flow = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST)

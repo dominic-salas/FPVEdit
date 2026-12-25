@@ -332,6 +332,7 @@ def cut_map(
         brightness=np.nan_to_num(measurements.brightness),
         crashes=tuple(c.start for c in selection.cuts if c.reason is CutReason.CRASH),
         throttle=throttle,
+        lens=measurements.lens,
     )
     return CutMap(usable, calm, turning, signals)
 

@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from fpvedit import __version__, attitude, comeback, gyro, lens, osd
+from fpvedit import __version__, attitude, comeback, gyro, osd
 from fpvedit.analysis import Analysis, AnalysisConfig, analysis_document, analyze, cache_path
 from fpvedit.combo import Combo, ComboRun, score_combos
 from fpvedit.errors import (
@@ -63,6 +63,7 @@ from fpvedit.montage import (
     find_moments,
     pick_shots,
 )
+from fpvedit.motion import READS, USUAL_READS
 from fpvedit.overlay import (
     VERTICAL,
     OverlayConfig,
@@ -600,45 +601,8 @@ def picture_view(
         throttle=throttle,
         climb=climbing(signals.altitude, count, cuts.fps),
         uptilt=found.uptilt,
+        reads=USUAL_READS if signals.lens is None else READS,
     )
-
-
-def seen_clearly(
-    tools: Tools,
-    views: Mapping[int, View],
-    infos: Mapping[int, MediaInfo],
-    *,
-    cache_dir: Path | None = None,
-    progress: Progress | None = None,
-) -> dict[int, View]:
-    """``views`` with what each camera's lens makes of its turning (`lens`), and with the
-    scenes found again after the fast turns (`comeback`)."""
-    known = lens.lenses(
-        tools,
-        [(infos[i], view.rotation, view.confidence, view.fps) for i, view in views.items()],
-        cache_dir=cache_dir,
-        progress=progress,
-    )
-    through = dict(zip(views, known, strict=True))
-    found = {}
-    for i, view in views.items():
-        seen = through[i]
-        reads = lens.USUAL_READS
-        if seen is not None:
-            pitch, yaw, roll = (share * lens.FLOW_READS for share in seen.reads())
-            reads = pitch, yaw, roll
-        found[i] = dataclasses.replace(view, reads=reads)
-    turns = {i: comeback.turns_to_check(strokes(view.track())) for i, view in found.items()}
-    scenes = comeback.find_all(
-        tools,
-        [(infos[i], turns[i], through[i]) for i in found],
-        cache_dir=cache_dir,
-        progress=progress,
-    )
-    return {
-        i: dataclasses.replace(view, scenes=same)
-        for (i, view), same in zip(found.items(), scenes, strict=True)
-    }
 
 
 def climbing(altitude: osd.Reading | None, count: int, fps: float) -> NDArray[np.float64] | None:
@@ -1033,7 +997,17 @@ def measure_turns(
             views[clip.index] = picture_view(cuts, {**gravity, **plain, **between}, turned, found)
         measured[clip.index] = dataclasses.replace(cuts, signals=signals)
     infos = {clip.index: clip.info for clip, _ in clips}
-    views = seen_clearly(tools, views, infos, cache_dir=cache_dir, progress=progress)
+    turns = {i: comeback.turns_to_check(strokes(view.track())) for i, view in views.items()}
+    scenes = comeback.find_all(
+        tools,
+        [(infos[i], turns[i], measured[i].signals.lens) for i in views],
+        cache_dir=cache_dir,
+        progress=progress,
+    )
+    views = {
+        i: dataclasses.replace(view, scenes=same)
+        for (i, view), same in zip(views.items(), scenes, strict=True)
+    }
     for index, track in picture_tracks(views, measured, plan.pairs).items():
         signals = dataclasses.replace(measured[index].signals, track=track)
         measured[index] = dataclasses.replace(measured[index], signals=signals)

@@ -27,6 +27,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from fpvedit.attitude import Attitude
+from fpvedit.motion import Lens
 from fpvedit.osd import Reading, Throttle
 from fpvedit.trickreader.track import Track
 
@@ -126,6 +127,7 @@ class ClipSignals:
     attitude: Attitude | None = None  # turns measured with gravity (`attitude.py`)
     # (frames, 2) deg/s: how the middle of the picture moves right and down, where it shows
     middle: FloatArray | None = None
+    lens: Lens | None = None  # what the rotation was measured through, if known
     track: Track | None = None  # the quad's attitude through the clip (`trickreader.track`)
 
 

@@ -32,7 +32,7 @@ from numpy.typing import NDArray
 
 from fpvedit.errors import MediaToolError, ToolNotFoundError
 from fpvedit.media import NO_WINDOW, MediaInfo, Tools, run_tool
-from fpvedit.motion import FIELDS, MotionConfig, MotionEstimator
+from fpvedit.motion import FIELDS, Lens, MotionConfig, MotionEstimator
 from fpvedit.picture import Area, PictureConfig, decoded_size, detect_overlay, fit_frames
 
 FloatArray = NDArray[np.float64]
@@ -79,6 +79,7 @@ class Measurements:
     text: NDArray[np.float32]  # (frames, bands): glyph pixels outside the layout, share
     thumbnails: NDArray[np.uint8]  # (frames // thumbnail_every, h, w)
     thumbnail_every: int
+    lens: Lens | None = None  # what the motion was measured through; None: not known, the usual
 
     def __len__(self) -> int:
         return len(self.brightness)
@@ -226,10 +227,14 @@ def _glyph_pixels(frame: GrayFrame, config: MeasureConfig) -> Mask:
 
 
 def measure_frames(
-    frames: Iterator[GrayFrame], fps: float, layout: Layout, config: MeasureConfig
+    frames: Iterator[GrayFrame],
+    fps: float,
+    layout: Layout,
+    config: MeasureConfig,
+    lens: Lens | None = None,
 ) -> Measurements:
     flow_size = _flow_size(layout.size, config)
-    estimator = MotionEstimator(flow_size[0], flow_size[1], layout.usable, fps, config.motion)
+    estimator = MotionEstimator(*flow_size, layout.usable, fps, config.motion, lens)
     clean = ~layout.overlay if layout.overlay is not None else None
     clean_small = layout.usable
     glyph_count = float(layout.glyphs.sum()) if layout.glyphs is not None else 0.0
@@ -289,6 +294,7 @@ def measure_frames(
             -1, config.thumbnail[1], config.thumbnail[0]
         ),
         thumbnail_every=config.thumbnail_every,
+        lens=lens,
     )
 
 

@@ -28,9 +28,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from fpvedit.attitude import load_cache, save_cache
-from fpvedit.lens import Lens
 from fpvedit.media import NO_WINDOW, MediaInfo, Tools
-from fpvedit.motion import solve_rotation
+from fpvedit.motion import Lens, solve_rotation
 from fpvedit.osd import glyph_pixels
 from fpvedit.seeking import file_seconds
 from fpvedit.trickreader.strokes import Stroke
@@ -223,7 +222,7 @@ def find(
 
 def _key(info: MediaInfo, turn: Turn, lens: Lens | None) -> str:
     stat = info.path.stat()
-    seen = "" if lens is None else f"|{lens.width:.1f}|{lens.bend:.3f}|{lens.stretch:.3f}"
+    seen = "" if lens is None else f"|{lens.width:.1f}|{lens.curve:.3f}|{lens.stretch:.3f}"
     span = f"{turn.start:.2f}|{turn.end:.2f}"
     return f"{info.path}|{stat.st_size}|{stat.st_mtime_ns}|{span}{seen}|v{VERSION}"
 

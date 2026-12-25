@@ -13,7 +13,7 @@ import pytest
 from numpy.typing import NDArray
 
 from fpvedit import comeback
-from fpvedit.motion import FisheyeCamera
+from fpvedit.motion import Camera, Lens
 from fpvedit.trickreader.strokes import Stroke
 from fpvedit.trickreader.track import (
     SameScene,
@@ -43,7 +43,7 @@ def _picture(world: Picture, vector: Vector, logo: bool = False) -> Picture:
     ys, xs = np.mgrid[0:height, 0:width]
     points = np.stack([xs.ravel(), ys.ravel()], axis=1).astype(np.float32)
     turned, _ = cv2.Rodrigues(np.radians(np.array(vector, dtype=np.float64)))
-    rays = FisheyeCamera(width, height, 120.0).rays(points) @ turned.T
+    rays = Camera(width, height, Lens()).rays(points) @ turned.T
     across = (np.degrees(np.arctan2(rays[:, 0], rays[:, 2])) + 180.0) * 4.0
     down = (np.degrees(np.arcsin(np.clip(rays[:, 1], -1, 1))) + 90.0) * 4.0
     picture = cv2.remap(

@@ -44,7 +44,7 @@ from fpvedit.picture import Area
 FloatArray = NDArray[np.float64]
 Strip = NDArray[np.float32]
 
-VERSION = 6  # bump when the readings change (it names their cache)
+VERSION = 7  # bump when the readings change (it names their cache)
 FPS = 12.0  # throttle samples per second
 WIDTH, HEIGHT = 960, 720  # a 4:3 picture is read at this size (analog OSD: 32 px a character)
 SAMPLES = 150  # frames sampled to find the OSD elements
@@ -499,6 +499,14 @@ def line_of(frame: NDArray[np.uint8], box: Box, m: Metrics) -> NDArray[np.uint8]
     return np.asarray(strokes(out) * 255, np.uint8)
 
 
+def _told_apart(core: NDArray[np.float32]) -> NDArray[np.float32]:
+    """The rows of the digits' pictures that differ from digit to digit. The rest is empty
+    or belongs to the lines above and below, which are others at another element."""
+    differ = core.std(axis=0).sum(axis=1)
+    rows = np.flatnonzero(differ >= 0.35 * differ.max())
+    return core[:, max(0, int(rows[0]) - 1) : int(rows[-1]) + 2]
+
+
 BLANK, OTHER = -1, -2  # what a character is when it is not a digit
 
 
@@ -507,6 +515,7 @@ def _line_digits(
 ) -> NDArray[np.int64]:
     """What each character of every line is, on the grid that shows the most digits."""
     core = digits.images[:, m.slack : digits.images.shape[1] - m.slack, m.trim : m.cell - m.trim]
+    core = _told_apart(core)
     high, wide = core.shape[1:]
     fits = np.empty(
         (len(lines), 10, lines.shape[1] - high + 1, lines.shape[2] - wide + 1), np.float32
