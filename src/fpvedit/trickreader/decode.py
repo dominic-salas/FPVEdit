@@ -118,8 +118,8 @@ class DecodeConfig:
     same_heading: float = 120.0  # deg: a trick that flies out the way it came is under this
     back_heading: float = 80.0  # ... and one that turns back over this
     # Cosine from level a trick that starts level has at least. Half rolls into a split-S
-    # started at 0.7-0.8; a pilot called the same out of a carve, at 0.4-0.5, no trick.
-    level_start: float = 0.6
+    # started at 0.55-0.8; a pilot called the same out of a carve, at 0.4-0.5, no trick.
+    level_start: float = 0.53
     level_end: float = 0.6  # ... and one that ends level
     # A flip snapped from upright (over the first) right over (to the second) may stop this
     # many degrees short, leaning into the next turn: a pilot's back flip read 278.
