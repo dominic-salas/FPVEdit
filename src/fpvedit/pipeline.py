@@ -1132,8 +1132,9 @@ def measure_turns(
     )
 
 
-# Each analysis runs one FFmpeg decode (multi-threaded) and one Python process; a quarter
-# of the logical CPUs keeps the decoders fed without oversubscribing.
+# Each analysis runs one FFmpeg decode (multi-threaded), one Python process and that one's
+# helpers (`stretches.HELPERS`); a quarter of the logical CPUs keeps them all fed without
+# oversubscribing.
 CPUS_PER_ANALYSIS = 4
 
 

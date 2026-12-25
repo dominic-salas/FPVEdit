@@ -22,8 +22,10 @@ from fpvedit.media import MediaInfo, Tools, VideoStream
 # And again when picture.py gained osd_items for the trick overlay's placement: it is not
 # called while measuring, so cached measurements are unchanged.
 # Version 2 also keeps how the middle of the picture moves, which shows an orbit.
+# Version 10 kept its number when the motion was measured in stretches, by several processes:
+# answers differ no more than with another seed for the random samples (`stretches`).
 # Version 4 measures through each recording's own lens (`lens`).
-PINNED = {10: "debc2260c805eae93e0900ca52e262774c921a8ddfce84424f909778bf767e23"}
+PINNED = {10: "655bddc4af16e9ef6ab35444506bbac21870819d19ca130b7fa6508d05945d8f"}
 
 
 def test_measuring_code_matches_its_measurement_version() -> None:

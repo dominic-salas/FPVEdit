@@ -32,8 +32,9 @@ from numpy.typing import NDArray
 
 from fpvedit.errors import MediaToolError, ToolNotFoundError
 from fpvedit.media import NO_WINDOW, MediaInfo, Tools, run_tool
-from fpvedit.motion import OTHER, Lens, MotionConfig, MotionEstimator, likeliest
+from fpvedit.motion import Lens, MotionConfig, likeliest
 from fpvedit.picture import Area, PictureConfig, decoded_size, detect_overlay, fit_frames
+from fpvedit.stretches import MotionReader, MotionSetup
 
 FloatArray = NDArray[np.float64]
 GrayFrame = NDArray[np.uint8]
@@ -236,7 +237,7 @@ def measure_frames(
 ) -> Measurements:
     """``fps``: the frames per second given; ``frame_rate``: those the camera recorded."""
     flow_size = _flow_size(layout.size, config)
-    estimator = MotionEstimator(*flow_size, layout.usable, fps, config.motion, lens, frame_rate)
+    setup = MotionSetup(flow_size, layout.usable, fps, config.motion, lens, frame_rate)
     clean = ~layout.overlay if layout.overlay is not None else None
     clean_small = layout.usable
     glyph_count = float(layout.glyphs.sum()) if layout.glyphs is not None else 0.0
@@ -247,41 +248,41 @@ def measure_frames(
         dtype=np.float64,
     )
     rows: dict[str, list[float]] = {k: [] for k in ("brightness", "contrast", "noise", "change")}
-    motion: list[FloatArray] = []
     layout_share: list[float] = []
     item_counts: list[FloatArray] = []
     text: list[FloatArray] = []
     thumbnails: list[GrayFrame] = []
     previous: GrayFrame | None = None
-    for index, frame in enumerate(frames):
-        pixels = frame[clean] if clean is not None else frame.ravel()
-        rows["brightness"].append(float(pixels.mean()) / 255)
-        rows["contrast"].append(float(pixels.std()) / 255)
-        small = np.asarray(cv2.resize(frame, flow_size, interpolation=cv2.INTER_AREA), np.uint8)
-        detail = np.abs(small.astype(np.int16) - cv2.medianBlur(small, 3))
-        rows["noise"].append(float(detail[clean_small].mean()) / 255)
-        if previous is None:
-            rows["change"].append(np.nan)
-            motion.append(np.full(OTHER.stop, np.nan))
-        else:
-            difference = np.abs(small.astype(np.int16) - previous)
-            rows["change"].append(float(difference[clean_small].mean()) / 255)
-            motion.append(estimator(previous, small))
-        previous = small
-        glyphs = _glyph_pixels(frame, config)
-        if layout.glyphs is not None:
-            showing = glyphs[layout.glyphs]
-            layout_share.append(float(showing.sum()) / glyph_count)
-            if layout.items is not None:
-                item_counts.append(np.bincount(layout.items, weights=showing))
-        else:
-            layout_share.append(np.nan)
-        loose = glyphs & outside
-        counts = np.add.reduceat(loose.sum(axis=1), band_edges[:-1])
-        text.append(counts / np.maximum(band_area, 1))
-        if index % config.thumbnail_every == 0:
-            thumbnail = cv2.resize(frame, config.thumbnail, interpolation=cv2.INTER_AREA)
-            thumbnails.append(np.asarray(thumbnail, dtype=np.uint8))
+    with MotionReader(setup) as reader:
+        for index, frame in enumerate(frames):
+            pixels = frame[clean] if clean is not None else frame.ravel()
+            rows["brightness"].append(float(pixels.mean()) / 255)
+            rows["contrast"].append(float(pixels.std()) / 255)
+            small = np.asarray(cv2.resize(frame, flow_size, interpolation=cv2.INTER_AREA), np.uint8)
+            detail = np.abs(small.astype(np.int16) - cv2.medianBlur(small, 3))
+            rows["noise"].append(float(detail[clean_small].mean()) / 255)
+            if previous is None:
+                rows["change"].append(np.nan)
+            else:
+                difference = np.abs(small.astype(np.int16) - previous)
+                rows["change"].append(float(difference[clean_small].mean()) / 255)
+            previous = small
+            reader.add(small)
+            glyphs = _glyph_pixels(frame, config)
+            if layout.glyphs is not None:
+                showing = glyphs[layout.glyphs]
+                layout_share.append(float(showing.sum()) / glyph_count)
+                if layout.items is not None:
+                    item_counts.append(np.bincount(layout.items, weights=showing))
+            else:
+                layout_share.append(np.nan)
+            loose = glyphs & outside
+            counts = np.add.reduceat(loose.sum(axis=1), band_edges[:-1])
+            text.append(counts / np.maximum(band_area, 1))
+            if index % config.thumbnail_every == 0:
+                thumbnail = cv2.resize(frame, config.thumbnail, interpolation=cv2.INTER_AREA)
+                thumbnails.append(np.asarray(thumbnail, dtype=np.uint8))
+        motion = reader.finish()
     count = len(rows["brightness"])
     return Measurements(
         fps=fps,
@@ -289,7 +290,7 @@ def measure_frames(
         contrast=np.array(rows["contrast"]),
         noise=np.array(rows["noise"]),
         change=np.array(rows["change"]),
-        motion=likeliest(np.array(motion).reshape(count, OTHER.stop), fps),
+        motion=likeliest(motion, fps),
         layout=_without_persistent_items(np.array(layout_share), item_counts, layout),
         text=np.array(text, dtype=np.float32).reshape(count, config.text_bands),
         thumbnails=np.array(thumbnails, dtype=np.uint8).reshape(

@@ -68,7 +68,8 @@ CACHE_FORMAT = 3
 # measuring code, so editing it forces that decision.
 MEASUREMENT_VERSION = 10
 MEASUREMENT_MODULES = (
-    *("analysis.py", "lens.py", "measure.py", "motion.py", "travel.py", "picture.py", "media.py"),
+    *("analysis.py", "lens.py", "measure.py", "motion.py", "stretches.py", "travel.py"),
+    *("picture.py", "media.py"),
 )
 LENS_SHARE = 0.1  # of the measuring time, for the progress shown
 # Per-frame signals in the analysis JSON are summarised to this rate to keep it readable.
