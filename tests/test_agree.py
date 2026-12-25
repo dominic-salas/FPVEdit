@@ -7,10 +7,10 @@ from fpvedit.trickreader.decode import Read, Reading
 from fpvedit.trickreader.strokes import Stroke
 
 
-def _stroke(start: float, end: float, rate: float = 600.0) -> Stroke:
+def _stroke(start: float, end: float, rate: float = 600.0, sure: float = 1.0) -> Stroke:
     level = (1.0, 1.0, 0.0, 0.3, 0.0, 0.0, 0.0)
     turned = rate * (end - start)
-    return Stroke(start, end, (0.0, 0.0, 1.0), turned, rate, 1.2 * rate, 1.0, *level, 1.0)
+    return Stroke(start, end, (0.0, 0.0, 1.0), turned, rate, 1.2 * rate, 1.0, *level, sure)
 
 
 def _reading(*tricks: tuple[str, float, float]) -> Reading:
@@ -41,6 +41,21 @@ def test_a_trick_only_one_sees_counts() -> None:
     assert _names(agreed([_reading(), _reading(), _reading(("moonwalk", 1.0, 2.6))])) == [
         "moonwalk"
     ]
+
+
+def test_what_one_camera_read_from_a_blur_does_not_count() -> None:
+    # As on 2026-11-30 at 1:04: the goggles blurred, and read a roll and a laser flip where
+    # both cameras together showed a split-S reverse.
+    clear = Reading(
+        (Read("split-S reverse", 1.0, 2.8, (0, 1), 0.56),),
+        (_stroke(1.0, 2.26, 165.0, 0.78), _stroke(2.26, 2.8, 280.0, 0.33)),
+    )
+    blurred = Reading(
+        (Read("roll", 1.46, 2.2, (0,), 0.75), Read("laser flip", 2.24, 3.3, (1,), 0.97)),
+        (_stroke(1.46, 2.2, 500.0, 0.4), _stroke(2.24, 3.3, 325.0, 0.26)),
+    )
+    assert _names(agreed([clear, blurred, _reading()])) == ["split-S reverse"]
+    assert _names(agreed([_reading(), blurred, _reading()])) == ["roll"]
 
 
 def test_a_spin_over_the_ground_takes_two() -> None:

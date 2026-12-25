@@ -3,8 +3,9 @@
 Each camera blurs and loses the picture at other moments, and what it loses it names nothing
 from; it seldom names a trick where there was none. So a trick only one of them saw counts
 too, and where they name different ones the name most of them give does, then the one that
-fits its turns best. A slow spin over the ground is the exception: near the ground a camera
-that loses the picture reads one easily, so it takes two of them.
+fits its turns best. A reading counts for as much as its camera could see of the turns, and
+what one camera alone read from a blur is left out. So is a slow spin over the ground that
+only one saw: a camera that loses the picture down there reads one easily.
 """
 
 from __future__ import annotations
@@ -28,6 +29,9 @@ TAKES_TWO = ("tornado dive",)
 # its turning only, as one of these; the orbit counts if this share of them is inside it.
 ORBIT_LIKE = ("tornado dive", "yaw spin", "split-S")
 WITHIN = 0.6
+# A trick only one of them saw has to be measured this surely.
+BLURRED = 0.3
+STILL = 0.8  # what a reading without turns counts for: as much as a good one
 # Its best fit counts for this many readings, and the first one (both cameras together) for
 # this much more than another.
 FIT = 0.6
@@ -40,6 +44,7 @@ class _Seen:
 
     name: str
     degrees: float  # how far it turned
+    sure: dict[int, float] = field(default_factory=dict)  # how well each reading measured it
     tricks: dict[int, Read] = field(default_factory=dict)
 
     @property
@@ -55,12 +60,25 @@ class _Seen:
         votes = len(self.tricks) + (FIRST if 0 in self.tricks else 0.0)
         said = votes + FIT * fmean(t.fit for t in self.tricks.values())
         # A long trick stands against all the shorter ones it was cut into.
-        return float(said * self.degrees**0.5)
+        return float(said * fmean(self.sure.values()) * self.degrees**0.5)
+
+    @property
+    def counts(self) -> bool:
+        """Whether it stands if no other reading saw it."""
+        return self.name not in TAKES_TWO and max(self.sure.values()) >= BLURRED
 
     def matches(self, trick: Read) -> bool:
         shared = min(self.end, trick.end) - max(self.start, trick.start)
         longer = max(self.end - self.start, trick.end - trick.start)
         return self.name == trick.name and shared >= SAME * longer
+
+
+def _sure(reading: Reading, trick: Read) -> float:
+    """How well the turns of ``trick`` could be measured; a perch or an orbit has none, and
+    stands on what the picture showed."""
+    turns = [reading.strokes[k] for k in trick.strokes]
+    turned = sum(turn.degrees for turn in turns)
+    return sum(turn.sure * turn.degrees for turn in turns) / turned if turned else STILL
 
 
 def _part_of(one: _Seen, orbit: _Seen) -> bool:
@@ -82,9 +100,9 @@ def agreed(readings: Sequence[Reading]) -> Reading:
                 turned = sum(reading.strokes[k].degrees for k in trick.strokes)
                 found = _Seen(trick.name, turned or 360.0)
                 seen.append(found)
-            found.tricks[who] = own
-    alone = TAKES_TWO if len(readings) > 1 else ()
-    seen = [one for one in seen if len(one.tricks) > 1 or one.name not in alone]
+            found.tricks[who], found.sure[who] = own, _sure(reading, trick)
+    if len(readings) > 1:
+        seen = [one for one in seen if len(one.tricks) > 1 or one.counts]
     orbits = [one for one in seen if one.name == "orbit"]
     seen = [one for one in seen if not any(_part_of(one, orbit) for orbit in orbits)]
     seen.sort(key=lambda one: one.end)

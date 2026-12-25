@@ -93,6 +93,7 @@ class TrickDef:
     backwards: bool = False  # flown tail first: what the camera sees draws away
     # It flies out of its last turn: no other turn the same way runs straight on from it.
     flies_out: bool = False
+    pitches: float = 0.0  # all its turns together pitch it at least this far (deg)
 
 
 def _rocking(
@@ -280,7 +281,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
     # A roll with yaw in it, the camera's horizon going right round.
     TrickDef(
         "roll",
-        (Step("lens", 360, 75, where="rolled", push="low", min_rate=150, seconds=(0.0, 2.6)),),
+        (Step("lens", 360, 75, where="rolled", push="low", min_rate=140, seconds=(0.0, 2.6)),),
     ),
     # Two axes at once.
     TrickDef("laser flip", (Step("pitch+roll", 360, 75, min_rate=300),)),
@@ -415,6 +416,12 @@ _WRITTEN: tuple[TrickDef, ...] = (
             Step("pitch", 180, 50, sign="same 1"),
         ),
     ),
+    # ... flown as one move, the other half of the flip on top of the roll.
+    TrickDef(
+        "Rubix cube",
+        (Step("pitch", 180, 50), Step("roll", 360, 70, pause_s=0.2, exact=True)),
+        pitches=270,
+    ),
     TrickDef(
         "sick flip",
         (
@@ -500,9 +507,10 @@ _WRITTEN: tuple[TrickDef, ...] = (
         (Step("pitch", 180, 55, sign="front"), Step("roll", 180, 50)),
         alone=True,
     ),
-    TrickDef(
+    TrickDef(  # it rolls upright at the top of the half loop, not seconds later
         "Immelmann",
         (Step("pitch", 180, 55, sign="back", push="high", slow=0.5), Step("roll", 180, 50)),
+        max_s=3.5,
     ),
     TrickDef(
         "juicy flick",

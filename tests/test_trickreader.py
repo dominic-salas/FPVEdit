@@ -301,6 +301,18 @@ def test_leaning_back_after_a_spin_at_the_ground_makes_no_corkscrew() -> None:
     assert [r.name for r in decode([spin, back], track).tricks] == ["tornado dive"]
 
 
+def test_a_flip_and_a_roll_run_together_are_a_rubix_cube() -> None:
+    # As the camera showed one on 2026-11-30 at 0:49: half a flip, then 422 degrees of roll
+    # with 106 of the flip's other half on top. A roll without them is no Rubix cube.
+    over = {"up_start": 0.26, "up_end": -0.5, "up_low": -0.5, "up_mid": 0.6}
+    half = _stroke((0.99, 0.07, 0.15), 186, 0.32, seconds=0.63, push=math.nan, **over)
+    round_ = {"up_start": -0.52, "up_end": 0.05, "up_low": -0.98, "up_mid": 0.3}
+    for pitch, wanted in ((0.25, True), (0.0, False)):
+        roll = _stroke((pitch, 0.1, -0.96), 422, 0.95, seconds=1.02, push=math.nan, **round_)
+        names = [r.name for r in decode([half, roll]).tricks]
+        assert (names == ["Rubix cube"]) is wanted
+
+
 def test_height_is_read_from_the_push() -> None:
     sim = simulate.Simulator(seed=60, uptilt=28.0)
     sim.cruise(2.0)

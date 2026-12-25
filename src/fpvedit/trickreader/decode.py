@@ -812,6 +812,9 @@ def decode(
                     continue
                 if trick.level_end and strokes[last].up_end < config.level_end:
                     continue
+                pitched = sum(s.vector[0] for s in strokes[first : last + 1])
+                if abs(pitched) < trick.pitches:
+                    continue
                 if trick.alone and not _alone(strokes, first, last, config):
                     continue
                 if trick.backwards and not _closing(track, strokes[first], strokes[last]) <= (
