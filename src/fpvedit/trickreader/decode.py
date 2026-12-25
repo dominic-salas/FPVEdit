@@ -96,6 +96,7 @@ class DecodeConfig:
     spin_down_deg: float = -28.0  # ... and a dive's spin, from
     dive_low: float = -0.9  # cosine from level: looking at the ground it never goes right over
     straight_down_deg: float = -65.0
+    steep_deg: float = -50.0  # ... and nearly so
     look_level_up_deg: float = 25.0
     # The share of a turn that went about the world's vertical. Above this it was a spin, not
     # a roll: looking down at the ground, a spin is flown mostly on the roll stick. Spins a
@@ -108,6 +109,9 @@ class DecodeConfig:
     spin_upright: float = -0.2  # a spin more upside down than this is an inverted one
     inverted: float = -0.3  # cosine from level: a turn flown upside down is under this
     rolled_low: float = -0.3  # a roll about the lens must at least get this far over
+    # Past this many degrees in a row and this far over, it is a corkscrew wherever the camera
+    # looked: a spin at the ground stays the right way up, or goes round once.
+    tumbled: tuple[float, float] = (450.0, -0.6)
     looped_low: float = -0.8  # a loop goes right over the top
     over_tol: float = 1.8  # a half turn that turned the quad over may stray this much more
     same_heading: float = 120.0  # deg: a trick that flies out the way it came is under this
@@ -123,6 +127,8 @@ class DecodeConfig:
     short_flip: float = 90.0
     roll_pitch: float = 0.38  # share of pitch in a roll: with more it is a flick
     rolls_pitch: float = 0.55  # ... and in any part of several rolls in a row
+    # ... and of yaw the same way. A camera's tilt, taken out wrong, leaves less.
+    roll_yaw: float = 0.5
     # Two turns of at least ``whole`` degrees with a dip between are two tricks, unless they
     # keep up this share of their peak rate through it. A pilot's two rolls in a row kept 0.41.
     whole: float = 250.0
@@ -343,6 +349,11 @@ def _snapped_over(group: _Group, config: DecodeConfig) -> bool:
     return snapped and group.up_low <= config.over_low
 
 
+def _tumbled(group: _Group, config: DecodeConfig) -> bool:
+    turned, low = config.tumbled
+    return float(np.linalg.norm(group.vector)) >= turned and group.up_low <= low
+
+
 def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     if step.where == "any":
         return True
@@ -352,12 +363,15 @@ def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
         low, slower = config.upright_slow
         low = low if group.mean_rate < slower else 0.0
         return group.up_low >= low and not group.look >= config.look_up_deg
-    if step.where == "straight down":
-        return group.look <= config.straight_down_deg
+    if step.where in ("straight down", "steep"):
+        steep = step.where == "steep"
+        return group.look <= (config.steep_deg if steep else config.straight_down_deg)
     if step.where == "rolled":
         if not (math.isfinite(group.share) and math.isfinite(group.up_low)):
             return step.soft
         most = config.spin_share if step.degrees > 500 else config.rolled_share
+        if step.degrees > 500 and _tumbled(group, config):
+            return True
         return group.share <= most and group.up_low <= config.rolled_low
     # Only looking down: with the camera up, a roll goes partly about the vertical too.
     if step.where == "nose-level" and group.share > config.spin_share and not group.look > 0:
@@ -367,7 +381,7 @@ def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
     if step.where == "inverted":
         return group.up_mid <= config.inverted
     if step.where == "not nose-up":
-        return not group.look >= config.look_up_deg
+        return not (group.look >= config.look_up_deg or _tumbled(group, config))
     value = group.look if step.where.startswith("nose") else group.elevation
     if not math.isfinite(value):
         return step.soft
@@ -444,9 +458,10 @@ def _one_axis(
 
 
 def _flicked(step: Step, members: Sequence[Stroke], axis: np.ndarray, config: DecodeConfig) -> bool:
-    """Whether a single roll has so much pitch in it that it is a flick."""
+    """Whether a single roll has so much pitch, or yaw the same way, that it is a flick."""
     pitched = max(abs(axis[0]), abs(max(members, key=_size).axis[0]))
-    return step.degrees == 360 and pitched > config.roll_pitch
+    yawed = float(axis[1] * np.sign(axis[2])) > config.roll_yaw
+    return step.degrees == 360 and (pitched > config.roll_pitch or yawed)
 
 
 class _Fitter:

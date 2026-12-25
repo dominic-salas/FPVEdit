@@ -44,7 +44,7 @@ class Step:
       vertical), "upright" (never tipped past its side), "inverted" (flown upside down);
     - "unseen": which way was up is not known;
     - of the camera: "nose-up"/"nose-down" (well above/below the horizon), "nose-level"
-      (neither), "not nose-up", "straight down";
+      (neither), "not nose-up", "straight down", "steep" (nearly that);
     - of a pause: "inverted" or "upright".
     """
 
@@ -338,6 +338,24 @@ _WRITTEN: tuple[TrickDef, ...] = (
         (Step("lens", 300, 75, where="straight down", min_rate=150),),
         clean=False,
     ),
+    TrickDef(  # ... and slower with the nose nearly there, though it stops a little short
+        "tornado dive",
+        (
+            Step(
+                "lens",
+                300,
+                50,
+                exact=True,
+                where="steep",
+                seconds=(1.0, 3.0),
+                min_rate=165,
+                max_rate=STEADY,
+            ),
+        ),
+        clean=False,
+        drops=True,
+        height_read=True,
+    ),
     # Loops: a full pitch with the props pushing.
     TrickDef(
         "power loop",
@@ -494,6 +512,13 @@ _WRITTEN: tuple[TrickDef, ...] = (
     TrickDef(
         "juicy flick",
         (Step("pitch", 180, 55), Step("roll", 180, 50), Step("spin", 180, 90)),
+    ),
+    # The half roll and the half yaw in one, as a pilot flew it on 2026-12-01.
+    TrickDef(
+        "juicy flick",
+        (Step("pitch", 180, 55), Step("roll+yaw", 200, 60, over_by=0.8)),
+        level_start=True,
+        level_end=True,
     ),
     TrickDef(
         "Vanny roll",

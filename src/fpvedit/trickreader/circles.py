@@ -59,7 +59,7 @@ class CircleConfig:
     facing: float = 45.0  # deg between the nose and the way it flies, at least
     least_lean: float = 12.0  # deg: nearer level it turns on the spot
     falls: float = 1.5  # m/s: coming down faster it is a dive
-    held: float = 0.7  # of the middle's swing taken out: it circled what it looked at
+    held: float = 0.9  # of the middle's swing taken out: it circled what it looked at
     held_deg: float = 250.0  # ... and then this far round is an orbit, however quick
     # A quick orbit: for ``watched_s`` of it, over ``watched_deg``, the middle was held and
     # what the camera sees grew this fast (1/s). A pilot's three grew 3.0-3.2; of 150 other
@@ -67,6 +67,9 @@ class CircleConfig:
     watched_s: float = 1.0
     watched_deg: float = 150.0
     near: float = 2.5
+    # ... if it was held this much all the way round, or went on this long (s).
+    watched_held: float = 0.6
+    watched_long_s: float = 4.0
     # Seen to fly this far off its nose (deg) all the way round, it circled what it faced: if
     # it went somewhere (this share of its way; drifting while spinning goes nowhere), what it
     # faced stayed in the middle at least a little, and it did not go down by this share. An
@@ -74,7 +77,7 @@ class CircleConfig:
     # same pilot called no trick was 31 off, held 0.6 and went down 0.2.
     slides: tuple[float, float] = (35.0, 125.0)
     slid_share: float = 0.5
-    slid_held: float = 0.35
+    slid_held: float = 0.6
     slid_down: float = 0.15
     most_look: float = 15.0  # deg above the horizon: looking up is a reverse orbit
     # A yaw spin turns on the spot. One this slow (deg/s) that is only a part of a circle this
@@ -207,7 +210,9 @@ def _faced(circle: Circle, config: CircleConfig) -> bool:
     the quad leaned."""
     slid = _slides(circle, config)
     if math.isfinite(circle.held) or slid:
-        kept = slid or circle.held >= config.held or circle.watched
+        long = circle.end - circle.start >= config.watched_long_s
+        watched = circle.watched and (long or circle.held >= config.watched_held)
+        kept = slid or circle.held >= config.held or watched
         return kept and circle.look <= config.most_look
     return circle.facing >= config.facing and circle.lean >= config.least_lean
 

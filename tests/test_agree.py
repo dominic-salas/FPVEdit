@@ -35,8 +35,17 @@ def test_where_all_differ_the_first_counts() -> None:
     assert _names(agreed(readings)) == ["roll"]
 
 
-def test_a_trick_only_one_sees_is_none() -> None:
-    assert _names(agreed([_reading(("roll", 1.0, 1.6)), _reading(), _reading()])) == []
+def test_a_trick_only_one_sees_counts() -> None:
+    # The others blurred there: it takes a trick to name one.
+    assert _names(agreed([_reading(), _reading(), _reading(("moonwalk", 1.0, 2.6))])) == [
+        "moonwalk"
+    ]
+
+
+def test_a_long_trick_stands_against_its_parts() -> None:
+    parts = _reading(("back flip", 1.0, 1.5), ("roll", 1.6, 2.0))
+    whole = _reading(("rodeo flip", 1.0, 3.0))
+    assert _names(agreed([parts, whole, whole])) == ["rodeo flip"]
 
 
 def test_tricks_right_after_each_other_stay_apart() -> None:
@@ -53,5 +62,5 @@ def test_strokes_still_belong_to_their_trick() -> None:
         _reading(("split-S", 1.0, 1.6)),
     ]
     result = agreed(readings)
-    (trick,) = result.tricks
-    assert [result.strokes[k].start for k in trick.strokes] == [1.0]
+    assert _names(result) == ["power loop", "split-S"]
+    assert [[result.strokes[k].start for k in t.strokes] for t in result.tricks] == [[0.0], [1.0]]

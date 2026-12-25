@@ -140,6 +140,19 @@ picture||2026-11-30 2:12.32, a dive after a half roll, still nose down after it
 +0.18 0.53s -4/23/-145 up .4>-.5>-.6 low -.6 el 58 look -72 pk 466 sp 129
 +0.71 1.00s 72/16/-16 up -.6>.0>.5 low -.6 el 17 look -50 pk 99 sp 21
 +1.71 2.50s 58/84/93 up .5>.8>.8 low .5 el 57 look 11 pk 103 sp -113
+picture|corkscrew|2026-11-29 1:00.37 again, measured better: past a whole roll and right over
++0.11 1.74s -31/91/-510 up .1>.0>.6 low -.7 el 45 look -53 pk 639 sp 400
+picture|juicy flick|2026-12-01 2:06.66, the half roll and the half yaw in one
+-0.97 0.95s -168/-14/25 up .8>-.6>-.8 low -1.0 el 10 look -24 pk 639 sp 0
+-0.02 0.87s 7/-111/149 up -.8>.0>.9 low -.8 el 30 look 5 pk 401 sp 0
+picture|back flip, tornado dive|2026-11-30 1:20.53, nearly straight down
+-1.27 0.93s 290/26/10 up 1.0>-.2>.5 low -1.0 el 5 look -50 pk 1094 sp 0
+-0.15 1.20s 6/7/-257 up .5>.1>.3 low -.4 el 60 look -54 pk 272 sp 200
+picture||2026-12-02 0:16.42, no trick: as much yaw as roll, the same way
++0.25 0.45s -10/197/203 up .8>.6>1.0 low .3 el 40 look -10 pk 1367 sp -190
++0.70 0.33s -1/25/100 up 1.0>.5>-.1 low -.1 el 10 look 15 pk 538 sp 0
++1.03 0.25s 1/11/91 up -.1>-.6>-1.0 low -1.0 el 10 look -17 pk 603 sp 0
++1.28 0.65s 80/-7/110 up -1.0>.0>.8 low -1.0 el 10 look 2 pk 654 sp 0
 picture||2026-12-03 0:57.31, a turn and a lean into a dive
 +0.01 0.59s 28/140/88 up .8>.7>.7 low .7 el 78 look -26 pk 681 sp -163
 +0.89 0.78s 7/1/91 up .1>-.1>-.1 low -.2 el 76 look -80 pk 244 sp -86

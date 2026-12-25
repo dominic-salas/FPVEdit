@@ -46,7 +46,9 @@ def read_track(track: Track) -> Reading:
                 t for t, s in zip(inside, shared, strict=True) if s < WITHIN * (t.end - t.start)
             ]
             inside = [t for t in inside if t not in apart]
-            parts = all(t.name in ROUND for t in inside)
+            # What it swung round grew in the middle of the picture: no split-S does that.
+            watched = any(c.watched and c.start == start for c in rounds)
+            parts = all(t.name in ROUND or (watched and t.name == "split-S") for t in inside)
         else:
             parts = all(
                 t.name in SPINS and t.end - t.start < LONGER * (end - start) for t in inside
