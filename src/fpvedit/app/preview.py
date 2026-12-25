@@ -27,6 +27,7 @@ from fpvedit.media import NO_WINDOW, MediaInfo, Tools
 PREVIEW_HEIGHT = 360
 LOADING_AFTER_MS = 400  # a playback that shows no frame by then says it is loading
 LOADING_TICK_MS = 350
+LAST_STILL_MS = 10_000  # closing waits this long for a frame that is still being read
 PREVIEW_FPS = 30
 
 
@@ -176,6 +177,13 @@ class _Stills(QThread):
         if not self.isRunning():
             self.start()
 
+    def finish(self) -> None:
+        """Forget what is waiting and let the frame being read end: Qt aborts the app when a
+        running thread is taken down with its window."""
+        with self._lock:
+            self._wanted = None
+        self.wait(LAST_STILL_MS)
+
     def run(self) -> None:
         while True:
             with self._lock:
@@ -284,6 +292,10 @@ class PreviewView(QLabel):
         if number == self._still_number and self._playback is None:
             self._image = image
             self._paint()
+
+    def shutdown(self) -> None:
+        self.stop()
+        self._stills.finish()
 
     def clear_picture(self) -> None:
         self.stop()

@@ -737,6 +737,7 @@ class ReviewPage(QWidget):
     def shutdown(self) -> None:
         self.leave_full_screen()
         self._pause_all()
+        self._video.shutdown()
         self._loader.stop()
 
     @property

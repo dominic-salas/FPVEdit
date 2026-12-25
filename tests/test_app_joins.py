@@ -1834,10 +1834,35 @@ def test_the_search_slider_is_let_go_when_it_is_hidden(
     review = _finding(window)
     slider = review._find_slider
     assert slider.focusPolicy() == Qt.FocusPolicy.NoFocus  # the page's own keys move the video
-    QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=QPoint(100, slider.height() // 2))
+    # Pressed in the first seconds, before any shot: a moment already shown can't be marked.
+    first = min(shot.start for shot in plan.shots if shot.clip == review._searched())
+    assert first > 4
+    early = round(slider.width() * (first / 3) / (slider.maximum() / 10))
+    QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=QPoint(early, slider.height() // 2))
     assert slider.isSliderDown()
     review.mark_here()
     assert not slider.isVisible() and not slider.isSliderDown()
+
+
+def test_closing_waits_for_the_frame_being_read(
+    make_window: Callable[..., Any], plan: MontagePlan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[float] = []
+
+    def slow(tools: Any, info: Any, seconds: float, height: int) -> None:
+        asked.append(seconds)
+        time.sleep(0.5)
+
+    monkeypatch.setattr("fpvedit.app.preview.grab_frame", slow)
+    window = reviewing(make_window(), plan)
+    review = _finding(window)
+    stills = review._video._stills
+    review._find_scrub(10)
+    wait(lambda: asked == [1.0])
+    review._find_scrub(20)  # waits for the first one, and is not worth waiting for
+    assert stills.isRunning()
+    window.close()
+    assert not stills.isRunning() and asked == [1.0]
 
 
 def test_clearing_ratings_in_settings_updates_the_open_shot(
