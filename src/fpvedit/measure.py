@@ -32,7 +32,7 @@ from numpy.typing import NDArray
 
 from fpvedit.errors import MediaToolError, ToolNotFoundError
 from fpvedit.media import NO_WINDOW, MediaInfo, Tools, run_tool
-from fpvedit.motion import FIELDS, Lens, MotionConfig, MotionEstimator
+from fpvedit.motion import OTHER, Lens, MotionConfig, MotionEstimator, likeliest
 from fpvedit.picture import Area, PictureConfig, decoded_size, detect_overlay, fit_frames
 
 FloatArray = NDArray[np.float64]
@@ -262,7 +262,7 @@ def measure_frames(
         rows["noise"].append(float(detail[clean_small].mean()) / 255)
         if previous is None:
             rows["change"].append(np.nan)
-            motion.append(np.full(FIELDS, np.nan))
+            motion.append(np.full(OTHER.stop, np.nan))
         else:
             difference = np.abs(small.astype(np.int16) - previous)
             rows["change"].append(float(difference[clean_small].mean()) / 255)
@@ -289,7 +289,7 @@ def measure_frames(
         contrast=np.array(rows["contrast"]),
         noise=np.array(rows["noise"]),
         change=np.array(rows["change"]),
-        motion=np.array(motion).reshape(count, FIELDS),
+        motion=likeliest(np.array(motion).reshape(count, OTHER.stop), fps),
         layout=_without_persistent_items(np.array(layout_share), item_counts, layout),
         text=np.array(text, dtype=np.float32).reshape(count, config.text_bands),
         thumbnails=np.array(thumbnails, dtype=np.uint8).reshape(

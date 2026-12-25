@@ -42,6 +42,11 @@ WAY_X, WAY_Y, WAY_Z = range(8, 11)
 # distance (radians/s; NaN none), and the share of the points followed that lie on it.
 ONTO_X, ONTO_Y, ONTO_Z, FLAT = range(11, 15)
 FIELDS = 15
+# What `MotionEstimator` gives beyond these, for `likeliest` to choose from: how badly its answer
+# explains what moved, and the same columns and doubt of the other answer (`Travel.other`).
+DOUBT = 15
+CHOSEN = (PITCH, YAW, ROLL, CONFIDENCE, *range(WAY_X, FLAT + 1), DOUBT)
+OTHER = slice(16, 16 + len(CHOSEN))
 
 
 # The share of a true pitch, yaw and roll that is measured, against the gyro on four
@@ -54,6 +59,13 @@ READS = (1.0, 1.0, 1.0)  # ... and through the recording's own
 # point's move is measured over its own time.
 SHUTTER = 0.8
 UNSURE_DEG = 0.6  # a turn this far off either way between two frames is half trusted
+# How much the way flown and the turn change from one frame to the next at 60 fps, and how well
+# the way is known (over how fast things slide by; radians/s).
+WAY_STEADY_DEG = 6.0
+WAY_UNSURE = 0.09
+TURN_STEADY_DEG = 1.5
+NEVER = 1e6  # the doubt of an answer that there isn't
+MOST_DOUBT = 25.0  # nothing is ruled out by a single jump (a cut, a frame that repeats)
 
 
 @dataclass(frozen=True)
@@ -200,8 +212,8 @@ class MotionEstimator:
     def __call__(self, previous: GrayFrame, current: GrayFrame) -> FloatArray:
         """pitch, yaw, roll (deg/s), confidence (0..1), speed (widths/s), divergence (1/s),
         how the middle of the picture moves right and down (deg/s; NaN where it is bare),
-        the way flown (`WAY_X`) and the surface flown past (`ONTO_X`)."""
-        result = np.full(FIELDS, np.nan)
+        the way flown (`WAY_X`), the surface flown past (`ONTO_X`) and what `likeliest` needs."""
+        result = np.full(OTHER.stop, np.nan)
         result[CONFIDENCE] = 0.0
         if len(self.grid) < self.config.min_points:
             return result
@@ -243,23 +255,34 @@ class MotionEstimator:
         if turn is None:
             self.travel.forget()
             return result
-        confidence = _confidence(turn)
-        if confidence > 0.0:
+        result[list(CHOSEN)] = self._row(turn)
+        if result[CONFIDENCE] > 0.0:
             self.last = turn
             self.travel.keep(turn)
         else:
             self.travel.forget()
-        rotvec, _ = cv2.Rodrigues(turn.rotation)
+        if turn.other is not None:
+            result[OTHER] = self._row(turn.other)
+        return result
+
+    def _row(self, turn: Travel) -> FloatArray:
+        """The columns `CHOSEN` of one answer."""
         # The scene turned by `rotation`, so the camera turned by its inverse. Axes are the
         # camera's x (right), y (down) and z (forward): + pitch is nose up, + yaw is a turn
         # to the right and + roll is a roll to the right.
-        result[PITCH : ROLL + 1] = np.degrees(-rotvec.ravel() * self.fps)
-        result[CONFIDENCE] = confidence
-        result[WAY_X : WAY_Z + 1] = turn.way * turn.slide * self.fps
-        if turn.surface is not None:
-            result[ONTO_X : ONTO_Z + 1] = turn.surface * self.fps
-            result[FLAT] = turn.flat
-        return result
+        rotvec, _ = cv2.Rodrigues(turn.rotation)
+        surface, flat = turn.surface, turn.flat
+        if surface is None:
+            surface, flat = np.full(3, np.nan), np.nan
+        return np.concatenate(
+            [
+                np.degrees(-rotvec.ravel() * self.fps),
+                [_confidence(turn)],
+                turn.way * turn.slide * self.fps,
+                surface * self.fps,
+                [flat, turn.doubt],
+            ]
+        )
 
     def _inside(self, points: NDArray[np.float32]) -> Mask:
         x, y = points[:, 0], points[:, 1]
@@ -392,10 +415,67 @@ def solve_rotation(
     return rotation, int(inliers.sum()), float(np.sqrt(np.mean(off[inliers] ** 2)))
 
 
+def likeliest(rows: FloatArray, fps: float) -> FloatArray:
+    """The rows of `MotionEstimator` with the likelier of the two answers in each, by what comes
+    before and after: the way flown changes little from one frame to the next, and so does
+    the turn. The less clear the choice, the less the confidence."""
+    result = rows[:, :FIELDS].copy()
+    answers = np.stack([rows[:, list(CHOSEN)], rows[:, OTHER]], axis=1)
+    two = np.isfinite(answers[..., -1])
+    doubt = np.where(two, answers[..., -1], NEVER)
+    known = two[:, 0]
+    if not known.any():
+        return result
+    turns, ways = np.nan_to_num(answers[..., :3]), np.nan_to_num(answers[..., 4:7])
+    slides = np.linalg.norm(ways, axis=2)
+    ways = ways / np.maximum(slides, 1e-9)[..., None]
+    # Every step from one frame's answer (second axis) to the next one's (third axis).
+    carried = _turned_back(ways[:-1], np.radians(turns[:-1]) / fps)
+    along = np.clip(np.einsum("nik,njk->nij", carried, ways[1:]), -1.0, 1.0)
+    weaker = np.minimum(slides[:-1, :, None], slides[1:, None, :])
+    loose = WAY_STEADY_DEG * 60.0 / fps + np.degrees(WAY_UNSURE / np.maximum(weaker, 0.01))
+    change = np.linalg.norm(turns[:-1, :, None] - turns[1:, None, :], axis=3) / fps
+    steps = np.minimum((np.degrees(np.arccos(along)) / loose) ** 2 / 2, MOST_DOUBT)
+    steps += np.minimum((change / (TURN_STEADY_DEG * (60.0 / fps) ** 2)) ** 2 / 2, MOST_DOUBT)
+    steps[~(known[:-1] & known[1:])] = 0.0
+    doubt[~known] = 0.0
+    total = _best_path(doubt, steps) + _best_path(doubt[::-1], steps[::-1].transpose(0, 2, 1))[::-1]
+    total -= doubt
+    swap = known & (total[:, 1] < total[:, 0])
+    result[np.ix_(swap, CHOSEN[:-1])] = rows[swap, OTHER][:, :-1]
+    wrong = 1.0 / (1.0 + np.exp(np.minimum(np.abs(total[:, 1] - total[:, 0]), 50.0)))
+    between = np.linalg.norm(turns[:, 0] - turns[:, 1], axis=1) / fps
+    unsure = np.where(two.all(axis=1), np.sqrt(wrong) * between, 0.0)
+    result[:, CONFIDENCE] /= 1.0 + (unsure / UNSURE_DEG) ** 2
+    return result
+
+
+def _best_path(doubt: FloatArray, steps: FloatArray) -> FloatArray:
+    """The least doubt of any chain of answers up to and with each one."""
+    total = np.empty_like(doubt)
+    a, b = doubt[0]
+    total[0] = a, b
+    for k, ((own_a, own_b), ((aa, ab), (ba, bb))) in enumerate(
+        zip(doubt[1:].tolist(), steps.tolist(), strict=True), start=1
+    ):
+        a, b = own_a + min(a + aa, b + ba), own_b + min(a + ab, b + bb)
+        total[k] = a, b
+    return total
+
+
+def _turned_back(ways: FloatArray, turns: FloatArray) -> FloatArray:
+    """Directions (n, 2, 3) as seen after the camera turned by ``turns`` (rotation vectors)."""
+    angle = np.linalg.norm(turns, axis=2, keepdims=True)
+    axis = turns / np.maximum(angle, 1e-9)
+    aside = np.cross(ways, axis)  # by the camera's inverse
+    level = axis * np.einsum("nik,nik->ni", axis, ways)[..., None]
+    return np.asarray(level + (ways - level) * np.cos(angle) + aside * np.sin(angle))
+
+
 def _confidence(turn: Travel) -> float:
     """0..1: enough points that moved as the rest, a high share of them, and the same turn
     whichever way the camera may have travelled."""
     enough = np.clip((turn.inliers - 8) / 32.0, 0, 1)
-    share = np.clip((turn.inliers / turn.points - 0.3) / 0.5, 0, 1)
+    share = np.clip((turn.inliers / turn.points - 0.45) / 0.4, 0, 1)
     sure = 1.0 / (1.0 + (np.degrees(turn.unsure) / UNSURE_DEG) ** 2)
     return float(enough * share * sure)
