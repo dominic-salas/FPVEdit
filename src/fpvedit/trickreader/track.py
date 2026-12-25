@@ -122,6 +122,7 @@ class TrackConfig:
     skip_cost: float = 3.0
     skip_calm: float = 8.0  # ... while hardly turning: an upright calm picture reads well
     most_skipped: int = 4
+    skipped_s: float = 1.3  # ... or all within so long: two cameras give twice as many
     # No freestyle quad turns much faster than this (deg/s, over `fast_s`), so a stretch
     # that would need it is not one; how hard that holds (deg/s).
     fastest: float = 1200.0
@@ -558,7 +559,11 @@ def _turned_by(vectors: FloatArray, turns: FloatArray) -> FloatArray:
 
 
 def settle(
-    world: FloatArray, drift: Drift, readings: Sequence[Reading], config: TrackConfig
+    world: FloatArray,
+    drift: Drift,
+    readings: Sequence[Reading],
+    rate_hz: float,
+    config: TrackConfig,
 ) -> list[Settled]:
     """Which way up each reading was. A single picture gives the line of the horizon but
     not which side of it is the sky: the model takes every picture for an upright one, so
@@ -576,13 +581,15 @@ def settle(
     says = [ways[j] @ world[r.index].T for j, r in enumerate(readings)]
     index = np.array([r.index for r in readings])
     skipped = np.concatenate([[0.0], np.cumsum([r.skip for r in readings])])
+    first = np.searchsorted(index, index - config.skipped_s * rate_hz)
+    first = np.clip(np.minimum(first, np.arange(len(index)) - 1 - config.most_skipped), 0, None)
     best: list[FloatArray] = []
     back: list[list[tuple[int, int, float]]] = []
     for j, reading in enumerate(readings):
         own = np.array([way.cost for way in reading.ways])
         cost = own + skipped[j]
         came = [(-1, -1, 1.0)] * len(own)
-        for i in range(max(0, j - 1 - config.most_skipped), j):
+        for i in range(int(first[j]), j):
             a, b = index[i], index[j]
             turned = float(drift.turned[b] - drift.turned[a])
             unseen = float(drift.unseen[b] - drift.unseen[a]) / max(turned, 1e-9)
@@ -875,7 +882,7 @@ def from_picture(
         for _ in range(config.passes):
             world = _matrices(_orientations(rates, fps))
             drift = Drift.of(rates, sure, fps, config, read)
-            settled = settle(world, drift, ordered, config)
+            settled = settle(world, drift, ordered, fps, config)
             at = np.array([one.index for one in settled])
             smooth = fused_up(world, drift, settled, at, config)
             anchors = [
@@ -888,7 +895,7 @@ def from_picture(
             rates = returned(rates, fps, drift, scenes, uptilt, config)
         world = _matrices(_orientations(rates, fps))
         drift = Drift.of(rates, sure, fps, config, read)
-        settled = settle(world, drift, ordered, config)
+        settled = settle(world, drift, ordered, fps, config)
         up = fused_up(world, drift, settled, everywhere, config)
     push = np.full(count, np.nan)
     if throttle is not None and len(throttle) == count and np.isfinite(throttle).any():

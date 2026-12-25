@@ -103,7 +103,7 @@ from fpvedit.streak import cue_times, mix_cues
 from fpvedit.taste import RatedShot, Ratings, Taste
 from fpvedit.trickreader.cameras import View, together
 from fpvedit.trickreader.strokes import strokes
-from fpvedit.trickreader.track import FLOW_READS, GravityReading, Track
+from fpvedit.trickreader.track import FLOW_READS, GravityReading, Track, uptilt_from_turns
 from fpvedit.tricks import (
     PATTERNS,
     SPIN_PARTS,
@@ -563,6 +563,7 @@ def combine_clips(
     )
 
 
+SURE = 0.5  # frames whose turning tells how far the camera is tilted up on the quad
 ALTITUDE_GAP_S = 1.0  # the altitude blinks: across longer gaps it is not known
 PAIRED = "paired gyro"  # `Attitude.source` of goggle turns taken from the camera's gyro
 
@@ -596,6 +597,10 @@ def picture_view(
         source = np.arange(len(signals.throttle.values)) / signals.throttle.fps
         throttle = np.interp(times, source, signals.throttle.values, left=np.nan, right=np.nan)
 
+    reads = USUAL_READS if signals.lens is None else READS
+    sure = np.nan_to_num(signals.confidence) >= SURE
+    turning = np.nan_to_num(signals.rotation) / reads * sure[:, None]
+    tilt = uptilt_from_turns(turning, cuts.fps)
     return View(
         signals.rotation,
         cuts.fps,
@@ -604,8 +609,8 @@ def picture_view(
         turned_gravity=known_readings(turned),
         throttle=throttle,
         climb=climbing(signals.altitude, count, cuts.fps),
-        uptilt=found.uptilt,
-        reads=USUAL_READS if signals.lens is None else READS,
+        uptilt=found.uptilt if tilt is None else tilt,
+        reads=reads,
     )
 
 
