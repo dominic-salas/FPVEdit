@@ -355,7 +355,10 @@ def _snapped_over(group: _Group, config: DecodeConfig) -> bool:
 def _tumbled(group: _Group, config: DecodeConfig) -> bool:
     turned, low = config.tumbled
     round_ = float(np.linalg.norm(group.vector)) >= turned and group.up_low <= low
-    return round_ and not group.look <= config.straight_down_deg
+    # Looking straight down it is a dive at the ground, looking up a trippy spin.
+    return round_ and not (
+        group.look <= config.straight_down_deg or group.look >= config.look_up_deg
+    )
 
 
 def _where_ok(step: Step, group: _Group, config: DecodeConfig) -> bool:
@@ -704,12 +707,15 @@ def _clean(
         return True
     ends = [strokes[first].up_start, strokes[last].up_end]
     if track is not None:
-        # A tilt into the trick or out of it may be a stroke of its own. A half turn is more
-        # than that: what lies before it, or after, does not count.
+        # A tilt into the trick or out of it may be a stroke of its own. But a half turn that
+        # leaves it upside down is no tilt: what lies before that, or after, does not count.
         reach = config.clean_reach_s
         begun, over = strokes[first].start - reach, strokes[last].end + reach
-        begun = max([begun, *(s.end for s in strokes[:first] if s.degrees >= config.half[0])])
-        over = min([over, *(s.start for s in strokes[last + 1 :] if s.degrees >= config.half[0])])
+        least = config.half[0]
+        if ends[0] <= config.over_low:
+            begun = max([begun, *(s.end for s in strokes[:first] if s.degrees >= least)])
+        if ends[1] <= config.over_low:
+            over = min([over, *(s.start for s in strokes[last + 1 :] if s.degrees >= least)])
         a, b = track.index(strokes[first].start), track.index(strokes[last].end)
         for k, span in enumerate(
             (

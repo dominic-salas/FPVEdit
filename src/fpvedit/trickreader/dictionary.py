@@ -112,6 +112,7 @@ def _rocking(
     return out
 
 
+FLICK_S = 4.0  # a flick with a lazy turn seconds after it is no longer one
 PAUSE_INVERTED = Step("pause", where="inverted", seconds=(0.25, 2.5))
 
 _WRITTEN: tuple[TrickDef, ...] = (
@@ -515,10 +516,12 @@ _WRITTEN: tuple[TrickDef, ...] = (
     TrickDef(
         "juicy flick",
         (Step("pitch", 180, 55), Step("roll", 180, 50), Step("yaw", 180, 55)),
+        max_s=FLICK_S,
     ),
     TrickDef(
         "juicy flick",
         (Step("pitch", 180, 55), Step("roll", 180, 50), Step("spin", 180, 90)),
+        max_s=FLICK_S,
     ),
     # The half roll and the half yaw in one, as a pilot flew it on 2026-12-01.
     TrickDef(
@@ -527,6 +530,7 @@ _WRITTEN: tuple[TrickDef, ...] = (
         level_start=True,
         level_end=True,
         heading="any",
+        max_s=FLICK_S,
     ),
     TrickDef(
         "Vanny roll",

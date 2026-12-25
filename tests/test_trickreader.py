@@ -313,6 +313,15 @@ def test_a_flip_and_a_roll_run_together_are_a_rubix_cube() -> None:
         assert (names == ["Rubix cube"]) is wanted
 
 
+def test_a_lazy_turn_long_after_a_split_s_makes_no_juicy_flick() -> None:
+    for seconds, wanted in ((0.8, True), (5.0, False)):
+        half = _stroke((1, 0, 0), 180, 1.0, up_start=1.0, up_end=-1.0, up_low=-1.0, up_mid=0.0)
+        roll = _stroke((0, 0, 1), 180, 1.55, up_start=-1.0, up_end=1.0, up_low=-1.0, up_mid=0.0)
+        yaw = _stroke((0, 1, 0), 180, 2.1, seconds=seconds)
+        names = [r.name for r in decode([half, roll, yaw]).tricks]
+        assert ("juicy flick" in names) is wanted, names
+
+
 def test_height_is_read_from_the_push() -> None:
     sim = simulate.Simulator(seed=60, uptilt=28.0)
     sim.cruise(2.0)
