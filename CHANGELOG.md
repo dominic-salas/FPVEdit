@@ -14,6 +14,14 @@
   tells which way is up from the ground it flies over, where the picture shows little else. It
   also allows for the sensor being read row by row, which made back flips read too long and
   front flips too short.
+- **Two answers for one picture.** Over flat ground a picture can be explained in two ways that
+  fit equally well, with different turning. The app now keeps both and picks between them over
+  the whole recording. Against a gyro log, what was left over in fast flying fell to about 6
+  degrees a second from 14, and the worst moments to a fifth.
+- **More read from the picture alone.** Without a gyro log the app now sees a perch, tells a
+  flip from a power loop by whether the quad's path turned with it, and knows a dive or an
+  orbit by which way the quad flew. It also finds how far the camera is tilted up from only a
+  few rolls or spins. On a flight with 22 named tricks it now reads 17 without the gyro log.
 - **Orbits and figure 8s.** Circling something with the nose kept on it is now named. The app
   works out from how the quad leans whether it slid round sideways (an orbit) or flew round
   nose first (an ordinary banked turn), and from the picture whether one thing stayed in the
