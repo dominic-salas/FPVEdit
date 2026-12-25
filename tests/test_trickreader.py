@@ -25,6 +25,7 @@ from fpvedit.trickreader import (
     simulate,
     strokes,
 )
+from fpvedit.trickreader.circles import Circle, flown_round
 from fpvedit.trickreader.decode import strictness
 from fpvedit.trickreader.dictionary import TRICKS, Step, TrickDef
 from fpvedit.trickreader.strokes import Stroke
@@ -484,6 +485,17 @@ def test_one_second_round_something_near_makes_a_quick_orbit() -> None:
         seen = turn.seeing(200.0, np.full(len(turn), grew), middle)
         assert seen.held(2.0, 4.0) < 0.7
         assert [name for name, _, _ in orbits(seen)] == names
+
+
+def test_a_slow_part_of_a_wide_circle_is_not_a_yaw_spin() -> None:
+    # 2026-11-30 at 52 s: 334 degrees in 2.3 s, a part of 870 degrees round 9.3 m.
+    wide = Circle(start=51.0, end=61.2, degrees=870, facing=53, lean=64, radius=9.3)
+    assert flown_round(wide, 52.0, 54.3, 334)
+    assert not flown_round(wide, 52.0, 53.0, 334)  # quick: a spin on the way round
+    assert not flown_round(wide, 65.0, 67.3, 334)
+    # The same flight at 117.5 s, a yaw spin: hardly wider than the quad's own turning.
+    assert not flown_round(replace(wide, degrees=409, radius=2.3), 52.0, 54.3, 280)
+    assert not flown_round(replace(wide, degrees=400), 52.0, 54.3, 334)  # all of it
 
 
 def test_a_banked_turn_is_not_an_orbit() -> None:

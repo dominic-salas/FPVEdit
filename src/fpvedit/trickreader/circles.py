@@ -68,6 +68,12 @@ class CircleConfig:
     watched_deg: float = 150.0
     near: float = 2.5
     most_look: float = 15.0  # deg above the horizon: looking up is a reverse orbit
+    # A yaw spin turns on the spot. One this slow (deg/s) that is only a part of a circle this
+    # wide (m) is the quad flying round: a pilot's slow spins were 1.4-4.2 m wide, and the
+    # turn they called no trick was 9.3.
+    spin_rate: float = 200.0
+    spin_radius: float = 6.0
+    spin_part: float = 1.5  # the circle goes at least this many times as far round
     drag: float = 0.4  # 1/s: speed a quad loses to the air, per m/s (45 deg holds 25 m/s)
 
 
@@ -187,6 +193,21 @@ def _round_something(track: Track, circle: Circle, config: CircleConfig) -> bool
     falling = track.rise(circle.start, circle.end) < -config.falls * seconds
     long = turned >= config.orbit_deg and seconds >= config.orbit_s
     return long and circle.radius >= config.least_radius and not falling
+
+
+def flown_round(
+    circle: Circle, start: float, end: float, turned: float, config: CircleConfig | None = None
+) -> bool:
+    """Whether a spin of ``turned`` degrees from ``start`` to ``end`` s is only a part of
+    ``circle``, a wide one the quad flew round."""
+    config = config or CircleConfig()
+    shared = min(circle.end, end) - max(circle.start, start)
+    return (
+        shared > 0.5 * (end - start)
+        and abs(turned) < config.spin_rate * (end - start)
+        and circle.radius >= config.spin_radius
+        and abs(circle.degrees) >= config.spin_part * abs(turned)
+    )
 
 
 def orbits(track: Track, config: CircleConfig | None = None) -> list[tuple[str, float, float]]:

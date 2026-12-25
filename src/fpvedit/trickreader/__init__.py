@@ -5,7 +5,7 @@ perches (`perch`), and orbits and figure 8s (`circles`)."""
 import math
 from dataclasses import replace
 
-from fpvedit.trickreader.circles import orbits
+from fpvedit.trickreader.circles import Circle, circles, flown_round, orbits
 from fpvedit.trickreader.decode import Read, Reading, decode
 from fpvedit.trickreader.perch import perches
 from fpvedit.trickreader.strokes import Stroke, strokes
@@ -18,12 +18,19 @@ ROUND = (*SPINS, "roll", "barrel roll", "corkscrew", "trippy spin", "makita flip
 WITHIN = 0.6  # a trick is a part of the orbit if this share of it is inside
 
 
+def _carved(reading: Reading, spin: Read, rounds: list[Circle]) -> bool:
+    """Whether a yaw spin is only a slow part of one of the circles ``rounds``."""
+    turned = sum(reading.strokes[k].spin for k in spin.strokes)
+    return any(flown_round(c, spin.start, spin.end, turned) for c in rounds)
+
+
 def read_track(track: Track) -> Reading:
     """Every trick in ``track``: the best chain that explains its turning, and the perches
     and orbits between."""
     reading = decode(strokes(track), track)
     perched = [Read("perch", start, end, (), 1.0) for start, end in perches(track)]
-    chain = list(reading.tricks)
+    rounds = circles(track)
+    chain = [t for t in reading.tricks if t.name != "yaw spin" or not _carved(reading, t, rounds)]
     circled = []
     for name, start, end in orbits(track):
         inside = [t for t in chain if t.start < end and t.end > start]
