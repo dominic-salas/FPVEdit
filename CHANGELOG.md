@@ -148,6 +148,9 @@
   than a star rating. The taste is always learned now; Settings > My ratings only decides
   whether shots predicted low are left out.
 - Shots offered to add or swap come in the order of your predicted stars.
+- **Report a bug or request a feature from the menu.** Both open the right form on GitHub in your
+  browser. A bug report has the app's and Windows' versions filled in; nothing is sent until you
+  submit it there.
 
 ## 1.1.0 (2026-10-22)
 
