@@ -221,7 +221,9 @@ so a roll the pilot finishes after a pause is one roll.
   tries the left and right edges at every height, preferring the middle of the left. The
   flight score takes the clearest corner. Bursts and colour washes are cut round the OSD
   items too. Only when the OSD leaves no clear spot does the panel cover some of it, on
-  near-solid glass so the OSD under it does not show through the text.
+  near-solid glass so the OSD under it does not show through the text. Vertical clips
+  cut off the sides; there it keeps clear of the OSD items that are left. A message that
+  shows only for a moment ("low battery", "armed") isn't found, so it can be covered.
   A banner in the streak's colour carries the streak word, which climbs as
   each trick lands: GOOD, GREAT (600), AWESOME (1,500), PERFECT (4,000), INSANE (10,000)
   and UNREAL (25,000). Under it, on glass tinted the same colour, are the combo's points
@@ -234,7 +236,8 @@ so a roll the pilot finishes after a pause is one roll.
   spiral for trippy spins and tornado dives, an S for split-Ss), bigger at higher tiers.
   A new tier washes the picture with lines of its colour, and from PERFECT the picture's
   edges burn in blocks of flat colour, like fire in an 8-bit game (made by FFmpeg from moving
-  waves on a tiny copy of the frame, never over the OSD), hotter at INSANE and UNREAL. The tier colours sweep from cyan through blue, violet and magenta to
+  waves on a tiny copy of the frame, never over the OSD), hotter at INSANE and
+  UNREAL. The tier colours sweep from cyan through blue, violet and magenta to
   orange and gold, so the streak visibly heats up.
 - **It looks like an 8-bit game.** Everything is drawn from square pixels on one grid, two
   of a 720p picture's pixels or three of a 1080p one's to each, in flat colours with a dark

@@ -874,6 +874,42 @@ def test_no_spark_touches_the_osd_or_leaves_the_picture(layout: str) -> None:
         assert all(a >= 240 and b >= 0 and c <= 1680 and d <= 1080 for a, b, c, d in boxes)
 
 
+def test_a_vertical_clip_knows_where_the_osd_ends_up() -> None:
+    from fpvedit.overlay import filled
+
+    # 1920x1080 fills 1080x1920 at 16/9 its size: 3413 wide, 1167 cut off on each side.
+    items = ((0.45, 0.1, 0.1, 0.05), (0.02, 0.5, 0.1, 0.05), (0.3, 0.8, 0.1, 0.05))
+    seen = filled(OverlayConfig(osd=items))
+    assert (seen.width, seen.height, seen.area) == (1080, 1920, None)
+    middle, cut = seen.osd  # the one at the far left is outside the frame
+    assert middle == pytest.approx((0.342, 0.1, 0.316, 0.05), abs=0.001)
+    assert cut == pytest.approx((0.0, 0.8, 0.184, 0.05), abs=0.001)
+    # Black bars at the sides are cut off; bars above and below stay, and stay undrawn on.
+    sides = filled(OverlayConfig(area=(240, 0, 1440, 1080), osd=((0.4, 0.1, 0.2, 0.05),)))
+    assert sides.area is None
+    assert sides.osd[0] == pytest.approx((0.263, 0.1, 0.474, 0.05), abs=0.001)
+    assert filled(OverlayConfig(area=(0, 108, 1920, 864))).area == (0, 192, 1080, 1536)
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+@pytest.mark.parametrize("area", [None, (240, 0, 1440, 1080), (0, 108, 1920, 864)])
+def test_a_vertical_clip_keeps_clear_of_any_osd_layout(
+    layout: str, area: tuple[int, int, int, int] | None
+) -> None:
+    from fpvedit.overlay import _landing, _panel_at, filled
+
+    # The layouts' items, and what sits in the middle of most: warnings, a timer, crosshairs.
+    centre = ((0.4, 0.06, 0.2, 0.05), (0.47, 0.48, 0.06, 0.05), (0.38, 0.85, 0.24, 0.05))
+    config = filled(OverlayConfig(area=area, osd=(*LAYOUTS[layout], *centre)))
+    panel = _panel_at(config)
+    assert not panel.shade and not _hits(_panel_rect(config), config)
+    x, y, width, height = config.box
+    left, top, right, bottom = _panel_rect(config)
+    assert x <= left and y <= top and right <= x + width and bottom <= y + height
+    for event in _landing(5.0, "roll", 5, (540, 900), "FF6B2C", config):
+        assert not any(_hits(box, config) for box in _boxes_in(event.text))
+
+
 def test_everything_lands_on_whole_pixels_of_a_720p_and_a_1080p_picture() -> None:
     from fpvedit.overlay import PX, canvas_for
 

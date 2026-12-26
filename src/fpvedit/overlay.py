@@ -26,6 +26,7 @@ picture and its pixels are as big in every recording.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import itertools
 import math
@@ -91,6 +92,32 @@ def canvas_for(width: int, height: int) -> OverlayConfig:
     return OverlayConfig(
         width=max(1, round(1080 * width / max(1, height))), height=1080, pixels=max(1, height)
     )
+
+
+def filled(shown: OverlayConfig, frame: OverlayConfig = VERTICAL) -> OverlayConfig:
+    """``frame``'s canvas with what a recording shows (``shown``, its own canvas) scaled to
+    fill it and the middle kept, as a vertical clip is cut (`render.Fit.fill`): black bars
+    that are still in the frame stay out of the picture, and the OSD items move along.
+    Items cut in two count for the part left, items cut off are gone."""
+    scale = max(frame.width / shown.width, frame.height / shown.height)
+    dx = (frame.width - shown.width * scale) / 2
+    dy = (frame.height - shown.height * scale) / 2
+    x, y, width, height = shown.box
+    left, top = max(0, round(x * scale + dx)), max(0, round(y * scale + dy))
+    right = min(frame.width, round((x + width) * scale + dx))
+    bottom = min(frame.height, round((y + height) * scale + dy))
+    wide, high = max(1, right - left), max(1, bottom - top)
+    items = []
+    for a, b, w, h in shown.osd:
+        x0 = max(0.0, ((x + a * width) * scale + dx - left) / wide)
+        y0 = max(0.0, ((y + b * height) * scale + dy - top) / high)
+        x1 = min(1.0, ((x + (a + w) * width) * scale + dx - left) / wide)
+        y1 = min(1.0, ((y + (b + h) * height) * scale + dy - top) / high)
+        if x0 < x1 and y0 < y1:
+            items.append((x0, y0, x1 - x0, y1 - y0))
+    box = (left, top, wide, high)
+    whole = box == (0, 0, frame.width, frame.height)
+    return dataclasses.replace(frame, area=None if whole else box, osd=tuple(items))
 
 
 def _time(seconds: float) -> str:

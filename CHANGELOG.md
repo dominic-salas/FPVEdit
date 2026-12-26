@@ -170,8 +170,8 @@
   spamming an easy trick never adds up to a hard one), and the multiplier counts different
   tricks, so variety beats repeating one trick. Everything sits in a panel down one side,
   placed where it covers none of the recording's OSD (found on each recording, so any OSD
-  layout works): a banner with the streak word (GOOD, GREAT, AWESOME, PERFECT, INSANE,
-  UNREAL) that changes as each trick lands, the combo's points and multiplier, and its
+  layout works, in vertical clips too): a banner with the streak word (GOOD, GREAT,
+  AWESOME, PERFECT, INSANE, UNREAL) that changes as each trick lands, the combo's points and multiplier, and its
   last tricks with what each added; a lone trick says JUST ONE. It looks like an 8-bit
   game, all square pixels and flat colours: trick names slam in big, a bar shows the time
   left to chain the next one, each kind of trick lands with its own burst of sparks, bigger

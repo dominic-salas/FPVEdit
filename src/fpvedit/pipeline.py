@@ -66,12 +66,12 @@ from fpvedit.montage import (
 )
 from fpvedit.motion import READS
 from fpvedit.overlay import (
-    VERTICAL,
     OverlayConfig,
     ass_filter,
     ass_for_parts,
     ass_for_segments,
     canvas_for,
+    filled,
 )
 from fpvedit.pairing import Pair, Recording, pair_recordings, turning
 from fpvedit.picture import (
@@ -1540,9 +1540,8 @@ def render_montage(
                     script = work_dir / f"part{number:03d}.ass"
                     shown = _scored_parts(clip, pieces, scored, pairs, runs, learned)
                     if clip.index not in canvases:
-                        canvases[clip.index] = (
-                            VERTICAL if fit.fill else overlay_canvas(tools, clip.info)
-                        )
+                        whole = overlay_canvas(tools, clip.info)
+                        canvases[clip.index] = filled(whole) if fit.fill else whole
                     canvas = canvases[clip.index]
                     script.write_text(
                         ass_for_parts(shown, total=False, config=canvas), encoding="utf-8"
@@ -1882,13 +1881,14 @@ def render_score_clip(
     times = frame_times(tools, info)
     span = score_clip_span(best, _recording_end(info, times))
     run = ComboRun(scores.version, (best,))
+    canvas = filled(overlay_canvas(tools, info))
     return _render_scored(
         tools,
         info,
         times,
         span,
         final,
-        lambda spans: ass_for_segments(run, spans, total=False, config=VERTICAL),
+        lambda spans: ass_for_segments(run, spans, total=False, config=canvas),
         force=force,
         encode=encode,
         progress=progress,
