@@ -259,7 +259,8 @@ edit against them.
 ## Support
 
 FPVEdit is free and open source. If it saves you editing time, you can buy me a coffee on
-[Ko-fi](https://ko-fi.com/dvsalas). Bug reports and pull requests help just as much.
+[Ko-fi](https://ko-fi.com/dvsalas) or support me on [Patreon](https://www.patreon.com/dvsalas).
+Bug reports and pull requests help just as much.
 
 ## Licence
 
