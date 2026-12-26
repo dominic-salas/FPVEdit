@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from fpvedit.attitude import fast_turns
+from fpvedit.attitude import fast_turns, spin_look
 from fpvedit.flight import runs
 from fpvedit.learned import NOT_A_TRICK, LearnedNames, Turn
 from fpvedit.rating import ClipSignals
@@ -37,6 +37,7 @@ from fpvedit.tricks import (
     name_measured,
     name_turn,
     power_loop_frames,
+    spin_name,
     split_s_frames,
     tic_toc_frames,
     trippy_frames,
@@ -45,7 +46,7 @@ from fpvedit.tricks import (
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 
-COMBO_VERSION = 2
+COMBO_VERSION = 3  # 3: a slow lens spin is named only from gravity
 # Points for a turn by how many whole turns it went: half, full, one and a half, double...
 SIZE_POINTS = ((0.5, 100), (1.0, 250), (1.5, 400), (2.0, 600), (2.5, 900), (3.0, 1200))
 # Tricks whose points do not come from their size.
@@ -61,6 +62,7 @@ FIXED_POINTS = {
 STYLE_BONUS = {
     "rodeo flip": 1.6,
     "hurricane flip": 1.6,
+    "laser flip": 1.6,
     "makita flip": 1.6,
     "inverted yaw spin": 1.6,
     "corkscrew": 1.3,
@@ -253,10 +255,14 @@ def find_tricks(
     def inside(start: int, end: int) -> bool:
         return bool(usable[start:end].mean() >= 0.8) if end > start else False
 
-    trippy = trippy_frames(rotation, confidence, np.nan_to_num(signals.approach), fps) & usable
-    for start, end in runs(trippy):
-        found.append((start / fps, end / fps, TRIPPY, 0.0, True, None))
-        taken[start:end] = True
+    # A slow lens spin is named only when gravity saw where the camera looked; a spin
+    # looking about level is a roll or a corkscrew, named from its turns below.
+    lens = trippy_frames(rotation, confidence, np.nan_to_num(signals.approach), fps) & usable
+    for start, end in runs(lens):
+        spun = spin_name(spin_look(signals.attitude, start / fps, end / fps))
+        if spun is not None:
+            found.append((start / fps, end / fps, spun, 0.0, True, None))
+            taken[start:end] = True
     for start, end in tic_toc_frames(rotation, fps, trick_config):
         if inside(start, end) and not taken[start:end].any():
             found.append((start / fps, end / fps, "tic-toc", 0.0, True, None))

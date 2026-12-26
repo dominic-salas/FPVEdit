@@ -20,15 +20,20 @@ how far they went ("half roll", "3/4 front flip").
 The names follow a trick dictionary of 93 freestyle tricks, each measured with these
 signals (`docs/tricks.md`). Besides single turns, the signals tell apart:
 
-- combos, one turn about two axes at once: a back flip with a roll (rodeo flip), a front
-  flip with a roll (hurricane flip), a back flip with a yaw spin (inverted yaw spin) and,
-  when gravity separates roll from yaw, a roll with a yaw spin (makita flip). Rubix cube
-  and laser flips measure the same as these, so they get the nearest of these names;
+- combos, one turn about two axes at once: a flip with a roll (laser flip) and a back
+  flip with a yaw spin (inverted yaw spin). With gravity, a turn on all three axes at
+  once is a rodeo flip. A hurricane flip (a roll, then a roll with a yaw spin) and a
+  slow rubix cube (half flip, roll, half flip) span more than one turn and are not named;
+- a makita flip: a yaw spin flown with the quad on its side (perpendicular to the
+  ground). Only gravity can see the quad is on its side (`attitude.side_yaw`), so without
+  it a makita flip reads as a yaw spin or a flip;
 - a corkscrew: three or more rolls in a row;
 - a tic-toc: three or more quarter turns rocking back and forth on one axis;
-- a trippy spin: a slow, steady spin about the lens axis with nothing coming closer (the
-  camera looks up into open sky or treetops). The same spin with the camera looking down
-  is a tornado dive; only gravity can tell the two apart (`pipeline.measure_turns`).
+- a trippy spin: a reverse orbit, the quad circling a tree or a pillar with its top to
+  it, so the camera looks up and the picture spins slowly and steadily about the lens
+  with nothing coming closer (`trippy_frames`). The same spin looking down is a tornado
+  dive, and looking about level it is a roll or a corkscrew over the ground. Only gravity
+  tells them apart (`attitude.spin_look`), so without it no spin is named either.
 
 Tricks defined by where the quad goes rather than how it turns (plain dives, wall rides,
 taps, perches, skids, gaps, orbits) are not named.
@@ -62,9 +67,11 @@ class TrickConfig:
     # flips and rolls 3.9 and more).
     combo_deg: float = 120.0
     combo_ratio: float = 3.5
-    # A makita flip (roll with yaw) is held to a closer match: a fast roll or spin alone
-    # leaks into the other sideways axis far more than into pitch.
-    makita_ratio: float = 1.5
+    # A makita flip: the quad yawed at least this far (true degrees) while on its side.
+    makita_side_deg: float = 270.0
+    # A rodeo flip: one turn on pitch, roll and yaw at once, each at least this share of the
+    # largest (with gravity, on the quad's own axes).
+    rodeo_share: float = 0.45
     # A sideways turn with yaw and roll the same way is a roll only while yaw stays under
     # this share of roll: the pilot's yaw spins measured 0.74 and up, the rolls (and the
     # Tricktionary's) 0.66 and under, bar one at 0.79.
@@ -76,6 +83,7 @@ class TrickConfig:
     tic_toc_deg: tuple[float, float] = (50.0, 160.0)
     tic_toc_gap_s: float = 1.5
     tic_toc_count: int = 3
+    tic_toc_against: float = 0.5  # cosine: a rock back points within 60 deg of the last's reverse
     # A trippy spin: over `trippy_window_s`, the lens axis turned `trippy_deg` or more,
     # `trippy_share` times more than each other axis, steadily (at least
     # `trippy_steady_rate` in `trippy_steady` of the frames, a median rate at most
@@ -109,15 +117,23 @@ class TrickConfig:
 # Names of a pattern found over several turns or a slow one, not of a single fast turn:
 # gravity measuring one of its turns does not rename it.
 TRIPPY = "trippy spin"
+TORNADO = "tornado dive"
+# Turn names a slow spin about the lens can show before gravity says what it was.
+SPIN_PARTS = frozenset({"roll", "double roll", "yaw spin", "flip", "spin"})
 REVERSE_S = "split-S reverse"
 PATTERNS = frozenset({"power loop", "tic-toc", TRIPPY})
 
+# A flip and a roll in one turn is a laser flip (a rubix cube flown so fast the flip and
+# roll run together); a hurricane flip is a roll, then a roll with a yaw spin, and is not a
+# single turn's name.
+LASER = "laser flip"
+RODEO = "rodeo flip"
 COMBOS = {
-    ("back flip", "roll"): "rodeo flip",
-    ("front flip", "roll"): "hurricane flip",
+    ("back flip", "roll"): LASER,
+    ("front flip", "roll"): LASER,
     ("back flip", "yaw spin"): "inverted yaw spin",
-    ("roll", "yaw spin"): "makita flip",
 }
+MAKITA = "makita flip"
 
 
 def _lateral_kind(yaw: float, roll: float, config: TrickConfig) -> str:
@@ -139,8 +155,7 @@ def _combo(first: float, second: float, kinds: tuple[str, str], config: TrickCon
     """The combo name for a turn of ``first`` and ``second`` degrees about two axes, if it
     is one (``kinds``: the larger axis's name, then the smaller's)."""
     name = COMBOS.get(kinds) or COMBOS.get((kinds[1], kinds[0]))
-    ratio = config.makita_ratio if name == "makita flip" else config.combo_ratio
-    if second < config.combo_deg or first >= ratio * second:
+    if name is None or second < config.combo_deg or first >= config.combo_ratio * second:
         return None
     return name
 
@@ -260,15 +275,17 @@ def tic_toc_frames(
         net = rotation[start:end].sum(axis=0) / fps
         axis = int(np.argmax(np.abs(net)))
         if low <= abs(net[axis]) <= high:
-            turns.append((start, end, axis, bool(net[axis] > 0)))
+            direction = net / float(np.linalg.norm(net))
+            turns.append((start, end, axis, bool(net[axis] > 0), direction))
     found: list[tuple[int, int]] = []
-    run: list[tuple[int, int, int, bool]] = []
+    run: list[tuple[int, int, int, bool, FloatArray]] = []
     for turn in turns:
+        # Rocking back: the same axis the other way, or (a rock that mixes in some of a
+        # second axis, as the gyro shows) a turn pointing mostly against the last one.
+        back = (turn[2] == run[-1][2] and turn[3] != run[-1][3]) if run else False
+        against = bool(run) and float(turn[4] @ run[-1][4]) <= -config.tic_toc_against
         rocks = (
-            bool(run)
-            and turn[2] == run[-1][2]
-            and turn[3] != run[-1][3]
-            and (turn[0] - run[-1][1]) / fps <= config.tic_toc_gap_s
+            bool(run) and (back or against) and (turn[0] - run[-1][1]) / fps <= config.tic_toc_gap_s
         )
         if not rocks:
             if len(run) >= config.tic_toc_count:
@@ -280,6 +297,11 @@ def tic_toc_frames(
     return found
 
 
+def spin_name(look: str | None) -> str | None:
+    """The name of a slow lens spin by where the camera looked (`attitude.spin_look`)."""
+    return {"up": TRIPPY, "down": TORNADO}.get(look or "")
+
+
 def trippy_frames(
     rotation: FloatArray,
     confidence: FloatArray,
@@ -287,7 +309,9 @@ def trippy_frames(
     fps: float,
     config: TrickConfig | None = None,
 ) -> NDArray[np.bool_]:
-    """Per frame: whether it is inside a trippy spin (`TrickConfig`)."""
+    """Per frame: whether it is inside a slow, steady spin about the lens (`TrickConfig`):
+    a trippy spin or a tornado dive once gravity says where the camera looked
+    (`attitude.spin_look`), else neither."""
     config = config or TrickConfig()
     count = len(rotation)
     width = max(2, round(config.trippy_window_s * fps))
@@ -352,10 +376,14 @@ FRACTIONS = {1: "1/4", 2: "1/2", 3: "3/4"}
 def name_measured(turn: Turn, attitude: Attitude, config: TrickConfig | None = None) -> str:
     """Name a turn that gravity checked, from the quad's axes and its measured angle."""
     config = config or TrickConfig()
+    if turn.side_yaw >= config.makita_side_deg:
+        return MAKITA  # yawed on its side, whatever the roll in and out of it
     pitch, yaw, roll = attitude.body_axis(turn)
     flip = "back flip" if pitch > 0 else "front flip"
     sizes = sorted(((abs(pitch), flip), (abs(yaw), "yaw spin"), (abs(roll), "roll")), reverse=True)
-    (top, kind), (second, partner) = sizes[0], sizes[1]
+    (top, kind), (second, partner), (third, _) = sizes
+    if third >= config.rodeo_share * top and third * turn.flow_deg >= config.combo_deg:
+        return RODEO  # pitch, roll and yaw all at once
     combo = _combo(top * turn.flow_deg, second * turn.flow_deg, (kind, partner), config)
     if combo is not None:
         return combo

@@ -30,8 +30,30 @@ NAMES_FILE = "my-names.jsonl"
 NOT_A_TRICK = "not a trick"  # an answer that takes the turn out of the score
 UNSURE = "flip"  # the rules' name for a turn whose axes they cannot tell apart
 # Names too general to show: a turn the rules call one of these is named after the
-# closest Tricktionary trick instead.
-GENERAL = frozenset({UNSURE, "roll"})
+# closest Tricktionary turn instead (`closest_trick`).
+GENERAL = frozenset({UNSURE})
+# The names one turn can be given from its rotation alone. A dictionary clip of a trick
+# that is about where the quad goes (a huck, a Matty flip) still turns like one of these,
+# so its measured turn teaches that turn's name, never the position trick's.
+TURN_NAMES = frozenset(
+    {"back flip", "front flip", "roll", "yaw spin", "laser flip", "inverted yaw spin"}
+)
+TURN_OF = {
+    "shove-it": "yaw spin",
+    "huck": "roll",
+    "wacky roll": "roll",
+    "Matty flip": "front flip",
+    "Rubix cube": "laser flip",
+}
+TURNS = tuple(
+    (TURN_OF.get(name, name), turn)
+    for name, turn in TEMPLATES
+    if TURN_OF.get(name, name) in TURN_NAMES
+)
+# Before December 2026 the rules gave these names to other turns (a flip with a roll was
+# a rodeo or hurricane flip, a roll with a yaw a makita flip). A "yes" to one of them
+# confirmed the old meaning, so it teaches nothing now; a name the pilot picked stays.
+RENAMED = frozenset({"rodeo flip", "hurricane flip", "makita flip"})
 RADIUS = 0.35  # how close two turns must be, as a share of the larger one's size
 MIN_VOTES = 2  # answered turns that must be close before a name is learned
 AGREE = 2 / 3  # share of those that must give the same name
@@ -54,8 +76,9 @@ def distance(a: Sequence[float], b: Sequence[float]) -> float:
 
 
 def closest_trick(turn: Sequence[float]) -> str:
-    """The Tricktionary trick (`tricktionary.py`) whose measured turn is closest to ``turn``."""
-    return min(TEMPLATES, key=lambda template: distance(template[1], turn))[0]
+    """The name of the Tricktionary turn (`tricktionary.py`) closest to ``turn``: only a
+    name one turn can be given (`TURN_NAMES`), never a trick defined by where it was."""
+    return min(TURNS, key=lambda template: distance(template[1], turn))[0]
 
 
 @dataclass(frozen=True)
@@ -71,9 +94,8 @@ class LearnedNames:
 
     def name(self, shown: str, turn: Sequence[float] | None) -> str:
         """The learned name for ``turn`` if the pilot's answers agree on one, else
-        ``shown`` (the rules' name). A turn the rules could only call a plain "flip" or
-        "roll" is named after the closest Tricktionary trick, so the app always says
-        which trick."""
+        ``shown`` (the rules' name). A turn the rules could only call a plain "flip" is
+        named after the closest Tricktionary turn, so the app says which way it went."""
         if turn is None or len(turn) != 3:
             return shown
         votes = Counter(e.name for e in self.examples if distance(e.turn, turn) <= RADIUS)
@@ -113,6 +135,8 @@ def from_answers(entries: Iterable[Mapping[str, Any]]) -> LearnedNames:
         if not isinstance(turn, list) or len(turn) != 3 or not isinstance(answer, str):
             continue
         if not all(isinstance(v, int | float) for v in turn):
+            continue
+        if answer == "yes" and shown in RENAMED:
             continue
         name = shown if answer == "yes" else answer
         if answer == "no" or not isinstance(name, str) or not name:

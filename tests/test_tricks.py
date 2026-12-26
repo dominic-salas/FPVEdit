@@ -29,8 +29,8 @@ def test_turns_are_named_by_their_axis() -> None:
 
 
 def test_two_axes_turned_together_are_a_combo() -> None:
-    assert name_turn(150, -10, 140) == "rodeo flip"  # a back flip and a roll at once
-    assert name_turn(-150, 10, 140) == "hurricane flip"  # a front flip and a roll
+    assert name_turn(150, -10, 140) == "laser flip"  # a back flip and a roll at once
+    assert name_turn(-150, 10, 140) == "laser flip"  # a front flip and a roll
     assert name_turn(180, -200, 60) == "inverted yaw spin"  # a back flip and a yaw spin
     assert name_turn(500, 10, 120) == "double back flip"  # a little roll is not a combo
 
@@ -86,7 +86,18 @@ def test_rocking_back_and_forth_is_a_tic_toc() -> None:
     assert tic_toc_frames(rocking([1, -1, 1], gap=60), 30) == []  # too far apart
 
 
-def test_a_slow_steady_spin_about_the_lens_with_nothing_closing_in_is_a_trippy_spin() -> None:
+def test_a_rock_that_mixes_in_pitch_still_rocks_back() -> None:
+    # The gyro shows a rock back as mostly roll with some pitch, so its largest axis can
+    # change from one rock to the next while it still points against the last one.
+    rotation = rocking([1, -1, 1], gap=9)
+    middle = slice(30 + 18, 30 + 27)
+    rotation[middle] = [-420, 0, -380]  # pitch now the larger axis, still rolling back
+    assert len(tic_toc_frames(rotation, 30)) == 1
+    rotation[middle] = [-420, 0, 380]  # the same roll direction: not rocking back
+    assert tic_toc_frames(rotation, 30) == []
+
+
+def test_a_slow_steady_spin_about_the_lens_with_nothing_closing_in_is_a_lens_spin() -> None:
     fps = 30
     spin = np.zeros((150, 3))
     spin[:, 2] = 130  # steady, about the lens axis
@@ -100,14 +111,14 @@ def test_a_slow_steady_spin_about_the_lens_with_nothing_closing_in_is_a_trippy_s
     assert not trippy_frames(flip, sure, still, fps).any()  # about another axis
 
 
-def test_a_makita_flip_needs_roll_and_yaw_close_to_even() -> None:
+def test_roll_with_yaw_is_no_combo_of_its_own() -> None:
+    # A makita flip is a yaw spin on the quad's side, not roll and yaw mixed: only gravity
+    # can tell (`attitude.side_yaw`), so the flow never names one.
     from fpvedit.tricks import TrickConfig, _combo
 
-    kinds = ("roll", "yaw spin")
-    assert _combo(300, 250, kinds, TrickConfig()) == "makita flip"
-    # A fast roll leaks into yaw: a third as much is still a roll, not a makita flip.
-    assert _combo(400, 180, kinds, TrickConfig()) is None
-    assert _combo(400, 180, ("back flip", "roll"), TrickConfig()) == "rodeo flip"
+    assert _combo(300, 250, ("roll", "yaw spin"), TrickConfig()) is None
+    assert _combo(400, 180, ("back flip", "roll"), TrickConfig()) == "laser flip"
+    assert name_turn(0, 300, 250) != "makita flip"
 
 
 def half_then_dive(pitch: float, fps: int = 30) -> np.ndarray:

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication
 
 from fpvedit.app.labelpage import LabelPage, teaching_order, turns_of
 from fpvedit.app.myratings import MyRatings
-from fpvedit.combo import Combo, ComboRun, Trick, relabel
+from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick, relabel
 from fpvedit.learned import NOT_A_TRICK, Example, LearnedNames, load
 from fpvedit.media import MediaInfo, Tools, VideoStream
 
@@ -28,7 +28,7 @@ def _info(path: Path) -> MediaInfo:
 
 def test_only_measured_turns_are_labelled() -> None:
     tricks = (_trick(1, "roll", ROLL), _trick(3, "power loop", None))
-    run = ComboRun(2, (Combo(tricks, 1000, "NICE", "x"),))
+    run = ComboRun(COMBO_VERSION, (Combo(tricks, 1000, "NICE", "x"),))
     assert [t.name for t in turns_of(run)] == ["roll"]
 
 
@@ -41,9 +41,9 @@ def test_guessed_names_come_first_then_one_of_each_name(tmp_path: Path) -> None:
         (info, _trick(4, "flip", MIXED)),
     ]
     order = teaching_order(items, LearnedNames())
-    # "roll" and "flip" are guesses from the Tricktionary (roll, rodeo flip): one of each
-    # of those first, then the back flip, then the second roll
-    assert [t.start for _, t in order] == [1, 4, 3, 2]
+    # "flip" is a guess from the Tricktionary, so it comes first; then one of each name
+    # (the roll, the back flip), then the second roll
+    assert [t.start for _, t in order] == [4, 1, 3, 2]
 
 
 def test_turns_like_answered_ones_wait(tmp_path: Path) -> None:
@@ -57,7 +57,7 @@ def test_turns_like_answered_ones_wait(tmp_path: Path) -> None:
 
 def test_not_a_trick_leaves_the_score() -> None:
     tricks = (_trick(1, "roll", ROLL), _trick(1.8, "back flip", FLIP))
-    run = ComboRun(2, (Combo(tricks, 1000, "NICE", "x"),))
+    run = ComboRun(COMBO_VERSION, (Combo(tricks, 1000, "NICE", "x"),))
     learned = LearnedNames((Example(ROLL, NOT_A_TRICK), Example(ROLL, NOT_A_TRICK)))
     combo = relabel(run, learned).combos[0]
     assert [t.name for t in combo.tricks] == ["back flip"]

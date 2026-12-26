@@ -39,6 +39,7 @@ TRICK_VALUES = {
     "corkscrew": 1.2,
     "rodeo flip": 1.2,
     "hurricane flip": 1.2,
+    "laser flip": 1.2,
     "makita flip": 1.2,
     "inverted yaw spin": 1.2,
     "back flip": 0.8,

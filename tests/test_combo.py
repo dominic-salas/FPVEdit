@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from fpvedit.attitude import Attitude
 from fpvedit.combo import (
     BAIL,
     COMBO_VERSION,
@@ -265,7 +266,7 @@ def test_combos_survive_a_round_trip_as_text() -> None:
 
 def test_combos_from_another_version_or_broken_text_are_ignored() -> None:
     run = scored(flight(flips=(5.0,)))
-    other = run_to_json(run).replace('"version":2', '"version":99')
+    other = run_to_json(run).replace(f'"version":{COMBO_VERSION}', '"version":99')
     assert run_from_json(other) is None
     assert run_from_json("not json") is None
     assert run_from_json('{"version": 1}') is None
@@ -332,3 +333,23 @@ def test_a_stalled_roll_that_is_finished_is_one_trick() -> None:
     spans = [(30, 42), (49, 58), (150, 162), (168, 180)]
     joined = joined_turns(spans, rotation, FPS, ComboConfig())
     assert joined == [(30, 58, True), (150, 162, False), (168, 180, False)]
+
+
+@pytest.mark.parametrize(
+    ("look", "name"),
+    [(0.6, "trippy spin"), (-0.5, "tornado dive"), (0.0, None), (None, None)],
+)
+def test_a_slow_lens_spin_is_named_only_from_where_gravity_saw_the_camera_look(
+    look: float | None, name: str | None
+) -> None:
+    signals = flight(10.0)
+    rotation = signals.rotation.copy()
+    rotation[round(2.0 * FPS) : round(6.0 * FPS), 2] = 150.0  # 600 degrees about the lens
+    looks = () if look is None else tuple((t, look) for t in np.arange(2.0, 6.0, 0.5))
+    found = Attitude(20.0, (), looks=looks)
+    run = scored(dataclasses.replace(signals, rotation=rotation, attitude=found))
+    names = [trick.name for combo in run.combos for trick in combo.tricks]
+    if name is None:
+        assert not {"trippy spin", "tornado dive"} & set(names)  # a roll over the ground
+    else:
+        assert names == [name]

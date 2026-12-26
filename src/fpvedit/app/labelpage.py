@@ -53,7 +53,7 @@ NAMES = (
     ("7", "double roll"),
     ("8", "corkscrew"),
     ("9", "rodeo flip"),
-    ("0", "hurricane flip"),
+    ("0", "laser flip"),
     ("Q", "makita flip"),
     ("W", "inverted yaw spin"),
     ("E", "split-S"),
