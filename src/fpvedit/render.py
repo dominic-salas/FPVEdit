@@ -47,6 +47,7 @@ from fpvedit.media import (
     AudioFile,
     MediaInfo,
     Tools,
+    frame_gaps,
     output_rate,
     probe,
     run_tool,
@@ -199,6 +200,34 @@ def snap_to_frames(intervals: Sequence[Interval], rate: Fraction) -> tuple[Inter
 def _next_frame(seconds: float, rate: Fraction) -> Fraction:
     index = math.ceil(seconds * float(rate) - BOUNDARY_FRAMES)
     return Fraction(max(0, index)) / rate
+
+
+def without_gaps(
+    intervals: Sequence[Interval], times: NDArray[np.float64] | None, rate: Fraction
+) -> tuple[Interval, ...]:
+    """``intervals`` split around stretches with missing frames (signal loss).
+
+    The picture plays straight across such a gap (`build_filter_graph` renumbers the
+    frames), so the sound and the overlay must leave it out too or they fall behind by
+    its length. Each piece before a gap keeps its last frame for one frame's time; the
+    frames kept are the same as the unsplit intervals'.
+    """
+    if times is None:
+        return tuple(intervals)
+    frame = 1 / float(rate)
+    gaps = [(start + frame, start + length) for start, length in frame_gaps(times, rate)]
+    pieces: list[Interval] = []
+    for interval in intervals:
+        start = interval.start
+        for gap_start, gap_end in gaps:
+            if gap_end <= start or gap_start >= interval.end:
+                continue
+            if gap_start > start:
+                pieces.append(Interval(start, gap_start))
+            start = max(start, gap_end)
+        if interval.end > start:
+            pieces.append(Interval(start, interval.end))
+    return tuple(pieces)
 
 
 def expected_frame_count(

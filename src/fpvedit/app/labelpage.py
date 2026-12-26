@@ -299,7 +299,9 @@ class LabelPage(QWidget):
         self._toast("Answer taken back: name this trick again")
 
     def skip(self) -> None:
+        """Show the next trick; the skipped one comes back later instead of being dropped."""
         if self._current is not None:
+            self._queue.append(self._current)
             self._next()
 
     def _unless_typing(self, slot: Callable[[], object]) -> Callable[[], None]:
@@ -333,7 +335,10 @@ class LabelPage(QWidget):
             self.answer(name)
 
     def _save(self, answer: str) -> None:
-        if self._current is None or time.monotonic() - self._shown_at < MIN_WATCH_S:
+        if self._current is None:
+            return
+        if time.monotonic() - self._shown_at < MIN_WATCH_S:
+            self._toast("Too quick: watch the trick first, then answer")
             return
         info, trick = self._current
         shown = self._shown(trick)

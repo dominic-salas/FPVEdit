@@ -15,8 +15,12 @@ permissions:
   contents: write  # only used to create the draft release on a tag
 
 env:
-  # BtbN's GPL shared build of the FFmpeg 9.0 branch (~87 MB zip, sources: ffmpeg.org).
-  FFMPEG_ZIP: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip
+  # BtbN's GPL shared build of FFmpeg 9.1 (sources: ffmpeg.org), pinned to one dated build
+  # and checked against its SHA-256, so a release never ships an FFmpeg nobody chose.
+  # BtbN prunes old builds: to update, pick a newer autobuild release and copy both the
+  # asset URL and its sha256 (shown on the release page, or `gh api` .assets[].digest).
+  FFMPEG_ZIP: https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-25-12-42/ffmpeg-n9.1-60-g6e8d120833-win64-gpl-shared-9.1.zip
+  FFMPEG_SHA256: 44a9442aef1c470442d1fbf93a0ed764ad72365a49dfa2994f9b4637dc59f9cc
 
 jobs:
   windows:
@@ -42,6 +46,7 @@ jobs:
         shell: bash
         run: |
           curl -L --fail -o ffmpeg.zip "$FFMPEG_ZIP"
+          echo "$FFMPEG_SHA256  ffmpeg.zip" | sha256sum -c -
           7z x -offmpeg ffmpeg.zip > /dev/null
           echo "FFMPEG_BIN=$(cygpath -w "$(ls -d "$PWD"/ffmpeg/*/bin)")" >> "$GITHUB_ENV"
 
