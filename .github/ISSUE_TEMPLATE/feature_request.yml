@@ -1,16 +1,29 @@
 name: Feature request
-description: An idea that would make FPVEdit better for you
+description: An idea that would make okFPV, FPVEdit or FlowFlight better for you
 labels: ["enhancement"]
 body:
+  - type: dropdown
+    id: app
+    attributes:
+      label: Which app
+      description: FlowFlight and AnaHD are tabs in okFPV; FPVEdit also comes on its own.
+      options:
+        - okFPV
+        - FPVEdit
+        - FlowFlight
+        - AnaHD inside okFPV
+        - Something new
+    validations:
+      required: true
   - type: textarea
     id: need
     attributes:
       label: What you want to do
-      description: The montage or editing task you are trying to get done, and what gets in the way today.
+      description: What you are trying to get done, and what gets in the way today.
     validations:
       required: true
   - type: textarea
     id: idea
     attributes:
       label: How it could work
-      description: Optional. Any idea of how FPVEdit could help.
+      description: Optional. Any idea of how the app could help.
