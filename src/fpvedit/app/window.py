@@ -1300,7 +1300,8 @@ def locate_tools(settings: AppSettings) -> Tools | None:
 APP_NAME = "FPVEdit"
 
 
-def run(argv: Sequence[str]) -> int:
+def run(argv: Sequence[str], started: Callable[[], None] = lambda: None) -> int:
+    """Open the app and stay until it closes; ``started`` is called once the window shows."""
     app = QApplication(list(argv))
     # Settings need an organisation name to be stored at all (without one, Qt keeps them
     # only until the app closes): HKEY_CURRENT_USER\Software\FPVEdit on Windows.
@@ -1320,4 +1321,5 @@ def run(argv: Sequence[str]) -> int:
     window = MainWindow(tools, cache_folder(), settings, log_file)
     window.add_paths([Path(arg) for arg in argv[1:]])
     window.show()
+    started()
     return app.exec()

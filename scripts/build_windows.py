@@ -20,9 +20,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from check_build import check
+
 ROOT = Path(__file__).resolve().parent.parent
 APP_NAME = "FPVEdit"
-CLI_NAME = "fpvedit"
+# Windows ignores case in file names: this must differ from APP_NAME by more than case, or
+# the command-line tool replaces the app.
+CLI_NAME = "fpvedit-cli"
 LICENSED_PACKAGES = ("PySide6-Essentials", "shiboken6", "numpy", "opencv-python-headless")
 
 
@@ -146,7 +150,10 @@ def main() -> int:
     app = pyinstaller(build, args.out, APP_NAME, "fpvedit.app", icon, windowed=True)
     # The command-line tool, in the same folder: its own small exe, the app's libraries.
     cli = pyinstaller(build, build / "cli", CLI_NAME, "fpvedit.cli", icon, windowed=False)
-    shutil.copy2(cli / f"{CLI_NAME}.exe", app / f"{CLI_NAME}.exe")
+    tool = app / f"{CLI_NAME}.exe"
+    if tool.exists():
+        raise SystemExit(f"{tool} would replace the app")
+    shutil.copy2(cli / tool.name, tool)
     shutil.copytree(cli / "_internal", app / "_internal", dirs_exist_ok=True)
     # OpenCV's own video I/O (an FFmpeg build of ~30 MB) is never used: FFmpeg does that.
     for unused in (app / "_internal" / "cv2").glob("opencv_videoio_ffmpeg*.dll"):
@@ -154,6 +161,7 @@ def main() -> int:
     licence = copy_ffmpeg(args.ffmpeg, app / "ffmpeg") if args.ffmpeg else None
     copy_licences(app / "licenses", licence)
     size = sum(p.stat().st_size for p in app.rglob("*") if p.is_file()) / 1e6
+    check(app, APP_NAME, CLI_NAME)
     print(f"Built {app} ({size:.0f} MB, FFmpeg: {licence or 'not included'})")
     return 0
 

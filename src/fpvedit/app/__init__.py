@@ -9,6 +9,8 @@ import importlib.util
 import multiprocessing
 import sys
 
+CHECK_ARG = "--start-check"  # open the window, close it again: exit code 0 when it opened
+
 
 def main() -> int:
     # In the standalone build, analysis worker processes start this same program;
@@ -21,6 +23,10 @@ def main() -> int:
         )
         print(message, file=sys.stderr)
         return 1
+    if CHECK_ARG in sys.argv[1:]:
+        from fpvedit.app.startcheck import start_check
+
+        return start_check()
     from fpvedit.app.window import run
 
     return run(sys.argv)

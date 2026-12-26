@@ -27,7 +27,7 @@ from fpvedit.render import (
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="fpvedit",
+        prog=Path(sys.executable).stem if getattr(sys, "frozen", False) else "fpvedit",
         description=(
             "Turn raw FPV freestyle recordings into one montage of their best shots, or "
             "(with --trim) edit one recording down to its flying."
