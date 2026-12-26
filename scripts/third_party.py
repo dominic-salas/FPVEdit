@@ -18,6 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "THIRD_PARTY_LICENSES.md"
 FONTS = ROOT / "src" / "fpvedit" / "app" / "fonts"
+# Texts the packages don't bring themselves: Qt's (LGPL, which adds to the GPL) and Python's.
+LICENCE_TEXTS = ROOT / "packaging" / "licences"
 PACKAGES = ("PySide6-Essentials", "shiboken6", "numpy", "opencv-python-headless")
 # The FFmpeg build of the current releases, pinned in .github/workflows/release.yml.
 FFMPEG_BUILD = "n9.1-60-g6e8d120833"
@@ -88,13 +90,15 @@ def notices(build: str | None, gpl: bool = True) -> str:
         version = importlib.metadata.version(package)
         lines.append(f"| {package} | {version} | {licence(package)} |")
     lines += [
-        "| Python | | PSF License |",
+        "| Python | | PSF License: `Python-LICENSE.txt` |",
+        "| OpenSSL and others in Python | | see `Python-bundled-software-LICENSES.txt` |",
         "| PyInstaller bootloader | | GPL-2.0 with an exception for bundled programs |",
         *(f"| {font} (font) | | SIL Open Font License 1.1 |" for font in fonts()),
         "",
         "## Qt for Python (LGPL-3.0)",
         "",
-        "PySide6, shiboken6 and the Qt libraries are used unmodified, as separate library files.",
+        "PySide6, shiboken6 and the Qt libraries are used unmodified, as separate library files,",
+        "under the LGPL-3.0: `LGPL-3.0.txt`, which adds to `GPL-3.0.txt`.",
         "You may use your own build of them: replace the files in an installed copy, or, for the",
         "Microsoft Store version, whose files Windows protects, build the app from its public",
         "source with `scripts/build_windows.py`. Qt's source: https://download.qt.io.",

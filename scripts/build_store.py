@@ -6,7 +6,7 @@
 ``--tools`` is the folder with ``makeappx.exe`` and ``makepri.exe`` from the Windows SDK
 (or the Microsoft.Windows.SDK.BuildTools package). Without it only the package's folder is
 made, which works on any system. The package is not signed: the Store signs it. See
-docs/store.md.
+docs/releasing.md.
 """
 
 from __future__ import annotations
