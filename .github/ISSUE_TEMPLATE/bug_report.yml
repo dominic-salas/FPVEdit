@@ -1,11 +1,24 @@
 name: Bug report
-description: Something does not work as it should
+description: Something in okFPV, FPVEdit or FlowFlight does not work as it should
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
         Thanks for reporting. Please do not attach recordings unless you are happy for them to be public.
+  - type: dropdown
+    id: app
+    attributes:
+      label: Which app
+      description: FlowFlight and AnaHD are tabs in okFPV; FPVEdit also comes on its own.
+      options:
+        - okFPV
+        - FPVEdit
+        - FlowFlight
+        - AnaHD inside okFPV
+        - Not sure
+    validations:
+      required: true
   - type: textarea
     id: what
     attributes:
@@ -16,11 +29,17 @@ body:
   - type: input
     id: version
     attributes:
-      label: FPVEdit version
-      description: Menu > About, or `fpvedit --version`.
-      placeholder: "1.0.0"
+      label: Version
+      description: Filled in when you come from the app's menu. Otherwise see Menu > About, or `fpvedit --version`.
+      placeholder: "FPVEdit 1.1.0"
     validations:
       required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows version
+      description: Or your Linux distribution. Filled in when you come from the app's menu.
+      placeholder: "Windows 11"
   - type: dropdown
     id: how
     attributes:
@@ -39,5 +58,5 @@ body:
     id: log
     attributes:
       label: Log
-      description: Menu > Open the log folder; paste the end of fpvedit.log.
+      description: Menu > Open the log folder; paste the end of fpvedit.log. It can hold file names and folders (with your Windows user name); take out what you do not want to be public.
       render: text
