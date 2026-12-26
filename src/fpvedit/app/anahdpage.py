@@ -32,6 +32,7 @@ from PySide6.QtGui import QDesktopServices, QWindow
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import QLabel, QProgressBar, QStackedLayout, QVBoxLayout, QWidget
 
+from fpvedit.app import storeapp
 from fpvedit.app.widgets import button
 
 ANAHD_PAGE = "https://dvsalas.com/anahd"
@@ -324,7 +325,7 @@ class AnaHDPage(QWidget):
         version: Callable[[], Version | None] | None = None,
         session: Session | None = None,
         getter: Getter | None = None,
-        can_install: bool = sys.platform == "win32",
+        can_install: bool | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -334,7 +335,13 @@ class AnaHDPage(QWidget):
         self._version = version or installed_version
         self._session: Session = session or EmbeddedAnaHD(self)
         self._getter: Getter = getter or ReleaseGetter(self)
-        self._can_install = can_install
+        # An installer run by a Store app could end up in that app's private storage, so
+        # there the pilot gets AnaHD from its own page.
+        self._can_install = (
+            sys.platform == "win32" and storeapp.package_family() is None
+            if can_install is None
+            else can_install
+        )
         self._busy_getting = False
         self._embedded: QWidget | None = None
 
@@ -431,6 +438,8 @@ class AnaHDPage(QWidget):
         self._bar.hide()
         self._cancel.hide()
         self._status.setText("")
+        if not self._can_install and action:
+            self._status.setText("Install it from its website, then come back to this page.")
         self._action.setText(action if self._can_install else "Open AnaHD website")
         self._action.show()
 

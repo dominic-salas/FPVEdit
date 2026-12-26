@@ -62,7 +62,7 @@ from PySide6.QtWidgets import (
 )
 
 from fpvedit import OKFPV_VERSION, __version__, scenery
-from fpvedit.app import brand, theme, windowchrome
+from fpvedit.app import brand, storeapp, theme, windowchrome
 from fpvedit.app.anahdpage import AnaHDPage
 from fpvedit.app.analyser import BackgroundAnalysis
 from fpvedit.app.brand import Brand, Mark, app_icon
@@ -2293,7 +2293,14 @@ def open_history(name: str) -> FlightHistory | None:
 
 def data_folder(name: str) -> Path | None:
     r"""Where the app called ``name`` keeps ratings, saved measurements and logs:
-    %LOCALAPPDATA%\<name> on Windows, ~/.local/share/<name> on Linux."""
+    %LOCALAPPDATA%\<name> on Windows, ~/.local/share/<name> on Linux, and the app's own
+    folder when it comes from the Microsoft Store."""
+    root = storeapp.data_root()
+    return root / name if root is not None else installed_data_folder(name)
+
+
+def installed_data_folder(name: str) -> Path | None:
+    """The data folder of the app called ``name`` when it was not installed from the Store."""
     base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
     return Path(base) / name if base else None
 
@@ -2333,22 +2340,34 @@ def locate_tools(settings: AppSettings, name: str) -> Tools | None:
 
 
 def carry_over(product: Product, settings: QSettings) -> str:
-    """okFPV's first start copies what the pilot has in FPVEdit. Returns a line for the log."""
-    source, target = data_folder(FPVEDIT.name), data_folder(product.name)
-    if product == FPVEDIT or source is None or target is None:
+    """okFPV's first start copies what the pilot has in FPVEdit; the Store's okFPV rather copies
+    an okFPV installed from GitHub, if there is one. Returns a line for the log."""
+    target = data_folder(product.name)
+    if product == FPVEDIT or target is None:
         return ""
-    try:
-        data = bring_data(source, target)
-    except (OSError, sqlite3.Error) as error:
-        return f"could not copy FPVEdit's ratings and scores: {error}"
-    if data:
-        theirs = QSettings(FPVEDIT.name, FPVEDIT.name)
-        bring_settings(theirs, settings, videos_folder(FPVEDIT.name))
-    return "first start: copied FPVEdit's ratings, scores and settings" if data else ""
+    earlier = (OKFPV, FPVEDIT) if storeapp.data_root() is not None else (FPVEDIT,)
+    for app in earlier:
+        source = installed_data_folder(app.name)
+        if source is None:
+            continue
+        try:
+            copied = bring_data(source, target)
+        except (OSError, sqlite3.Error) as error:
+            return f"could not copy {app.name}'s ratings and scores: {error}"
+        if copied:
+            bring_settings(installed_settings(app.name), settings, videos_folder(app.name))
+            return f"first start: copied {app.name}'s ratings, scores and settings"
+    return ""
+
+
+def installed_settings(name: str) -> QSettings:
+    """The settings of the app called ``name`` when it was not installed from the Store."""
+    return QSettings(name, name)
 
 
 def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
-    if sys.platform == "win32":
+    packaged = storeapp.package_family() is not None
+    if sys.platform == "win32" and not packaged:  # Windows names a Store app itself
         # Its own taskbar entry and icon, not those of the Python that runs it from source.
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(product.app_id)
     app = QApplication(list(argv))
@@ -2359,6 +2378,7 @@ def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
     app.setApplicationDisplayName(product.name)
     app.setApplicationVersion(product.version)
     app.setWindowIcon(app_icon(product.brand))
+    storeapp.settle_in()
     carried = carry_over(product, QSettings())
     base = data_folder(product.name)
     log_file = start_logging(base / "logs") if base else None
@@ -2373,7 +2393,8 @@ def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
     window = MainWindow(tools, cache_folder(product.name), settings, log_file, product)
     label = LABEL_ARG in argv[1:]  # open straight on the label screen
     window.add_paths([Path(arg) for arg in argv[1:] if arg != LABEL_ARG])
-    set_window_identity(int(window.winId()), product.brand, product.app_id)
+    if not packaged:
+        set_window_identity(int(window.winId()), product.brand, product.app_id)
     window.show()
     if label:
         window.open_labeling(newest=True)

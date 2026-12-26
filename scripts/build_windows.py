@@ -23,6 +23,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from third_party import PACKAGES, notices
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -34,7 +36,6 @@ class App:
 
 
 APPS = {app.name: app for app in (App("FPVEdit", "main", "fpvedit"), App("okFPV", "okfpv", None))}
-LICENSED_PACKAGES = ("PySide6-Essentials", "shiboken6", "numpy", "opencv-python-headless")
 
 
 def draw_installer(name: str, folder: Path) -> None:
@@ -67,9 +68,9 @@ def version_file(name: str, version: str, path: Path) -> Path:
     return path
 
 
-def copy_ffmpeg(source: Path, target: Path) -> str:
+def copy_ffmpeg(source: Path, target: Path) -> tuple[str, bool]:
     """Copy ffmpeg, ffprobe (and ffplay, which plays the music in the app's preview, when
-    the build has it) and their DLLs; return the build's licence ("GPL" or "LGPL")."""
+    the build has it) and their DLLs; return the build's version and whether it is a GPL one."""
     for name in ("ffmpeg.exe", "ffprobe.exe"):
         if not (source / name).is_file():
             raise SystemExit(f"{source} has no {name}")
@@ -87,15 +88,16 @@ def copy_ffmpeg(source: Path, target: Path) -> str:
         text=True,
         check=True,
     ).stdout
-    return "GPL" if "--enable-gpl" in version else "LGPL"
+    build = version.split()[2]  # "ffmpeg version n9.1-60-g6e8d120833-20261225 Copyright ..."
+    return build, "--enable-gpl" in version
 
 
-def copy_licences(name: str, target: Path, ffmpeg_licence: str | None) -> None:
+def copy_licences(name: str, target: Path, ffmpeg: tuple[str, bool] | None) -> None:
     target.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "LICENSE", target / f"{name}-LICENSE.txt")
     for font_licence in (ROOT / "src" / "fpvedit" / "app" / "fonts").glob("*-OFL.txt"):
         shutil.copy2(font_licence, target / font_licence.name)
-    for package in LICENSED_PACKAGES:
+    for package in PACKAGES:
         distribution = importlib.metadata.distribution(package)
         for file in distribution.files or []:
             upper = file.name.upper()
@@ -103,25 +105,8 @@ def copy_licences(name: str, target: Path, ffmpeg_licence: str | None) -> None:
                 source = Path(str(file.locate()))
                 if source.is_file():
                     shutil.copy2(source, target / f"{package}-{file.name}")
-    ffmpeg = (
-        f"FFmpeg ({ffmpeg_licence} build) is included in the ffmpeg folder and runs as a "
-        "separate program. Its source code is available from https://ffmpeg.org/download.html "
-        "(see the version printed by ffmpeg -version)."
-        if ffmpeg_licence
-        else "FFmpeg is not included; the FFmpeg installed on this computer is used."
-    )
-    (target / "THIRD-PARTY-NOTICES.txt").write_text(
-        f"{name} is MIT licensed ({name}-LICENSE.txt). It includes:\n"
-        "- Python (PSF License) and the PyInstaller bootloader (GPL-2.0 with an exception "
-        "that allows distribution with any program)\n"
-        "- Qt for Python: PySide6 and shiboken6 (LGPL-3.0), used unmodified as shared "
-        "libraries; you may replace them with your own build of the same version\n"
-        "- NumPy (BSD-3-Clause), OpenCV (Apache-2.0)\n"
-        "- The fonts Sofia Sans, Martian Mono and Bungee (SIL Open Font License 1.1)\n"
-        f"- {ffmpeg}\n"
-        "The licence texts of these packages are in this folder.\n",
-        encoding="utf-8",
-    )
+    version, gpl = ffmpeg or (None, True)
+    (target / "THIRD-PARTY-NOTICES.txt").write_text(notices(version, gpl), encoding="utf-8")
 
 
 def pyinstaller(
@@ -185,10 +170,10 @@ def main() -> int:
     # OpenCV's own video I/O (an FFmpeg build of ~30 MB) is never used: FFmpeg does that.
     for unused in (app / "_internal" / "cv2").glob("opencv_videoio_ffmpeg*.dll"):
         unused.unlink()
-    licence = copy_ffmpeg(args.ffmpeg, app / "ffmpeg") if args.ffmpeg else None
-    copy_licences(chosen.name, app / "licenses", licence)
+    ffmpeg = copy_ffmpeg(args.ffmpeg, app / "ffmpeg") if args.ffmpeg else None
+    copy_licences(chosen.name, app / "licenses", ffmpeg)
     size = sum(p.stat().st_size for p in app.rglob("*") if p.is_file()) / 1e6
-    print(f"Built {app} ({size:.0f} MB, FFmpeg: {licence or 'not included'})")
+    print(f"Built {app} ({size:.0f} MB, FFmpeg: {ffmpeg[0] if ffmpeg else 'not included'})")
     return 0
 
 

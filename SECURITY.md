@@ -18,7 +18,9 @@ fixed response time.
   only the montage you ask for (never over an existing file unless you choose to replace it),
   temporary files, and its own data folder (`%LOCALAPPDATA%\FPVEdit`).
 - It makes no network connections, except that the optional image model (only when running
-  from source with the `ml` extra) downloads its weights from Hugging Face once.
+  from source with the `ml` extra) downloads its weights from Hugging Face once, and that
+  okFPV's AnaHD page downloads AnaHD's installer from GitHub when you ask for it, and checks
+  it against the published SHA-256 before running it.
 - It runs FFmpeg (included in the Windows build) as a separate program, with arguments passed
   as a list, never through a shell.
 - The installer is not code-signed. Download it only from this repository's

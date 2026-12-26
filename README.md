@@ -150,7 +150,8 @@ it to choose another.
 
 ## Privacy
 
-Everything runs on your computer. Nothing is uploaded and there is no account or telemetry.
+Everything runs on your computer. Nothing is uploaded and there is no account or telemetry
+([privacy policy](docs/privacy.md)).
 Your ratings, saved measurements and log are kept in `%LOCALAPPDATA%\FPVEdit`
 (Linux: `~/.local/share/FPVEdit`) and settings in the registry under
 `HKEY_CURRENT_USER\Software\FPVEdit`. Settings > Saved measurements > Clear and
@@ -278,7 +279,8 @@ Bug reports and pull requests help just as much.
 FPVEdit is MIT licensed ([LICENSE](LICENSE)). The Windows build includes FFmpeg (GPL build,
 run as a separate program; source at https://ffmpeg.org), Qt for Python (LGPL-3.0), Python,
 NumPy, OpenCV and the fonts Sofia Sans, Martian Mono and Bungee (SIL Open Font License); their
-licences are in the `licenses` folder of the installation. The
+licences are in the `licenses` folder of the installation, and
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) lists them all. The
 optional image model's weights are Google's SigLIP 2 (Apache-2.0), downloaded on first use
 and never shipped. The optional gravity model is GeoCalib by Veicht, Sarlin, Lindenberger and
 Pollefeys (ECCV 2024, https://github.com/cvg/GeoCalib): code Apache-2.0, weights CC-BY-4.0,
