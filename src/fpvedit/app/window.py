@@ -94,6 +94,7 @@ from fpvedit.app.dialogs import (
     ask_for_ffmpeg,
     keep_montage,
 )
+from fpvedit.app.feedback import bug_url, request_url
 from fpvedit.app.homepage import FLOWFLIGHT, MODULES, HomePage, ModuleTab, SandwichButton
 from fpvedit.app.labelpage import LabelPage, turns_of
 from fpvedit.app.logs import start_logging
@@ -788,6 +789,9 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(action("Open the data folder", self._open_data))
         menu.addAction(action("Open the log folder", self._open_log))
+        menu.addSeparator()
+        menu.addAction(action("Report a bug…", self._report_bug))
+        menu.addAction(action("Request a feature…", self._request_feature))
         menu.addAction(action(f"About {self._product.name}", self._about))
         menu.addSeparator()
         menu.addAction(action("Quit", self.close, QKeySequence.StandardKey.Quit))
@@ -2241,6 +2245,19 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._log_file.parent)))
         else:
             QMessageBox.information(self, "Log folder", "The log could not be created.")
+
+    def _report_bug(self) -> None:
+        self._open_form(bug_url(self._product.name, self._product.version))
+
+    def _request_feature(self) -> None:
+        self._open_form(request_url())
+
+    def _open_form(self, url: str) -> None:
+        if not QDesktopServices.openUrl(QUrl(url)):
+            page = url.partition("?")[0]
+            QMessageBox.information(
+                self, "GitHub", f"The browser could not be opened. The page is {page}"
+            )
 
     def _about(self) -> None:
         try:

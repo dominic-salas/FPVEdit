@@ -173,6 +173,17 @@ from FPVEdit (saved measurements are made again); after that the two apps are se
 
 Known limitations are listed in [docs/limitations.md](docs/limitations.md).
 
+## Report a bug or request a feature
+
+For okFPV, FPVEdit and FlowFlight alike:
+
+- [**Report a bug**](https://github.com/dominic-salas/FPVEdit/issues/new?template=bug_report.yml)
+- [**Request a feature**](https://github.com/dominic-salas/FPVEdit/issues/new?template=feature_request.yml)
+
+You need a free GitHub account, and what you post is public. Versions after FPVEdit 1.1.0 and
+okFPV 0.1.0 have the same two links in their menu; **Report a bug** there fills in the app's and
+Windows' versions. The app only opens the page: nothing is sent until you submit it.
+
 ## Command line
 
 The installer includes the command-line tool `fpvedit-cli.exe` (in the install folder; in
