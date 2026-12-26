@@ -1,5 +1,5 @@
-"""The Pilot page: Freestyle and Flow over time, a scorecard for every flight, and the
-tricks in them (`trickspage.py`)."""
+"""The FlowFlight page: the combo sounds its videos play, Freestyle and Flow over time, a
+scorecard for every flight, and the tricks in them (`trickspage.py`)."""
 
 from __future__ import annotations
 
@@ -67,6 +67,23 @@ def _label(text: str = "", role: str = "eyebrow") -> QLabel:
     widget = QLabel(text)
     widget.setProperty("role", role)
     return widget
+
+
+def describe_sounds(count: int, folder: Path | None) -> str:
+    """What the combo sounds do in this pilot's videos, or how to add them (`streak.py`)."""
+    if count:
+        which = f"the next of your {count} sounds, then the last one repeats"
+        return (
+            f"Combo sounds are on: each trick in a combo lands with "
+            f"{which if count > 1 else 'your sound'}. "
+            "Hear them in Save replay and Save score clip."
+        )
+    if folder is None:
+        return ""
+    return (
+        "No combo sounds yet, so replays play only the recording's own sound. To hear each "
+        f"trick land a step higher, put sound files named 1, 2, 3 and so on in {folder}"
+    )
 
 
 VIEWS = (
@@ -231,6 +248,11 @@ class PilotPage(QWidget):
         top.addWidget(self._tricks_button)
         top.addWidget(self._filter)
 
+        self._sounds = _label("", "hero")
+        self._sounds.setWordWrap(True)
+        self._sounds.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.show_sounds(0, None)
+
         self._status = _label("", "muted")  # what is being read, or could not be
         self._status.setWordWrap(True)
         self._turn_on = button("Turn scoring on", self.turn_on.emit)
@@ -306,15 +328,15 @@ class PilotPage(QWidget):
         self._combo_chain.setWordWrap(True)
         self._replay = QPushButton("Save replay")
         self._replay.setToolTip(
-            "Makes a video of the whole flight with the tricks and combo points drawn over "
-            "it. The recording itself is not changed."
+            "Makes a video of the whole flight with your combo sounds as the tricks land, and "
+            "their names and points drawn over it. The recording itself is not changed."
         )
         self._replay.clicked.connect(self._ask_replay)
         self._replay.hide()
         self._clip = QPushButton("Save score clip")
         self._clip.setToolTip(
-            "Makes a 15 to 30 second vertical video of the best combo, to post if you want "
-            "to. Nothing is uploaded."
+            "Makes a 15 to 30 second vertical video of the best combo with your combo sounds, "
+            "to post if you want to. Nothing is uploaded."
         )
         self._clip.clicked.connect(self._ask_clip)
         self._clip.hide()
@@ -376,6 +398,7 @@ class PilotPage(QWidget):
         layout.setContentsMargins(24, 16, 24, 16)
         layout.setSpacing(12)
         layout.addLayout(top)
+        layout.addWidget(self._sounds)
         layout.addLayout(status)
         layout.addLayout(stats)
         layout.addWidget(self._recap)
@@ -395,6 +418,12 @@ class PilotPage(QWidget):
             self._tricks.stop()
         else:
             self._tricks.show_flights(self._shown)
+
+    def show_sounds(self, count: int, folder: Path | None) -> None:
+        """Say that ``count`` combo sounds play in the videos made here, or where they go."""
+        text = describe_sounds(count, folder)
+        self._sounds.setText(text)
+        self._sounds.setVisible(bool(text))
 
     def show_status(self, text: str, *, scoring: bool) -> None:
         """What is being read or could not be; with ``scoring`` off, that and a way back."""

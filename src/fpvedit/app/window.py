@@ -1047,6 +1047,7 @@ class MainWindow(QMainWindow):
     def _open_pilot(self) -> None:
         if self._pilot is not None and not self._busy():
             self._pilot.refresh()
+            self._pilot.show_sounds(len(self._streak_sounds()), self._streak_folder())
             self._show_page(self.PILOT)
             if self._import is not None:
                 self._analyse(self._import.waiting)  # again after a cancel
@@ -1145,11 +1146,14 @@ class MainWindow(QMainWindow):
             return None
         return new
 
+    def _streak_folder(self) -> Path | None:
+        base = data_folder(self._product.name)
+        return base / STREAK_FOLDER if base else None
+
     def _streak_sounds(self) -> tuple[Path, ...]:
         """The combo sounds the pilot put in the data folder's "streak sounds" folder,
         lowest step first (`streak.py`); none when it is missing or empty."""
-        base = data_folder(self._product.name)
-        return streak_sounds(base / STREAK_FOLDER if base else None)
+        return streak_sounds(self._streak_folder())
 
     def _make_replay(self, flight: Flight, *, clip: bool) -> None:
         """Save the flight's replay (the whole recording with its combo score over it), or
@@ -1987,6 +1991,8 @@ class MainWindow(QMainWindow):
             self,
             duration=total,
             remember=lambda f: not is_removable(f),
+            combo_sounds=len(self._streak_sounds()),
+            has_music=bool(music),
         )
         if not dialog.exec() or dialog.choice is None:
             return

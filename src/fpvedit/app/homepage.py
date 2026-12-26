@@ -57,7 +57,11 @@ class Module:
         return self.brand.colour(palette)
 
 
-FLOWFLIGHT = Module(brand.FLOWFLIGHT, "Score your flights", "Track Freestyle and Flow over time.")
+FLOWFLIGHT = Module(
+    brand.FLOWFLIGHT,
+    "Hear your combos build",
+    "Each trick you link plays a higher sound. Scores every flight.",
+)
 FPVEDIT = Module(brand.FPVEDIT, "Cut your best shots", "Finds the best moments and makes one edit.")
 ANAHD = Module(brand.ANAHD, "Clean analog footage", "Repairs breakup and upscales to HD.")
 MODULES = (FLOWFLIGHT, FPVEDIT, ANAHD)

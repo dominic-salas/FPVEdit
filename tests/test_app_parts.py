@@ -470,6 +470,25 @@ def test_export_warns_only_when_a_vertical_montage_is_too_long(tmp_path: Path) -
     assert short._length_note.isHidden()
 
 
+def test_export_says_when_the_combo_score_will_have_no_sounds(tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QWidget
+
+    from fpvedit.app.dialogs import ExportDialog
+
+    QApplication.instance() or QApplication([])
+    parent = QWidget()
+    settings = settings_in(tmp_path)
+    cases = ((8, False, ""), (0, False, "no combo sounds yet"), (8, True, "music replaces"))
+    for sounds, music, said in cases:
+        dialog = ExportDialog(
+            tmp_path / "m.mp4", settings, "", parent, combo_sounds=sounds, has_music=music
+        )
+        assert dialog._sound_note.isHidden()  # the combo score is off by default
+        dialog._score.setChecked(True)
+        assert dialog._sound_note.isHidden() == (not said)
+        assert said in dialog._sound_note.text()
+
+
 def test_a_shot_title_names_only_its_biggest_kind_of_moment() -> None:
     from fpvedit.app.review import headline
     from fpvedit.montage import Moment, MomentKind, Shot

@@ -73,3 +73,16 @@ def test_mixing_adds_the_sound_where_the_trick_lands(tmp_path: Path) -> None:
     assert loud[:rate].max() < 100  # silent before the cue
     assert loud[round(1.55 * rate) : round(1.65 * rate)].max() > 5000
     assert mix_cues(tools, base, [], [step], tmp_path / "none.wav") == base
+
+
+def test_the_flowflight_page_says_what_the_sounds_do_or_where_they_go() -> None:
+    pytest.importorskip("PySide6")
+    from fpvedit.app.pilotpage import describe_sounds
+
+    folder = Path("data") / "streak sounds"
+    some = describe_sounds(8, folder)
+    assert "your 8 sounds, then the last one repeats" in some and str(folder) not in some
+    assert "lands with your sound." in describe_sounds(1, folder)
+    none = describe_sounds(0, folder)
+    assert none.startswith("No combo sounds yet") and none.endswith(str(folder))
+    assert describe_sounds(0, None) == ""

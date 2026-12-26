@@ -95,7 +95,7 @@ class AppSettings:
 
     @property
     def score_overlay(self) -> bool:
-        """Draw trick names and combo points over the exported shots (off by default)."""
+        """Add combo sounds, trick names and points to the exported shots (off by default)."""
         return str(self._store.value("export/score_overlay", "false")).lower() == "true"
 
     @score_overlay.setter

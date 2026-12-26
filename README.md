@@ -42,8 +42,8 @@ never touched.
   <img src="docs/images/okfpv-light.png" height="60" alt="okFPV">
 </picture>
 
-okFPV is FPVEdit together with FlowFlight, which scores your flights, and
-[AnaHD](https://dvsalas.com/anahd), which cleans up analog recordings (an optional download
+okFPV is FPVEdit together with FlowFlight, which plays a rising sound for every trick you
+link and scores your flights, and [AnaHD](https://dvsalas.com/anahd), which cleans up analog recordings (an optional download
 inside the app). It is a preview, with its own installer under
 [Releases](https://github.com/dominic-salas/FPVEdit/releases), and installs beside FPVEdit.
 
@@ -64,6 +64,28 @@ inside the app). It is a preview, with its own installer under
   </picture>
 </p>
 
+### FlowFlight: hear your combos build
+
+Every trick in a combo lands with a sound, and each sound is a step higher than the last, as in
+a skateboarding game. When you reach the top sound it repeats for as long as you keep the combo
+going, and the next combo starts again from the bottom. The trick's name and points appear on
+the video at the same moment.
+
+**The sounds are your own files; none come with the app.** Until you add some, the videos have
+only the recording's own sound. Put WAV, MP3, OGG, FLAC or M4A files in
+`%LOCALAPPDATA%\okFPV\streak sounds` (in FPVEdit, `%LOCALAPPDATA%\FPVEdit\streak sounds`), named
+in the order they should play: `1.wav`, `2.wav`, `3.wav` and so on. Any number works.
+
+You hear them in the videos the app makes:
+
+- **Save replay**: the whole flight with its combos.
+- **Save score clip**: a 15 to 30 second vertical video of the flight's best combo.
+- **Export a montage** with **Combo score** ticked and no music. Music replaces the combo sounds.
+
+The previews inside the app are silent, and the command line does not add combo sounds.
+
+FlowFlight also gives each flight a Freestyle and a Flow score and tracks them over time.
+
 ## Making a montage
 
 1. **Add clips**: drop recordings or folders onto the window (a folder adds the `.ts` and
@@ -77,7 +99,8 @@ inside the app). It is a preview, with its own installer under
    recordings' own sound, which the preview does not play. Ctrl+Z undoes.
    If you have edited the montage, the app asks before anything starts it again.
 4. **Export**: an H.264 MP4, as recorded (landscape) or **vertical 1080x1920 for Reels, Shorts
-   and TikTok** (the middle of each shot, filling the screen). Your recordings are never changed.
+   and TikTok** (the middle of each shot, filling the screen). Tick **Combo score** for the combo
+   sounds, trick names and points. Your recordings are never changed.
 
 **Rate shots** (1-5 stars, on the montage page or the Rate shots screen) to teach FPVEdit
 what you like. With Settings > My ratings turned on, the next montage leaves out shots it

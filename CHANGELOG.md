@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Combo sounds come first.** Home, the FlowFlight page, the export window and the README now lead
+  with the sound each linked trick plays, one step higher every time. The FlowFlight page says
+  how many sounds you have or which folder to put them in, and the export window says when
+  music replaces them.
 - **A logo for every app.** okFPV, FPVEdit, FlowFlight and AnaHD each have their own, drawn in
   dots like their names, in the header, on the tabs, on the program and in the installer. FPVEdit
   no longer shares okFPV's goggles, and its name is green like its tab.

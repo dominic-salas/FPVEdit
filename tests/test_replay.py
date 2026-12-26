@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 
@@ -77,6 +78,50 @@ def test_replay_keeps_the_whole_recording_and_draws_on_it(tmp_path: Path) -> Non
     frame = _frame(tools.ffmpeg, replay, 1.3)
     clean = _frame(tools.ffmpeg, plain, 1.3)
     assert np.abs(frame.astype(int) - clean.astype(int)).mean() > 1.0
+
+
+@pytest.mark.parametrize("audio", [True, False])
+@pytest.mark.parametrize("make", [render_replay, render_score_clip])
+def test_each_trick_is_heard_in_the_finished_video(
+    tmp_path: Path, make: Callable[..., float], audio: bool
+) -> None:
+    tools = find_tools()
+    source = make_clip(
+        tmp_path / "flight.mp4", width=320, height=180, fps=30, seconds=4.0, audio=audio
+    )
+    sounds = [tone(tmp_path / f"{k + 1}.wav", 1000 + 1000 * k) for k in range(2)]
+    tricks = tuple(Trick(end - 0.4, end, "roll", 1.0, True, 250) for end in (1.0, 2.0, 3.0))
+    run = ComboRun(COMBO_VERSION, (Combo(tricks, 2250, "NICE!", "57FF6B"),))
+    final = tmp_path / "video.mp4"
+    make(tools, source, run, final, force=False, encode=FAST, sounds=sounds)
+    # The first trick plays the first sound, the second the next one, which then repeats.
+    for end, played, other in ((1.0, 1000, 2000), (2.0, 2000, 1000), (3.0, 2000, 1000)):
+        assert loudness(tools.ffmpeg, final, end + 0.05, played) > 20
+        assert loudness(tools.ffmpeg, final, end - 0.15, played) < 2  # not before it lands
+        assert loudness(tools.ffmpeg, final, end + 0.05, other) < 2
+
+
+def tone(path: Path, frequency: int) -> Path:
+    source = f"sine=frequency={frequency}:sample_rate=48000:d=0.2"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, "-af", "volume=6dB", str(path)],
+        check=True,
+    )
+    return path
+
+
+def loudness(ffmpeg: str, path: Path, at: float, frequency: int) -> float:
+    """How strong ``frequency`` is in the 0.1 s of the video's sound from ``at``."""
+    raw = subprocess.run(
+        [
+            *(ffmpeg, "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "48000"),
+            *("-f", "f32le", "-"),
+        ],
+        check=True,
+        capture_output=True,
+    ).stdout
+    heard = np.frombuffer(raw, dtype=np.float32)[round(at * 48000) :][:4800]
+    return float(np.abs(np.fft.rfft(heard * np.hanning(4800)))[frequency // 10])
 
 
 def test_replay_does_not_replace_an_existing_file(tmp_path: Path) -> None:
