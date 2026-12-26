@@ -56,7 +56,7 @@ jobs:
       - name: Smoke test the build
         shell: bash
         run: |
-          "dist/FPVEdit/fpvedit.exe" --version
+          uv run python scripts/check_build.py dist/FPVEdit --cli fpvedit-cli
           "dist/FPVEdit/ffmpeg/ffmpeg.exe" -hide_banner -version | head -1
 
       - name: Build the installer

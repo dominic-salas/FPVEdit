@@ -6,8 +6,8 @@
     iscc /DAppName=okFPV /DAppVersion=0.1.0 packaging/installer.iss
 
 The folder runs without Python, uv or the project. `packaging/installer.iss` (Inno Setup)
-turns it into an installer. FPVEdit also has its command-line tool; okFPV, the combined app,
-is only a window.
+turns it into an installer. FPVEdit also has its command-line tool, fpvedit-cli.exe; okFPV,
+the combined app, is only a window. The build ends by starting what it made (check_build.py).
 ``--ffmpeg`` is a folder with ffmpeg.exe and ffprobe.exe (and their DLLs for a shared
 build); without it the app uses the FFmpeg on PATH.
 """
@@ -23,6 +23,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from check_build import check
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -30,10 +32,14 @@ ROOT = Path(__file__).resolve().parent.parent
 class App:
     name: str
     start: str  # the function in fpvedit.app that runs it
-    cli: str | None  # the command-line tool that comes with it
+    # The command-line tool that comes with it. Windows ignores case in file names, so this
+    # must differ from ``name`` by more than case, or it replaces the app.
+    cli: str | None
 
 
-APPS = {app.name: app for app in (App("FPVEdit", "main", "fpvedit"), App("okFPV", "okfpv", None))}
+APPS = {
+    app.name: app for app in (App("FPVEdit", "main", "fpvedit-cli"), App("okFPV", "okfpv", None))
+}
 LICENSED_PACKAGES = ("PySide6-Essentials", "shiboken6", "numpy", "opencv-python-headless")
 
 
@@ -180,7 +186,10 @@ def main() -> int:
         cli = pyinstaller(
             build, build / "cli", chosen.cli, "fpvedit.cli", "main", looks, windowed=False
         )
-        shutil.copy2(cli / f"{chosen.cli}.exe", app / f"{chosen.cli}.exe")
+        tool = app / f"{chosen.cli}.exe"
+        if tool.exists():
+            raise SystemExit(f"{tool} would replace the app")
+        shutil.copy2(cli / tool.name, tool)
         shutil.copytree(cli / "_internal", app / "_internal", dirs_exist_ok=True)
     # OpenCV's own video I/O (an FFmpeg build of ~30 MB) is never used: FFmpeg does that.
     for unused in (app / "_internal" / "cv2").glob("opencv_videoio_ffmpeg*.dll"):
@@ -188,6 +197,7 @@ def main() -> int:
     licence = copy_ffmpeg(args.ffmpeg, app / "ffmpeg") if args.ffmpeg else None
     copy_licences(chosen.name, app / "licenses", licence)
     size = sum(p.stat().st_size for p in app.rglob("*") if p.is_file()) / 1e6
+    check(app, chosen.name, chosen.cli)
     print(f"Built {app} ({size:.0f} MB, FFmpeg: {licence or 'not included'})")
     return 0
 

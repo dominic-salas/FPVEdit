@@ -2330,7 +2330,12 @@ def carry_over(product: Product, settings: QSettings) -> str:
     return "first start: copied FPVEdit's ratings, scores and settings" if data else ""
 
 
-def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
+def run(
+    argv: Sequence[str],
+    product: Product = FPVEDIT,
+    started: Callable[[], None] = lambda: None,
+) -> int:
+    """Open the app and stay until it closes; ``started`` is called once the window shows."""
     if sys.platform == "win32":
         # Its own taskbar entry and icon, not those of the Python that runs it from source.
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(product.app_id)
@@ -2360,4 +2365,5 @@ def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
     window.show()
     if label:
         window.open_labeling(newest=True)
+    started()
     return app.exec()
