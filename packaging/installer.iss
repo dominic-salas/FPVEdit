@@ -1,7 +1,7 @@
 ; Inno Setup 6 script: turns the standalone build (dist\<app>, from
 ; scripts/build_windows.py) into one installer:
 ;   iscc /DAppVersion=1.0.0 packaging\installer.iss
-;   iscc /DAppName=okFPV /DAppVersion=0.1.0 packaging\installer.iss
+;   iscc /DAppName=okFPV /DAppVersion=0.1.1 packaging\installer.iss
 ; Installs per user by default (no admin rights needed), or for all users. It also
 ; installs an uninstaller: Windows Settings > Apps > the app > Uninstall, or
 ; "Uninstall ..." in the Start menu. The two apps install side by side: each has its own

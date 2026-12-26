@@ -94,12 +94,23 @@ def test_the_built_in_sounds_climb_a_semitone_a_step(tmp_path: Path) -> None:
     assert files == streak_sounds(files[0].parent) and len(files) == 8
     sounds = [_read(file) for file in files]
     for sound in sounds:
-        assert 0.3 < np.abs(sound).max() < 0.5  # loud, never clipped
-    rings = [_strongest(sound, 2600, 4100) for sound in sounds[:6]]
+        assert 0.4 < np.abs(sound).max() < 0.5  # loud, never clipped
+    rings = [_strongest(sound, 650, 1000) for sound in sounds[:6]]
     for low, high in pairwise(rings):
         assert 12 * np.log2(high / low) == pytest.approx(1, abs=0.1)
     # The last two are runs of three and five hits.
     assert len(sounds[7]) > len(sounds[6]) > len(sounds[0])
+
+
+def test_the_built_in_sounds_stay_in_tune_until_they_fade(tmp_path: Path) -> None:
+    for step, file in enumerate(built_in_sounds(tmp_path)[:6]):
+        sound, higher = _read(file), 2 ** (step / 12)
+        for at in (0.12, 0.2, 0.28):
+            start = round(at / higher * 48000)
+            for part, low, high in ((0.25, 140, 220), (0.5, 280, 440), (1, 600, 850)):
+                heard = _strongest(sound[start - 4000 :], low * higher, high * higher)
+                off = 12 * np.log2(heard / (717 * higher * part))
+                assert abs(off) < 0.25, (file.name, at, part)
 
 
 def test_the_built_in_sounds_are_made_once_and_repaired(tmp_path: Path) -> None:

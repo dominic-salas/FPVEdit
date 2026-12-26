@@ -2,9 +2,11 @@
 no sound file ships with it.
 
 Every sound is one hit, built the way an 8-bit console would: a stepped triangle wave dropping
-in pitch for the kick, two pulse waves two octaves apart for the ring, and shift-register
-noise, with volumes and pitches that move in steps. The first six sounds play it a semitone
-higher each time, the seventh is three hits and the eighth is five.
+in pitch for the kick, pulse and triangle waves for the ring, and shift-register noise, with
+volumes and pitches that move in steps. Every wave settles on the sound's note, its octaves or
+its fifth and holds it until it fades: one that slides away makes the whole sound flat. The
+first six sounds play the hit a semitone higher each time, the seventh is three hits and the
+eighth is five.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import wave
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -19,29 +22,33 @@ from numpy.typing import NDArray
 
 RATE = 48000
 OVER = 8  # the waves are drawn this many times finer, so their edges do not whistle
-VERSION = 1  # raise it when the sounds change, so saved copies are made again
+VERSION = 2  # raise it when the sounds change, so saved copies are made again
 LENGTH = 0.448  # seconds of the lowest hit; higher ones are shorter by their pitch
-KICK_FRAME, RING_FRAME = 1 / 240, 1 / 60  # how often volume and pitch step, in seconds
+FRAME = 1 / 240  # how often volume and pitch step, in seconds
 LEVELS = 15  # a 4-bit volume
 
 Curve = tuple[tuple[float, float], ...]  # (seconds, value) with straight lines between
 Samples = NDArray[np.float64]
 
-KICK_PITCH: Curve = ((0.028, 440), (0.042, 430), (0.050, 235), (0.056, 107), (0.085, 107))
-KICK_PITCH += ((0.095, 150), (0.45, 140))
-KICK: Curve = ((0.028, 0), (0.033, 0.6), (0.042, 0.8), (0.054, 1), (0.066, 0.85), (0.080, 0.45))
-KICK += ((0.095, 0.45), (0.11, 0.18), (0.30, 0.15), (0.40, 0.02), (0.448, 0))
-RING_PITCH: Curve = ((0, 717), (0.165, 712), (0.20, 670), (0.23, 612), (0.27, 584), (0.45, 580))
+NOTE = 717.0  # Hz, the lowest hit's
+KICK_PITCH: Curve = ((0.028, 300), (0.036, 235), (0.044, 130), (0.052, NOTE / 8))
+KICK_PITCH += ((0.085, NOTE / 8), (0.095, NOTE / 4))
+KICK: Curve = ((0.028, 0), (0.033, 0.7), (0.042, 0.9), (0.054, 1), (0.07, 0.95), (0.09, 0.6))
+KICK += ((0.11, 0.4), (0.20, 0.3), (0.30, 0.18), (0.40, 0.03), (0.448, 0))
 RING: Curve = ((0.028, 0), (0.036, 1), (0.05, 0.6), (0.08, 0.8), (0.16, 1), (0.20, 0.7))
 RING += ((0.25, 0.5), (0.30, 0.2), (0.36, 0.12), (0.42, 0.04), (0.448, 0))
+BODY: Curve = ((0.028, 0), (0.036, 0.7), (0.08, 0.95), (0.18, 1), (0.26, 0.7), (0.34, 0.35))
+BODY += ((0.42, 0.08), (0.448, 0))
 TOP: Curve = ((0.028, 0), (0.036, 0.6), (0.05, 0.4), (0.075, 0.9), (0.17, 1), (0.20, 0.45))
 TOP += ((0.23, 0.9), (0.25, 0.55), (0.28, 0.2), (0.32, 0), (0.448, 0))
 NOISE: Curve = ((0.028, 0), (0.034, 1), (0.06, 0.7), (0.18, 0.8), (0.30, 0.2), (0.448, 0))
 RUMBLE: Curve = ((0.028, 0), (0.034, 1), (0.06, 0.7), (0.30, 0.5), (0.42, 0.1), (0.448, 0))
-KICK_GAIN, RING_GAIN, TOP_GAIN, NOISE_GAIN, RUMBLE_GAIN = 0.36, 0.055, 0.035, 0.028, 0.036
-RING_DUTY = 0.125
-NOISE_CLOCK, RUMBLE_CLOCK = 9600, 2000  # how often the noise can change, in Hz
-SOFTEN = 6100  # Hz, above which the sound fades like a small speaker
+KICK_GAIN, BODY_GAIN, FIFTH_GAIN, RING_GAIN, TOP_GAIN = 0.34, 0.15, 0.05, 0.085, 0.006
+NOISE_GAIN, RUMBLE_GAIN = 0.016, 0.032
+RING_DUTY = 0.25
+NOISE_CLOCK, RUMBLE_CLOCK = 5000, 2000  # how often the noise can change, in Hz
+CUT = 576  # samples a hit takes to stop when the next one lands
+SOFTEN = 2800  # Hz, above which the sound fades like a small speaker
 
 # The hits of each sound: (seconds in, semitones up, volume).
 HITS: tuple[tuple[tuple[float, int, float], ...], ...] = (
@@ -51,11 +58,9 @@ HITS: tuple[tuple[tuple[float, int, float], ...], ...] = (
 )
 
 
-def stepped(
-    curve: Curve, times: Samples, levels: int | None = None, frame: float = KICK_FRAME
-) -> Samples:
+def stepped(curve: Curve, times: Samples, levels: int | None = None) -> Samples:
     """``curve`` held still between frames, and with ``levels`` rounded to that many."""
-    at = np.floor(times / frame) * frame
+    at = np.floor(times / FRAME) * FRAME
     xs, ys = zip(*curve, strict=True)
     values = np.asarray(np.interp(at, xs, ys), dtype=np.float64)
     return np.asarray(np.round(values * levels) / levels) if levels else values
@@ -88,20 +93,19 @@ def hit(semitones: int) -> Samples:
     fine = RATE * OVER
     times = np.arange(count * OVER) / fine * speed
 
-    def phase(curve: Curve, octaves: int = 0, frame: float = KICK_FRAME) -> Samples:
-        turned = np.cumsum(stepped(curve, times, frame=frame))
-        return np.asarray(turned * speed * 2**octaves / fine)
-
-    ring, top = phase(RING_PITCH, 0, RING_FRAME), phase(RING_PITCH, 2, RING_FRAME)
+    kick = np.cumsum(stepped(KICK_PITCH, times)) * speed / fine
+    ring = times * NOTE
 
     def noise(clock: float) -> Samples:
         bits = shift_noise(int(times[-1] * clock) + 1)
         return np.asarray(bits[(times * clock).astype(int)])
 
     drawn = (
-        KICK_GAIN * stepped(KICK, times, LEVELS) * triangle(phase(KICK_PITCH))
+        KICK_GAIN * stepped(KICK, times, LEVELS) * triangle(kick)
+        + BODY_GAIN * stepped(BODY, times, LEVELS) * triangle(ring / 2)
+        + FIFTH_GAIN * stepped(BODY, times, LEVELS) * triangle(ring * 3 / 4)
         + RING_GAIN * stepped(RING, times, LEVELS) * pulse(ring, RING_DUTY)
-        + TOP_GAIN * stepped(TOP, times, LEVELS) * pulse(top, 0.5)
+        + TOP_GAIN * stepped(TOP, times, LEVELS) * pulse(ring * 4, 0.5)
         + NOISE_GAIN * stepped(NOISE, times, LEVELS) * noise(NOISE_CLOCK)
         + RUMBLE_GAIN * stepped(RUMBLE, times, LEVELS) * noise(RUMBLE_CLOCK)
     )
@@ -116,10 +120,12 @@ def coarser(drawn: Samples, count: int) -> Samples:
 
 
 def sound(hits: tuple[tuple[float, int, float], ...]) -> Samples:
+    """``hits`` one after another; each cuts off the one before, so two notes never clash."""
     parts = [(round(at * RATE), hit(semitones) * volume) for at, semitones, volume in hits]
     mixed = np.zeros(max(start + len(part) for start, part in parts))
-    for start, part in parts:
-        mixed[start : start + len(part)] += part
+    for (start, part), (end, _) in pairwise([*parts, (len(mixed) + CUT, parts[0][1])]):
+        left = (end - start - np.arange(len(part))) / CUT
+        mixed[start : start + len(part)] += part * np.clip(left, 0, 1)
     return mixed
 
 

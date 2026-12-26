@@ -3,7 +3,7 @@
     uv sync --group build --extra app
     uv run python scripts/build_windows.py --ffmpeg C:/path/to/ffmpeg/bin
     uv run python scripts/build_windows.py --app okFPV --ffmpeg C:/path/to/ffmpeg/bin
-    iscc /DAppName=okFPV /DAppVersion=0.1.0 packaging/installer.iss
+    iscc /DAppName=okFPV /DAppVersion=0.1.1 packaging/installer.iss
 
 The folder runs without Python, uv or the project. `packaging/installer.iss` (Inno Setup)
 turns it into an installer. FPVEdit also has its command-line tool, fpvedit-cli.exe; okFPV,
@@ -40,6 +40,8 @@ class App:
 APPS = {
     app.name: app for app in (App("FPVEdit", "main", "fpvedit-cli"), App("okFPV", "okfpv", None))
 }
+# Texts the packages don't bring themselves: Qt's (LGPL, which adds to the GPL) and Python's.
+LICENCE_TEXTS = ROOT / "packaging" / "licences"
 LICENSED_PACKAGES = ("PySide6-Essentials", "shiboken6", "numpy", "opencv-python-headless")
 
 
@@ -101,6 +103,8 @@ def copy_licences(name: str, target: Path, ffmpeg_licence: str | None) -> None:
     shutil.copy2(ROOT / "LICENSE", target / f"{name}-LICENSE.txt")
     for font_licence in (ROOT / "src" / "fpvedit" / "app" / "fonts").glob("*-OFL.txt"):
         shutil.copy2(font_licence, target / font_licence.name)
+    for text in LICENCE_TEXTS.glob("*.txt"):
+        shutil.copy2(text, target / text.name)
     for package in LICENSED_PACKAGES:
         distribution = importlib.metadata.distribution(package)
         for file in distribution.files or []:
@@ -118,9 +122,11 @@ def copy_licences(name: str, target: Path, ffmpeg_licence: str | None) -> None:
     )
     (target / "THIRD-PARTY-NOTICES.txt").write_text(
         f"{name} is MIT licensed ({name}-LICENSE.txt). It includes:\n"
-        "- Python (PSF License) and the PyInstaller bootloader (GPL-2.0 with an exception "
-        "that allows distribution with any program)\n"
-        "- Qt for Python: PySide6 and shiboken6 (LGPL-3.0), used unmodified as shared "
+        "- Python (PSF License: Python-LICENSE.txt) with OpenSSL and others "
+        "(Python-bundled-software-LICENSES.txt), and the PyInstaller bootloader (GPL-2.0 with "
+        "an exception that allows distribution with any program)\n"
+        "- Qt for Python: PySide6 and shiboken6 (LGPL-3.0: LGPL-3.0.txt, which adds to "
+        "GPL-3.0.txt), used unmodified as shared "
         "libraries; you may replace them with your own build of the same version\n"
         "- NumPy (BSD-3-Clause), OpenCV (Apache-2.0)\n"
         "- The fonts Sofia Sans, Martian Mono and Bungee (SIL Open Font License 1.1)\n"

@@ -1,5 +1,13 @@
 # Changelog
 
+## okFPV 0.1.1 (2026-12-26)
+
+- **Eight combo sounds are built in**: full, in tune, and a step higher with every trick you link.
+  Your own files in the `streak sounds` folder still come first.
+- **okFPV, FPVEdit, FlowFlight and AnaHD have their own logos**, and Windows shows okFPV by name.
+- **Report a bug** and **Request a feature** are in the menu.
+- The licence texts of Qt and Python are included.
+
 ## Unreleased
 
 - **Combo sounds come first.** Home, the FlowFlight page, the export window and the README now lead
