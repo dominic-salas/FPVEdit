@@ -174,3 +174,23 @@ def test_a_trick_plays_without_the_tricks_next_to_it() -> None:
     assert play_window(trick, [before, trick, after]) == (10.5, 11.5)
     alone = play_window(trick, [trick])
     assert alone[0] < 10.5 and alone[1] > 11.2
+
+
+def test_a_too_quick_answer_says_so_and_skipped_tricks_come_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _ = QApplication.instance() or QApplication([])
+    page = LabelPage(Tools("ffmpeg", "ffprobe", 7), MyRatings(tmp_path / "my-ratings.jsonl"))
+    monkeypatch.setattr(page._video, "play", lambda *a, **k: None)
+    info = _info(tmp_path / "a.mp4")
+    page.add_tricks(info, [_trick(1, "roll", ROLL), _trick(5, "roll", FLIP)])
+    first = page._current
+    page.answer("double roll")  # straight away: before the trick could be watched
+    assert page._current is first
+    assert "too quick" in page._note.text().lower()
+    assert not (tmp_path / "my-names.jsonl").exists()
+    # Skipping the last trick in the queue brings the skipped ones back, not "none left".
+    page.skip()
+    page.skip()
+    assert page._current is not None
+    assert "No tricks left" not in page._progress.text()

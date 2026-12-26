@@ -28,6 +28,7 @@ from fpvedit.render import (
     snap_to_frames,
     temporary_output,
     with_fallback,
+    without_gaps,
 )
 
 
@@ -174,3 +175,22 @@ def test_fallback_moves_on_only_when_the_encode_fails() -> None:
 
     with pytest.raises(MediaToolError, match="joining"):
         with_fallback([NVENC, cpu], join_fails)
+
+
+def test_intervals_are_split_around_missing_frames() -> None:
+    rate = Fraction(10)
+    # Frames every 0.1 s, none from 2.1 s to 2.9 s and from 5.1 s to 5.9 s.
+    times = np.round(
+        np.concatenate([np.arange(0, 2.05, 0.1), np.arange(3.0, 5.05, 0.1), np.arange(6, 8, 0.1)]),
+        6,
+    )
+    pieces = without_gaps([Interval(1.0, 4.0), Interval(5.5, 7.0)], times, rate)
+    assert [(round(p.start, 6), round(p.end, 6)) for p in pieces] == [
+        (1.0, 2.1),  # the frame at 2.0 s keeps its one frame's time
+        (3.0, 4.0),
+        (6.0, 7.0),  # starts inside a gap: from the next frame
+    ]
+    assert expected_frame_count(pieces, rate, times) == expected_frame_count(
+        [Interval(1.0, 4.0), Interval(5.5, 7.0)], rate, times
+    )
+    assert without_gaps([Interval(1.0, 4.0)], None, rate) == (Interval(1.0, 4.0),)
