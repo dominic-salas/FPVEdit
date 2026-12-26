@@ -19,6 +19,8 @@ from fpvedit.media import MediaInfo, Tools, VideoStream
 # seeking: only those recordings can sample other frames; MPEG-TS and up to 1080p are as before.
 # And again when a frame rate read as a whole multiple of the average (HDZero 90 fps files
 # that say 180) took the average: those recordings were refused before, so none is cached.
+# And again when playlists and files whose clock starts over were refused: only those inputs
+# change (they are now refused), and every recording still accepted measures the same.
 # And again when picture.py gained osd_items for the trick overlay's placement: it is not
 # called while measuring, so cached measurements are unchanged.
 # Version 2 also keeps how the middle of the picture moves, which shows an orbit.
@@ -26,7 +28,7 @@ from fpvedit.media import MediaInfo, Tools, VideoStream
 # answers differ no more than with another seed for the random samples (`stretches`).
 # Version 4 measures through each recording's own lens (`lens`), version 11 told from five times
 # as many moments of it.
-PINNED = {11: "136bd9dcda352f1e8bcd15e303284b21ac1913fc6d2baf5c40e1a34016ad8bbc"}
+PINNED = {11: "93b3b1f53aae2051539289134dd38b01d94fd9ba0b093811b9e4d9776a2f21fe"}
 
 
 def test_measuring_code_matches_its_measurement_version() -> None:

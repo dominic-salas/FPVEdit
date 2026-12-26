@@ -32,6 +32,7 @@ from fpvedit.montage import Shot
 from fpvedit.rating import Quality
 from fpvedit.taste import EDITS, RatedShot
 
+RATINGS_FILE = "my-ratings.jsonl"
 EDITS_FILE = "my-edits.jsonl"
 
 

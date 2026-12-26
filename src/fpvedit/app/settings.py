@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QSettings
 
+OUTPUT_FOLDER = "render/output_folder"
 ENCODERS = ("auto", "cpu")  # the GPU when it works, or always the CPU
 MOST_STARS = 4  # the highest limit for leaving shots out: below 5 would drop nearly all
 
@@ -33,11 +34,11 @@ class AppSettings:
     @property
     def output_folder(self) -> Path | None:
         """Where montages go; None writes them beside the first clip."""
-        return self._path("render/output_folder")
+        return self._path(OUTPUT_FOLDER)
 
     @output_folder.setter
     def output_folder(self, folder: Path | None) -> None:
-        self._set_path("render/output_folder", folder)
+        self._set_path(OUTPUT_FOLDER, folder)
 
     @property
     def clip_folder(self) -> Path | None:
@@ -94,7 +95,7 @@ class AppSettings:
 
     @property
     def score_overlay(self) -> bool:
-        """Draw trick names and combo points over the exported shots (off by default)."""
+        """Add combo sounds, trick names and points to the exported shots (off by default)."""
         return str(self._store.value("export/score_overlay", "false")).lower() == "true"
 
     @score_overlay.setter
@@ -117,6 +118,15 @@ class AppSettings:
     @colour_by_rating.setter
     def colour_by_rating(self, value: bool) -> None:
         self._store.setValue("review/colour_by_rating", "true" if value else "false")
+
+    @property
+    def combo_sounds(self) -> bool:
+        """Play a sound as each trick of a combo lands, in every video with the combo score."""
+        return str(self._store.value("pilot/combo_sounds", "true")).lower() == "true"
+
+    @combo_sounds.setter
+    def combo_sounds(self, value: bool) -> None:
+        self._store.setValue("pilot/combo_sounds", "true" if value else "false")
 
     @property
     def score_flights(self) -> bool:

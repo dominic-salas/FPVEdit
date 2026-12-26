@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **Combo sounds come first.** Home, the FlowFlight page, the export window and the README now lead
+  with the sound each linked trick plays, one step higher every time. The export window says when
+  music replaces them.
+- **Eight combo sounds are built in**, made by the app itself with 8-bit console waves. Your own
+  files in the `streak sounds` folder still come first, and Settings can turn the sounds off.
+- **A logo for every app.** okFPV, FPVEdit, FlowFlight and AnaHD each have their own, drawn in
+  dots like their names, in the header, on the tabs, on the program and in the installer. FPVEdit
+  no longer shares okFPV's goggles, and its name is green like its tab.
+- **Windows shows the app, not Python.** Task Manager lists okFPV and FPVEdit by name with their
+  logo, from source too, and shortcuts, taskbar pins and the open window share one button.
+- **okFPV can be installed.** It has its own Windows installer and installs beside FPVEdit, with
+  its own ratings, scores and settings. The first time it starts it copies what you already have
+  in FPVEdit, whose own files are only read. Montages go to `Videos\okFPV`.
+- **Sound stays in step after missing frames.** When a recording has a gap (frames the camera
+  never wrote), the picture skipped it but the sound did not, so the sound and trick overlay
+  ran late by the gap's length. Both now skip the gap with the picture.
+- **Joined recordings and playlists are refused with a reason.** A file made by joining two
+  recordings end to end (its clock starts over part way) and a playlist renamed to look like a
+  video are no longer read as one recording; the app says what is wrong and leaves them out.
+- **Trick overlays work from any folder**, including folders whose names have quotes, brackets,
+  commas or semicolons.
+- **Label tricks:** an answer given before the trick was watched now says so, and a skipped
+  trick comes back later instead of being dropped.
 - **okFPV works as one app.** Add flights straight on the FlowFlight page: they are read and
   scored there, and it says which file could not be used. The app is called okFPV and its
   scores page FlowFlight everywhere; FPVEdit on its own keeps its name. The module tabs show

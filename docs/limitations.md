@@ -34,6 +34,13 @@ but are less tested.
   the optional image model, which is not in the Windows installer.
 - **OSD menus** are read as stats screens. This is harmless (both are downtime).
 
+## Combo sounds
+
+- A montage with music has no combo sounds, because music replaces all other sound.
+- A sound plays when the app thinks a trick has landed, so a missed trick is silent and a wrongly
+  found one is heard.
+- The previews in the app are silent, and the command line does not add combo sounds.
+
 ## Performance
 
 - Clips are analysed in parallel, each with four of the logical CPUs: one process that reads

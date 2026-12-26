@@ -986,8 +986,12 @@ def ass_filter(script: Path) -> str:
             _, _, start, end, tier = line.split()
             spans.append((float(start), float(end), int(tier)))
 
+    def escaped(text: str, special: str) -> str:
+        return "".join(f"\\{c}" if c in special else c for c in text)
+
     def quoted(path: Path) -> str:
-        text = path.resolve().as_posix().replace(":", r"\:").replace("'", r"\'")
-        return f"'{text}'"
+        # FFmpeg unescapes twice: once as the filter's option value (\ ' :), then as
+        # part of the filter graph (\ ' [ ] , ;). Escape for the inner level first.
+        return escaped(escaped(path.resolve().as_posix(), "\\':"), "\\'[],;")
 
     return heat_filter(spans, box) + f"ass=filename={quoted(script)}:fontsdir={quoted(FONTS)}"

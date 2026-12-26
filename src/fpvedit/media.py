@@ -200,12 +200,18 @@ def run_tool_with_progress(
         raise MediaToolError(action, returncode, stderr)
 
 
+# Formats that read other files: FFmpeg picks them from a file's contents, whatever its
+# name, so a ".ts" holding a playlist would pull in files the user never chose.
+PLAYLIST_FORMATS = frozenset({"concat", "hls", "dash"})
+
+
 def probe(tools: Tools, path: Path, *, count_frames: bool = False) -> MediaInfo:
     """Describe ``path``; with ``count_frames`` also count video packets (reads the file)."""
     path = path.resolve()
     if not path.is_file():
         raise InvalidInputError(f"input not found or not a file: {path}")
     args = [tools.ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams"]
+    args += ["-protocol_whitelist", "file,pipe"]  # a recording never needs the network
     if count_frames:
         # One packet per frame for the H.264 MP4 files this tool writes; far cheaper
         # than decoding, which validation does separately.
@@ -217,7 +223,13 @@ def probe(tools: Tools, path: Path, *, count_frames: bool = False) -> MediaInfo:
         )
     except MediaToolError as exc:
         raise InvalidInputError(f"{path.name} is not a readable video file. {exc}") from exc
-    return parse_probe(path, json.loads(result.stdout))
+    info = parse_probe(path, json.loads(result.stdout))
+    if PLAYLIST_FORMATS & set(info.format_name.split(",")):
+        raise InvalidInputError(
+            f"{path.name} is a playlist ({info.format_name}), not a recording; open the "
+            "video files themselves"
+        )
+    return info
 
 
 def parse_probe(path: Path, data: dict[str, Any]) -> MediaInfo:
@@ -342,6 +354,8 @@ def _standard_rate(rate: Fraction) -> Fraction:
 # long. Signal loss on a DVR leaves a gap and sometimes a few frames at the receiver's
 # no-signal rate; phones and screen captures vary throughout.
 MIN_REGULAR_SHARE = 0.9
+CLOCK_RESET_S = 1.0  # a packet this much earlier than the one before: the clock restarted
+REORDER_PACKETS = 32  # more than H.264/HEVC ever reorder: past this the clock stayed back
 GAP_FRAMES = 1.5  # a step longer than this many frames means frames are missing
 
 
@@ -364,6 +378,18 @@ def frame_times(tools: Tools, info: MediaInfo) -> NDArray[np.float64] | None:
             continue  # "N/A": a packet without a timestamp
     if len(values) < 2:
         return None
+    # Packets come in decoding order, so B-frames step back a little, or by a whole gap
+    # when they sit just before one. When the clock starts over (recordings joined byte
+    # for byte, a DVR restart) it stays back: sorting would fold the two runs together.
+    raw = np.array(values, dtype=np.float64)
+    reached = np.maximum.accumulate(raw)
+    for index in np.flatnonzero(np.diff(raw) < -CLOCK_RESET_S):
+        if raw[index + 1 : index + 1 + REORDER_PACKETS].max() < reached[index]:
+            raise InvalidInputError(
+                f"{info.path.name}: the recording's clock starts over "
+                f"{raw[index] - raw[0]:.1f} s in (were two recordings joined into one "
+                "file?); open the recordings separately"
+            )
     times = np.sort(np.array(values, dtype=np.float64))
     return np.asarray(times - times[0], dtype=np.float64)
 

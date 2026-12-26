@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fpvedit import __version__
 from fpvedit.app.myratings import MyRatings
 from fpvedit.app.settings import MOST_STARS, AppSettings
 from fpvedit.media import INSTALL_HINT
@@ -95,6 +94,10 @@ class SettingsDialog(QDialog):
         form.addRow(_heading("Export"))
         form.addRow("Video encoding", self._encoder)
         form.addRow(_heading("FlowFlight"))
+        self._sounds = QCheckBox("Play a rising sound for each trick in a combo")
+        self._sounds.setToolTip("In replays, score clips and montages with the combo score")
+        self._sounds.setChecked(settings.combo_sounds)
+        form.addRow("Combo sounds", self._sounds)
         self._score = QCheckBox("Score my flights and keep my history")
         self._score.setChecked(settings.score_flights)
         form.addRow("Scores", self._score)
@@ -168,6 +171,7 @@ class SettingsDialog(QDialog):
 
     def _save(self) -> None:
         self._settings.encoder = str(self._encoder.currentData())
+        self._settings.combo_sounds = self._sounds.isChecked()
         self._settings.score_flights = self._score.isChecked()
         self._settings.learn_taste = self._learn.isChecked()
         self._settings.min_stars = int(self._min_stars.currentData())
@@ -178,9 +182,9 @@ ABOUT_MONTAGE = "Turns FPV recordings into a montage of their best shots."
 ABOUT_ALL = "Scores your FPV flights, cuts their best shots and cleans analog footage."
 
 
-def about_text(ffmpeg_version: str, name: str, what: str) -> str:
+def about_text(ffmpeg_version: str, name: str, version: str, what: str) -> str:
     return (
-        f"<h3>{name} {__version__}</h3>"
+        f"<h3>{name} {version}</h3>"
         f"<p>{what} Everything runs on "
         "this computer; footage is never uploaded.</p>"
         "<p>MIT License. Uses Qt for Python (PySide6, LGPL-3.0), NumPy (BSD), OpenCV "
@@ -232,7 +236,7 @@ class ExportChoice:
     replace: bool  # the user agreed to replace an existing file
     open_folder: bool
     vertical: bool = False  # 9:16 for phones
-    score_overlay: bool = False  # trick names and combo points drawn over the shots
+    score_overlay: bool = False  # combo sounds, trick names and points
 
 
 SHORT_FORM_LIMIT_S = 180.0
@@ -250,8 +254,12 @@ class ExportDialog(QDialog):
         parent: QWidget,
         duration: float = 0.0,
         remember: Callable[[Path], bool] = lambda folder: True,
+        combo_sounds: int = 0,
+        has_music: bool = False,
     ) -> None:
-        """``remember(folder)`` says whether the chosen folder becomes the next default."""
+        """``remember(folder)`` says whether the chosen folder becomes the next default.
+        ``combo_sounds`` is how many will play (`streak.py`), none when turned off; music
+        takes their place."""
         super().__init__(parent)
         self._remember = remember
         self.setWindowTitle("Export montage")
@@ -278,8 +286,16 @@ class ExportDialog(QDialog):
         self._length_note.setWordWrap(True)
         self._too_long = duration > SHORT_FORM_LIMIT_S
         self._shape.currentIndexChanged.connect(self._show_length_note)
-        self._score = QCheckBox("Score overlay: trick names and combo points over the shots")
+        self._score = QCheckBox("Combo score: a sound for each trick, its name and points")
         self._score.setChecked(settings.score_overlay)
+        self._sound_note = QLabel(
+            "Your music replaces the combo sounds; only names and points are added."
+            if has_music
+            else "Combo sounds are off in Settings; only names and points are added."
+        )
+        self._sound_note.setWordWrap(True)
+        self._no_sounds = has_music or not combo_sounds
+        self._score.toggled.connect(self._show_sound_note)
         self._open = QCheckBox("Open the folder when it is done")
         self._open.setChecked(settings.open_folder_after_export)
         music_label = QLabel(music)
@@ -298,11 +314,16 @@ class ExportDialog(QDialog):
         self._show_length_note()
         form.addRow("Music", music_label)
         form.addRow("", self._score)
+        form.addRow("", self._sound_note)
+        self._show_sound_note()
         form.addRow("", self._open)
         form.addRow(buttons)
 
     def _show_length_note(self) -> None:
         self._length_note.setVisible(self._too_long and bool(self._shape.currentData()))
+
+    def _show_sound_note(self) -> None:
+        self._sound_note.setVisible(self._no_sounds and self._score.isChecked())
 
     def _browse(self) -> None:
         name = QFileDialog.getExistingDirectory(self, "Save the montage in", self._folder.text())

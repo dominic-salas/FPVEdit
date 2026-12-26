@@ -1,5 +1,10 @@
 # FPVEdit
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/fpvedit-dark.png">
+  <img src="docs/images/fpvedit-light.png" height="66" alt="FPVEdit">
+</picture>
+
 [![CI](https://github.com/dominic-salas/FPVEdit/actions/workflows/ci.yml/badge.svg)](https://github.com/dominic-salas/FPVEdit/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/dominic-salas/FPVEdit)](https://github.com/dominic-salas/FPVEdit/releases/latest)
 [![MIT licence](https://img.shields.io/github/license/dominic-salas/FPVEdit)](LICENSE)
@@ -30,6 +35,58 @@ To uninstall: Windows Settings > Apps > Installed apps > FPVEdit > Uninstall, or
 measurements, settings and log (No unless you choose Yes). Your videos and montages are
 never touched.
 
+## okFPV: the tools in one window
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/okfpv-dark.png">
+  <img src="docs/images/okfpv-light.png" height="60" alt="okFPV">
+</picture>
+
+okFPV is FPVEdit together with FlowFlight, which plays a rising sound for every trick you
+link and scores your flights, and [AnaHD](https://dvsalas.com/anahd), which cleans up analog recordings (an optional download
+inside the app). It is a preview, with its own installer under
+[Releases](https://github.com/dominic-salas/FPVEdit/releases), and installs beside FPVEdit.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/flowflight-dark.png">
+    <img src="docs/images/flowflight-light.png" height="33" alt="FlowFlight">
+  </picture>
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/fpvedit-dark.png">
+    <img src="docs/images/fpvedit-light.png" height="33" alt="FPVEdit">
+  </picture>
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/anahd-dark.png">
+    <img src="docs/images/anahd-light.png" height="33" alt="AnaHD">
+  </picture>
+</p>
+
+### FlowFlight: hear your combos build
+
+Every trick in a combo lands with a sound, and each sound is a step higher than the last, as in
+a skateboarding game. When you reach the top sound it repeats for as long as you keep the combo
+going, and the next combo starts again from the bottom. The trick's name and points appear on
+the video at the same moment.
+
+Eight chiptune sounds are built in, made by the app's own code. To use yours instead, put WAV,
+MP3, OGG, FLAC or M4A files in
+`%LOCALAPPDATA%\okFPV\streak sounds` (in FPVEdit, `%LOCALAPPDATA%\FPVEdit\streak sounds`), named
+in the order they should play: `1.wav`, `2.wav`, `3.wav` and so on. Any number works.
+
+You hear them in the videos the app makes:
+
+- **Save replay**: the whole flight with its combos.
+- **Save score clip**: a 15 to 30 second vertical video of the flight's best combo.
+- **Export a montage** with **Combo score** ticked and no music. Music replaces the combo sounds.
+
+To turn them off, open Settings and untick **Combo sounds** under FlowFlight. The previews inside
+the app are silent, and the command line does not add combo sounds.
+
+FlowFlight also gives each flight a Freestyle and a Flow score and tracks them over time.
+
 ## Making a montage
 
 1. **Add clips**: drop recordings or folders onto the window (a folder adds the `.ts` and
@@ -43,7 +100,8 @@ never touched.
    recordings' own sound, which the preview does not play. Ctrl+Z undoes.
    If you have edited the montage, the app asks before anything starts it again.
 4. **Export**: an H.264 MP4, as recorded (landscape) or **vertical 1080x1920 for Reels, Shorts
-   and TikTok** (the middle of each shot, filling the screen). Your recordings are never changed.
+   and TikTok** (the middle of each shot, filling the screen). Tick **Combo score** for the combo
+   sounds, trick names and points. Your recordings are never changed.
 
 **Rate shots** (1-5 stars, on the montage page or the Rate shots screen) to teach FPVEdit
 what you like. With Settings > My ratings turned on, the next montage leaves out shots it
@@ -101,6 +159,10 @@ Your ratings, saved measurements and log are kept in `%LOCALAPPDATA%\FPVEdit`
 (Linux: `~/.local/share/FPVEdit`) and settings in the registry under
 `HKEY_CURRENT_USER\Software\FPVEdit`. Settings > Saved measurements > Clear and
 Settings > Clear my ratings empty them. FlowFlight > Remove flight takes one flight out of your scores.
+
+okFPV, the combined app, keeps its own in `%LOCALAPPDATA%\okFPV` and
+`HKEY_CURRENT_USER\Software\okFPV`. Its first start copies your ratings, scores and settings
+from FPVEdit (saved measurements are made again); after that the two apps are separate.
 
 ## Troubleshooting
 
@@ -170,8 +232,13 @@ Requires Python 3.12+, FFmpeg 6+ on PATH and [uv](https://docs.astral.sh/uv/).
 ```
 uv sync --extra app          # the desktop app and the command line
 uv run fpvedit-app           # the app
+uv run okfpv-app             # okFPV
 uv run fpvedit a.ts b.ts     # the command line
 ```
+
+On Windows the app then runs from a copy of Python named after it (`.venv\apps`), so the
+taskbar and Task Manager show it and not Python. `uv run python -m fpvedit.app.ownexe okFPV`
+(or `FPVEdit`) adds a Start menu shortcut to it.
 
 Optional image model: `uv sync --extra app --extra ml` adds SigLIP 2 (Apache-2.0, about
 1.5 GB of weights downloaded from Hugging Face on first use) and PyTorch with CUDA. It

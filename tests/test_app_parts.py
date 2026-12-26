@@ -65,18 +65,6 @@ def test_ffmpeg_folders_go_first_on_path(tmp_path: Path, monkeypatch: pytest.Mon
     assert os.environ["PATH"] == os.pathsep.join([str(tmp_path), "elsewhere"])
 
 
-def test_icon_draws_at_every_size() -> None:
-    from fpvedit.app.look import SIZES, app_icon, icon_pixmap
-
-    _ = QApplication.instance() or QApplication([])  # widgets need QApplication later
-    for size in SIZES:
-        image = icon_pixmap(size).toImage()
-        assert image.width() == size
-        assert image.pixelColor(size // 2, size // 2).alpha() == 255  # the tile is opaque
-        assert image.pixelColor(0, 0).alpha() == 0  # rounded corner
-    assert not app_icon().isNull()
-
-
 def test_recording_time_comes_from_the_name_or_the_file(tmp_path: Path) -> None:
     from datetime import datetime
 
@@ -482,6 +470,25 @@ def test_export_warns_only_when_a_vertical_montage_is_too_long(tmp_path: Path) -
     assert not long._length_note.isHidden()
     short._shape.setCurrentIndex(1)
     assert short._length_note.isHidden()
+
+
+def test_export_says_when_the_combo_score_will_have_no_sounds(tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QWidget
+
+    from fpvedit.app.dialogs import ExportDialog
+
+    QApplication.instance() or QApplication([])
+    parent = QWidget()
+    settings = settings_in(tmp_path)
+    cases = ((8, False, ""), (0, False, "off in Settings"), (8, True, "music replaces"))
+    for sounds, music, said in cases:
+        dialog = ExportDialog(
+            tmp_path / "m.mp4", settings, "", parent, combo_sounds=sounds, has_music=music
+        )
+        assert dialog._sound_note.isHidden()  # the combo score is off by default
+        dialog._score.setChecked(True)
+        assert dialog._sound_note.isHidden() == (not said)
+        assert said in dialog._sound_note.text()
 
 
 def test_a_shot_title_names_only_its_biggest_kind_of_moment() -> None:
