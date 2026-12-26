@@ -25,6 +25,7 @@ from collections.abc import Generator, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import pairwise
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -341,20 +342,48 @@ HARDWARE_OFF = "FPVEDIT_NO_HWDECODE"  # set (to anything) to always decode on th
 SHORT_RUN = 0.9  # a GPU run with fewer frames than this share of the expected count is redone
 
 
+class Pairs(NamedTuple):
+    """Of every ``step`` frames, the one after ``start`` of them and the one ``later`` on."""
+
+    step: int
+    start: int
+    later: int
+
+    @property
+    def pick(self) -> str:
+        """The filter that lets only these frames through."""
+        turns = (self.start, self.start + self.later)
+        return "select='" + "+".join(f"eq(mod(n,{self.step}),{turn})" for turn in turns) + "'"
+
+
+def _raw(filters: str, size: tuple[int, int], fps: float, pairs: Pairs | None) -> list[str]:
+    """The end of a decoding command: ``filters``, then the frames at ``fps``, all of them or
+    ``pairs``, as grey pictures of ``size``."""
+    even = f"fps={fps}:round=near" + (f",{pairs.pick}" if pairs is not None else "")
+    return [
+        *("-vf", f"{filters},{even},scale={size[0]}:{size[1]}:flags=area,format=gray"),
+        *(("-fps_mode", "passthrough") if pairs is not None else ()),
+        *("-f", "rawvideo", "-pix_fmt", "gray", "-"),
+    ]
+
+
 def decode_args(
-    tools: Tools, info: MediaInfo, area: Area, size: tuple[int, int], fps: float
+    tools: Tools,
+    info: MediaInfo,
+    area: Area,
+    size: tuple[int, int],
+    fps: float,
+    pairs: Pairs | None = None,
 ) -> list[str]:
-    """The FFmpeg command that writes every frame of ``area`` at ``fps``, grey, at ``size``."""
-    width, height = size
+    """The FFmpeg command that writes every frame of ``area`` at ``fps`` (or only ``pairs`` of
+    them), grey, at ``size``."""
     # Larger than 1080p, the decoder's loop filter is skipped: it is a fifth of the decoding
     # work, and the 360 px analysis picture does not show what it smooths.
     fast = ("-skip_loop_filter", "all") if info.video.width * info.video.height > FULL_HD else ()
     return [
         *(tools.ffmpeg, "-nostdin", "-hide_banner", "-v", "error", *fast, "-i", str(info.path)),
         *("-map", f"0:{info.video.index}", "-an", "-sn", "-dn"),
-        "-vf",
-        f"{area.crop_filter},fps={fps}:round=near,scale={width}:{height}:flags=area,format=gray",
-        *("-f", "rawvideo", "-pix_fmt", "gray", "-"),
+        *_raw(area.crop_filter, size, fps, pairs),
     ]
 
 
@@ -376,7 +405,12 @@ def nvidia_decoding(ffmpeg: str) -> bool:
 
 
 def hardware_decode_args(
-    tools: Tools, info: MediaInfo, area: Area, size: tuple[int, int], fps: float
+    tools: Tools,
+    info: MediaInfo,
+    area: Area,
+    size: tuple[int, int],
+    fps: float,
+    pairs: Pairs | None = None,
 ) -> list[str] | None:
     """`decode_args` with the decoding and the first, coarse scaling done on an NVIDIA GPU
     (4K H.265 decodes about three times faster than on the CPU). None unless the recording
@@ -399,10 +433,7 @@ def hardware_decode_args(
         *(tools.ffmpeg, "-nostdin", "-hide_banner", "-v", "error"),
         *("-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-i", str(info.path)),
         *("-map", f"0:{video.index}", "-an", "-sn", "-dn"),
-        "-vf",
-        f"{coarse},hwdownload,format=nv12,fps={fps}:round=near,"
-        f"scale={width}:{height}:flags=area,format=gray",
-        *("-f", "rawvideo", "-pix_fmt", "gray", "-"),
+        *_raw(f"{coarse},hwdownload,format=nv12", size, fps, pairs),
     ]
 
 
@@ -413,19 +444,23 @@ def decode_frames(
     size: tuple[int, int],
     fps: float,
     report: DecodeReport,
+    pairs: Pairs | None = None,
 ) -> Generator[GrayFrame, None, None]:
-    """Every frame of the active picture at ``fps``, grey, at ``size``.
+    """Every frame of the active picture at ``fps`` (or only ``pairs`` of them), grey, at
+    ``size``.
 
     A large recording is decoded on the GPU when it can be. If that run fails (no GPU, no
     driver, a stream it cannot decode, an error part way) or ends well short of the
     expected frame count, the CPU decodes the recording and carries on after the frames
     already delivered, so the result is the same frames either way.
     """
-    cpu = decode_args(tools, info, area, size, fps)
-    hardware = hardware_decode_args(tools, info, area, size, fps)
+    cpu = decode_args(tools, info, area, size, fps, pairs)
+    hardware = hardware_decode_args(tools, info, area, size, fps, pairs)
     if hardware is not None:
         returncode, stderr = yield from _decode_process(hardware, size, report)
         expected = round(fps * info.duration) if info.duration else 0
+        if pairs is not None:
+            expected = 2 * (expected // pairs.step)
         if returncode == 0 and report.frames >= SHORT_RUN * expected and report.frames > 0:
             return
     else:

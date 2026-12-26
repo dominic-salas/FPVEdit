@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import subprocess
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from fpvedit.lens import Pair, fit, follow, misfit, recall, remember, telling
-from fpvedit.media import MediaInfo, VideoStream
+from fpvedit.lens import Pair, fit, follow, lens_of, misfit, recall, remember, telling
+from fpvedit.measure import Pairs, decode_frames
+from fpvedit.media import MediaInfo, VideoStream, find_tools, probe
 from fpvedit.motion import Lens
 from fpvedit.picture import Area
+from media_fixtures import ffmpeg_available
 
 Picture = NDArray[np.uint8]
 TALL = 9 / 16
@@ -96,11 +100,14 @@ def _picture(world: Picture, lens: Lens, turn: NDArray[np.float64]) -> Picture:
     return np.asarray(cv2.remap(world, *look, cv2.INTER_LINEAR), dtype=np.uint8)
 
 
-def test_details_are_followed_and_what_is_drawn_on_the_picture_is_not() -> None:
+def _world() -> Picture:
     noise = np.random.default_rng(3).integers(0, 256, (720, 1440), dtype=np.uint8)
     smooth = cv2.GaussianBlur(noise, (0, 0), 3).astype(np.float32)
-    world = np.clip((smooth - smooth.mean()) * 8 + 128, 0, 255).astype(np.uint8)
-    lens = Lens(150)
+    return np.asarray(np.clip((smooth - smooth.mean()) * 8 + 128, 0, 255), dtype=np.uint8)
+
+
+def test_details_are_followed_and_what_is_drawn_on_the_picture_is_not() -> None:
+    world, lens = _world(), Lens(150)
     turn = np.asarray(cv2.Rodrigues(np.radians([4.0, 1.0, 0.0]))[0], dtype=np.float64)
     before, after = _picture(world, lens, np.eye(3)), _picture(world, lens, turn)
     for frame in (before, after):
@@ -132,3 +139,37 @@ def test_a_night_flight_takes_the_lens_of_the_same_kind_of_recording(tmp_path: P
     assert recall(folder, info("other.mp4", 1920), area) is None
     (folder / "3840x2160-178.bad.lens.json").write_text("{")
     assert recall(folder, info("night.mp4"), area) is not None
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg/ffprobe not on PATH")
+def test_a_recording_tells_its_lens_in_one_run_through_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A camera that looks around for 22 seconds, filmed through a known lens."""
+    world, lens, tools = _world(), Lens(140), find_tools()
+    pictures, looks = [], np.eye(3)
+    for k in range(220):
+        step = np.radians([3 * np.cos(k / 9), 2.5, 3 * np.sin(k / 7)])
+        looks = np.asarray(cv2.Rodrigues(step)[0], dtype=np.float64) @ looks
+        pictures.append(_picture(world, lens, looks).tobytes())
+    path = tmp_path / "around.mp4"
+    command = [
+        *(tools.ffmpeg, "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", "480x270"),
+        *("-r", "10", "-i", "-", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", str(path)),
+    ]
+    subprocess.run(command, input=b"".join(pictures), check=True, capture_output=True)
+    decoded: list[Pairs | None] = []
+    shares: list[float] = []
+
+    def counted(*args: Any) -> Any:
+        decoded.append(args[-1])
+        return decode_frames(*args)
+
+    monkeypatch.setattr("fpvedit.lens.decode_frames", counted)
+    found = lens_of(tools, probe(tools, path), Area(0, 0, 480, 270), progress=shares.append)
+    assert found is not None
+    reach = np.array([0.5, 1.0])
+    assert found.angle(reach) == pytest.approx(lens.angle(reach), rel=0.05)
+    assert decoded == [Pairs(step=5, start=2, later=1)], "the recording is opened once"
+    assert shares == sorted(shares) and shares[-1] <= 1.0

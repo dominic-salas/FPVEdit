@@ -25,7 +25,7 @@ from fpvedit.media import MediaInfo, Tools, VideoStream
 # Version 10 kept its number when the motion was measured in stretches, by several processes:
 # answers differ no more than with another seed for the random samples (`stretches`).
 # Version 4 measures through each recording's own lens (`lens`).
-PINNED = {10: "ca4486620d0346eae723828056f88fc284e637e0469d1d65695d8f06131ab0c4"}
+PINNED = {10: "c7fe918d0fec019c1e680e4d396cac7d3b167b19c1726136c6d1c8e7d00a01a2"}
 
 
 def test_measuring_code_matches_its_measurement_version() -> None:

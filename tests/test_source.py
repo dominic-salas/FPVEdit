@@ -447,6 +447,22 @@ def test_a_failing_gpu_decode_falls_back_to_the_cpu(
 
 @pytest.mark.integration
 @needs_ffmpeg
+def test_pairs_of_frames_are_the_ones_of_the_whole_recording(tmp_path: Path) -> None:
+    clip = make_clip(tmp_path / "small.mp4", width=640, height=360, fps=30, seconds=3, osd=True)
+    tools, media = find_tools(), probe(find_tools(), clip)
+    area, size, report = Area(0, 0, 640, 360), (640, 360), measure.DecodeReport()
+    with closing(decode_frames(tools, media, area, size, 30.0, measure.DecodeReport())) as frames:
+        every = [frame.copy() for frame in frames]
+    pairs = measure.Pairs(step=25, start=9, later=2)
+    with closing(decode_frames(tools, media, area, size, 30.0, report, pairs)) as frames:
+        some = [frame.copy() for frame in frames]
+    wanted = [every[k] for k in (9, 11, 34, 36, 59, 61, 84, 86)]
+    assert len(every) == 90 and len(some) == report.frames == len(wanted)
+    assert all(np.array_equal(a, b) for a, b in zip(some, wanted, strict=True))
+
+
+@pytest.mark.integration
+@needs_ffmpeg
 def test_gpu_and_cpu_decoding_agree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Whatever this machine does (GPU or not), the frames match the CPU's closely."""
     clip = make_clip(tmp_path / "big.mp4", width=2560, height=1440, fps=10, seconds=2, osd=True)

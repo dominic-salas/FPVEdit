@@ -21,10 +21,10 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import astuple, dataclass, replace
-from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -32,17 +32,15 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
-from fpvedit.measure import analysis_frame_size
-from fpvedit.media import MediaInfo, Tools, fetch, output_rate
+from fpvedit.measure import DecodeReport, Pairs, analysis_frame_size, decode_frames
+from fpvedit.media import MediaInfo, Tools, output_rate
 from fpvedit.motion import Lens
 from fpvedit.picture import Area
-from fpvedit.seeking import file_seconds
 
 FloatArray = NDArray[np.float64]
 GrayFrame = NDArray[np.uint8]
 
 STEEPEST = 80.0  # deg: a straight-line lens draws what is further off out of any picture
-WORKERS = 4  # each runs an FFmpeg of its own for a moment
 
 
 @dataclass(frozen=True)
@@ -229,29 +227,6 @@ def telling(pairs: Sequence[Pair], config: LensConfig | None = None) -> list[Pai
     return [pairs[k] for _, k in sorted(found)[: config.used]]
 
 
-def _grab(
-    tools: Tools, info: MediaInfo, area: Area, second: float, config: LensConfig
-) -> list[GrayFrame]:
-    """The picture (its ``area``) at a moment, and the one a little later."""
-    across, down = analysis_frame_size(info, area, 360)
-    height = 2 * round(config.width * down / across / 2)
-    later = max(1, round(config.apart_s * float(output_rate(info))))
-    args = [
-        *(tools.ffmpeg, "-nostdin", "-hide_banner", "-v", "error"),
-        *("-ss", f"{file_seconds(info, second):.4f}", "-i", str(info.path)),
-        *("-map", f"0:{info.video.index}", "-an", "-sn", "-dn", "-frames:v", str(later + 1)),
-        *("-vf", f"{area.crop_filter},scale={config.width}:{height}:flags=area"),
-        *("-f", "rawvideo", "-pix_fmt", "gray", "-"),
-    ]
-    result = fetch(args)
-    raw = result.stdout if result is not None else b""
-    size = height * config.width
-    if len(raw) < (later + 1) * size:
-        return []
-    frames = np.frombuffer(raw[: (later + 1) * size], dtype=np.uint8)
-    return [frames.reshape(-1, height, config.width)[k] for k in (0, later)]
-
-
 def lens_of(
     tools: Tools,
     info: MediaInfo,
@@ -262,24 +237,30 @@ def lens_of(
 ) -> Lens | None:
     """The lens of a recording whose picture is in ``area``, or None where it does not tell."""
     config = config or LensConfig()
-    lasts = info.duration or 0.0
-    count = min(config.most, int(lasts / config.every_s))
+    fps = float(output_rate(info))
+    total = round(fps * (info.duration or 0.0))
+    later = max(1, round(config.apart_s * fps))
+    step = max(later + 1, round(config.every_s * fps), math.ceil(total / config.most))
+    count = total // step
     if count < 2 * config.fewest:
         return None
-    edges = np.linspace(0.0, lasts, count + 1)
-    seconds = [(a + b) / 2 for a, b in pairwise(edges)]
-
-    def one(second: float) -> Pair | None:
-        frames = _grab(tools, info, area, second, config)
-        return follow(frames[0], frames[1], config) if len(frames) == 2 else None
-
-    pairs = []
-    with ThreadPoolExecutor(WORKERS) as pool:
-        for done, pair in enumerate(pool.map(one, seconds), 1):
+    across, down = analysis_frame_size(info, area, 360)
+    size = config.width, 2 * round(config.width * down / across / 2)
+    which = Pairs(step, (step - later) // 2, later)
+    # One run through the whole recording: opening it anew for every pair took longer than
+    # everything else on a 4K one.
+    pairs: list[Pair] = []
+    before: GrayFrame | None = None
+    with closing(decode_frames(tools, info, area, size, fps, DecodeReport(), which)) as frames:
+        for seen, frame in enumerate(frames, 1):
+            if seen % 2:
+                before = frame
+                continue
+            pair = follow(before, frame, config) if before is not None else None
             if pair is not None:
                 pairs.append(pair)
-            if progress is not None and done % 8 == 0:
-                progress(done / count)
+            if progress is not None and seen % 16 == 0:
+                progress(min(1.0, seen / (2 * count)))
     return fit(telling(pairs, config), config)
 
 
