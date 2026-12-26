@@ -75,45 +75,62 @@ class LensConfig:
     agree: float = 0.12  # share by which the angles two halves of the pairs give may differ
 
 
-def _turned(vector: FloatArray) -> FloatArray:
-    return np.asarray(cv2.Rodrigues(vector)[0], dtype=np.float64)
-
-
-def _likeliest(a: FloatArray, b: FloatArray, weights: FloatArray) -> FloatArray:
-    """The rotation R with b ~ R a."""
-    u, _, vt = np.linalg.svd((a * weights[:, None]).T @ b)
-    sign = float(np.sign(np.linalg.det(vt.T @ u.T)))
-    return np.asarray(vt.T @ np.diag([1.0, 1.0, sign]) @ u.T, dtype=np.float64)
-
-
 Pair = tuple[FloatArray, FloatArray]  # where details were, and where they went (half widths)
 
 
-def plain_turn(pair: Pair, lens: Lens, near: float) -> tuple[FloatArray, FloatArray]:
-    """The rotation most details of ``pair`` agree on through ``lens``, and how far off (half
-    widths) each one is from it."""
-    start, end = pair
-    a, b = lens.rays(start), lens.rays(end)
+@dataclass(frozen=True)
+class _Row:
+    """Pairs one behind the other, to be worked on all at once."""
+
+    start: FloatArray
+    end: FloatArray
+    first: NDArray[np.int64]  # where each pair begins
+    which: NDArray[np.int64]  # the pair each detail is of
+
+    @classmethod
+    def of(cls, pairs: Sequence[Pair]) -> _Row:
+        sizes = [len(start) for start, _ in pairs]
+        first = np.cumsum([0, *sizes[:-1]])
+        which = np.repeat(np.arange(len(pairs)), sizes)
+        return cls(
+            np.concatenate([start for start, _ in pairs]),
+            np.concatenate([end for _, end in pairs]),
+            np.asarray(first, dtype=np.int64),
+            np.asarray(which, dtype=np.int64),
+        )
+
+    def mean(self, values: FloatArray) -> FloatArray:
+        """The mean of ``values`` (one a detail) of each pair."""
+        return np.asarray(np.add.reduceat(values, self.first) / np.bincount(self.which))
+
+
+def plain_turns(row: _Row, lens: Lens, near: float) -> tuple[FloatArray, FloatArray]:
+    """The rotation most details of each pair agree on through ``lens``, and how far off (half
+    widths) each detail is from its pair's."""
+    a, b = lens.rays(row.start), lens.rays(row.end)
+    each = a[:, :, None] * b[:, None, :]
     weights = np.ones(len(a))
     for step in range(6):
-        rotation = _likeliest(a, b, weights)
-        off = np.linalg.norm(lens.points(a @ rotation.T) - end, axis=1)
+        # The rotation R with b ~ R a, for every pair.
+        u, _, vt = np.linalg.svd(np.add.reduceat(each * weights[:, None, None], row.first))
+        vt[:, 2] *= np.sign(np.linalg.det(vt) * np.linalg.det(u))[:, None]
+        rotation = (u @ vt).transpose(0, 2, 1)
+        there = np.einsum("nij,nj->ni", rotation[row.which], a)
+        off = np.linalg.norm(lens.points(there) - row.end, axis=1)
         loose = near * max(1.0, 2.0 / (step + 1))
         weights = 1.0 / (1.0 + (off / loose) ** 2) ** 2
     return rotation, np.asarray(off, dtype=np.float64)
 
 
-def misfit(pairs: Sequence[Pair], lens: Lens, near: float) -> float:
+def misfit(pairs: Sequence[Pair] | _Row, lens: Lens, near: float) -> float:
     """How badly ``pairs`` are plain turns seen through ``lens``: 0 is exactly, 1 not at all.
     Details further off than ``near`` (half widths) count as lost, however far."""
-    total = 0.0
-    for pair in pairs:
-        _, off = plain_turn(pair, lens, near)
-        total += float(np.mean(np.minimum(off / near, 1.0) ** 2))
-    return total / max(1, len(pairs))
+    row = pairs if isinstance(pairs, _Row) else _Row.of(pairs)
+    _, off = plain_turns(row, lens, near)
+    return float(row.mean(np.minimum(off / near, 1.0) ** 2).mean())
 
 
-def _nearest(pairs: Sequence[Pair], config: LensConfig, near: float) -> Lens:
+def _nearest(row: _Row, config: LensConfig, near: float) -> Lens:
     """The best of a few lenses of every kind and width."""
     lenses = [
         Lens(float(width), curve)
@@ -121,7 +138,7 @@ def _nearest(pairs: Sequence[Pair], config: LensConfig, near: float) -> Lens:
         for width in np.arange(*config.widths)
         if curve * width / 2 <= STEEPEST
     ]
-    return min(lenses, key=lambda lens: misfit(pairs, lens, near))
+    return min(lenses, key=lambda lens: misfit(row, lens, near))
 
 
 def _curved(lens: Lens, curve: float) -> Lens:
@@ -139,8 +156,8 @@ def _curved(lens: Lens, curve: float) -> Lens:
     return replace(lens, width=(low + high) / 2, curve=curve)
 
 
-def _refined(pairs: Sequence[Pair], lens: Lens, config: LensConfig, near: float) -> Lens:
-    cost = misfit(pairs, lens, near)
+def _refined(row: _Row, lens: Lens, config: LensConfig, near: float) -> Lens:
+    cost = misfit(row, lens, near)
     wider, curvier, stretched = config.steps
     for halving in range(config.halvings + 1):
         share = 0.5**halving
@@ -160,7 +177,7 @@ def _refined(pairs: Sequence[Pair], lens: Lens, config: LensConfig, near: float)
                         or abs(other.curve) * other.width / 2 > STEEPEST
                     ):
                         continue
-                    now = misfit(pairs, other, near)
+                    now = misfit(row, other, near)
                     if now < cost - 1e-6:
                         lens, cost, better = other, now, True
     return lens
@@ -179,12 +196,13 @@ def fit(pairs: Sequence[Pair], config: LensConfig | None = None) -> Lens | None:
     if len(pairs) < config.fewest:
         return None
     near = config.near_px / (config.width / 2)
-    lens = _refined(pairs, _nearest(pairs, config, near), config, near)
+    row = _Row.of(pairs)
+    lens = _refined(row, _nearest(row, config, near), config, near)
     room = config.widths[2] / 2
     inside = config.widths[0] + room <= lens.width <= config.widths[1] - room
-    if not inside or misfit(pairs, lens, near) > config.most_misfit:
+    if not inside or misfit(row, lens, near) > config.most_misfit:
         return None
-    one, other = (_refined(pairs[k::2], lens, config, near) for k in range(2))
+    one, other = (_refined(_Row.of(pairs[k::2]), lens, config, near) for k in range(2))
     return lens if _alike(one, other, config.agree) else None
 
 
@@ -216,15 +234,20 @@ def follow(before: GrayFrame, after: GrayFrame, config: LensConfig | None = None
 def telling(pairs: Sequence[Pair], config: LensConfig | None = None) -> list[Pair]:
     """The pairs that are clear turns of the camera, the furthest turned first."""
     config = config or LensConfig()
+    if not pairs:
+        return []
     near = 2 * config.near_px / (config.width / 2)  # the lens is not known yet
-    found = []
-    for k, pair in enumerate(pairs):
-        turns = [plain_turn(pair, lens, near) for lens in (Lens(), Lens(105.0, 0.95))]
-        rotation, off = max(turns, key=lambda turn: float(np.mean(turn[1] < near)))
-        angle = float(np.degrees(np.arccos(np.clip((np.trace(rotation) - 1) / 2, -1, 1))))
-        if angle >= config.least_deg and np.mean(off < near) >= config.share:
-            found.append((-angle, k))
-    return [pairs[k] for _, k in sorted(found)[: config.used]]
+    row = _Row.of(pairs)
+    angles, shares = [], []
+    for lens in (Lens(), Lens(105.0, 0.95)):
+        rotation, off = plain_turns(row, lens, near)
+        cosine = (np.trace(rotation, axis1=1, axis2=2) - 1) / 2
+        angles.append(np.degrees(np.arccos(np.clip(cosine, -1, 1))))
+        shares.append(row.mean((off < near).astype(np.float64)))
+    better = np.argmax(shares, axis=0)
+    angle, share = (np.take_along_axis(np.array(v), better[None], 0)[0] for v in (angles, shares))
+    clear = np.flatnonzero((angle >= config.least_deg) & (share >= config.share))
+    return [pairs[k] for k in clear[np.argsort(-angle[clear], kind="stable")][: config.used]]
 
 
 def lens_of(
