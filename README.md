@@ -1,5 +1,10 @@
 # FPVEdit
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/fpvedit-dark.png">
+  <img src="docs/images/fpvedit-light.png" height="66" alt="FPVEdit">
+</picture>
+
 [![CI](https://github.com/dominic-salas/FPVEdit/actions/workflows/ci.yml/badge.svg)](https://github.com/dominic-salas/FPVEdit/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/dominic-salas/FPVEdit)](https://github.com/dominic-salas/FPVEdit/releases/latest)
 [![MIT licence](https://img.shields.io/github/license/dominic-salas/FPVEdit)](LICENSE)
@@ -29,6 +34,35 @@ To uninstall: Windows Settings > Apps > Installed apps > FPVEdit > Uninstall, or
 **Uninstall FPVEdit** in the Start menu. It asks whether to also remove your ratings, saved
 measurements, settings and log (No unless you choose Yes). Your videos and montages are
 never touched.
+
+## okFPV: the tools in one window
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/okfpv-dark.png">
+  <img src="docs/images/okfpv-light.png" height="60" alt="okFPV">
+</picture>
+
+okFPV is FPVEdit together with FlowFlight, which scores your flights, and
+[AnaHD](https://dvsalas.com/anahd), which cleans up analog recordings (an optional download
+inside the app). It is a preview, with its own installer under
+[Releases](https://github.com/dominic-salas/FPVEdit/releases), and installs beside FPVEdit.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/flowflight-dark.png">
+    <img src="docs/images/flowflight-light.png" height="33" alt="FlowFlight">
+  </picture>
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/fpvedit-dark.png">
+    <img src="docs/images/fpvedit-light.png" height="33" alt="FPVEdit">
+  </picture>
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/anahd-dark.png">
+    <img src="docs/images/anahd-light.png" height="33" alt="AnaHD">
+  </picture>
+</p>
 
 ## Making a montage
 
@@ -170,8 +204,13 @@ Requires Python 3.12+, FFmpeg 6+ on PATH and [uv](https://docs.astral.sh/uv/).
 ```
 uv sync --extra app          # the desktop app and the command line
 uv run fpvedit-app           # the app
+uv run okfpv-app             # okFPV
 uv run fpvedit a.ts b.ts     # the command line
 ```
+
+On Windows the app then runs from a copy of Python named after it (`.venv\apps`), so the
+taskbar and Task Manager show it and not Python. `uv run python -m fpvedit.app.ownexe okFPV`
+(or `FPVEdit`) adds a Start menu shortcut to it.
 
 Optional image model: `uv sync --extra app --extra ml` adds SigLIP 2 (Apache-2.0, about
 1.5 GB of weights downloaded from Hugging Face on first use) and PyTorch with CUDA. It

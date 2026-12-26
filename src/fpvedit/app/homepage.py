@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fpvedit.app import brand
+from fpvedit.app.brand import Brand, draw_mark
 from fpvedit.app.look import DotTitle
 from fpvedit.app.theme import DARK, Palette
 
@@ -37,45 +39,27 @@ TAB_GAP = 8  # between the icon and the name
 
 @dataclass(frozen=True)
 class Module:
-    name: str
-    accent_from: int
-    label: str
+    """One of okFPV's tools, as Home presents it."""
+
+    brand: Brand
     heading: str
     text: str
-    on_dark: str
-    on_light: str
+
+    @property
+    def name(self) -> str:
+        return self.brand.name
+
+    @property
+    def label(self) -> str:
+        return self.brand.label
 
     def colour(self, palette: Palette) -> str:
-        return self.on_dark if palette.name == DARK.name else self.on_light
+        return self.brand.colour(palette)
 
 
-FLOWFLIGHT = Module(
-    "flowflight",
-    4,
-    "FlowFlight",
-    "Score your flights",
-    "Track Freestyle and Flow over time.",
-    "#F5A524",
-    "#A86500",
-)
-FPVEDIT = Module(
-    "fpvedit",
-    3,
-    "FPVEdit",
-    "Cut your best shots",
-    "Finds the best moments and makes one edit.",
-    "#4FD6A2",
-    "#0A7D55",
-)
-ANAHD = Module(
-    "anahd",
-    3,
-    "AnaHD",
-    "Clean analog footage",
-    "Repairs breakup and upscales to HD.",
-    "#F2559B",
-    "#BE1F6E",
-)
+FLOWFLIGHT = Module(brand.FLOWFLIGHT, "Score your flights", "Track Freestyle and Flow over time.")
+FPVEDIT = Module(brand.FPVEDIT, "Cut your best shots", "Finds the best moments and makes one edit.")
+ANAHD = Module(brand.ANAHD, "Clean analog footage", "Repairs breakup and upscales to HD.")
 MODULES = (FLOWFLIGHT, FPVEDIT, ANAHD)
 
 
@@ -85,7 +69,7 @@ def _tinted(colour: str, alpha: float) -> QColor:
     return tint
 
 
-def _draw_flow(painter: QPainter, area: QRectF, colour: str, small: bool) -> None:
+def _draw_flow(painter: QPainter, area: QRectF, colour: str) -> None:
     side = area.width()
     points = [(0.04, 0.82), (0.24, 0.62), (0.42, 0.70), (0.64, 0.34), (0.94, 0.14)]
 
@@ -93,29 +77,27 @@ def _draw_flow(painter: QPainter, area: QRectF, colour: str, small: bool) -> Non
         return QPointF(area.x() + x * side, area.y() + y * side)
 
     painter.setPen(Qt.PenStyle.NoPen)
-    if not small:
-        painter.setBrush(_tinted(colour, 0.25))
-        for index, height in enumerate((0.2, 0.34, 0.26, 0.5, 0.68)):
-            left = area.x() + (0.02 + index * 0.2) * side
-            bar = QRectF(left, area.bottom() - height * side, side * 0.14, height * side)
-            painter.drawRoundedRect(bar, 2, 2)
+    painter.setBrush(_tinted(colour, 0.25))
+    for index, height in enumerate((0.2, 0.34, 0.26, 0.5, 0.68)):
+        left = area.x() + (0.02 + index * 0.2) * side
+        bar = QRectF(left, area.bottom() - height * side, side * 0.14, height * side)
+        painter.drawRoundedRect(bar, 2, 2)
     path = QPainterPath(at(*points[0]))
     for start, end in pairwise(points):
         middle = (start[0] + end[0]) / 2
         path.cubicTo(at(middle, start[1]), at(middle, end[1]), at(*end))
-    pen = QPen(QColor(colour), max(2.0, side * (0.09 if small else 0.05)))
+    pen = QPen(QColor(colour), max(2.0, side * 0.05))
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     painter.setPen(pen)
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.drawPath(path)
-    if not small:
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(colour))
-        for point in points[1:]:
-            painter.drawEllipse(at(*point), side * 0.055, side * 0.055)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(colour))
+    for point in points[1:]:
+        painter.drawEllipse(at(*point), side * 0.055, side * 0.055)
 
 
-def _draw_edit(painter: QPainter, area: QRectF, colour: str, playhead: str, small: bool) -> None:
+def _draw_edit(painter: QPainter, area: QRectF, colour: str, playhead: str) -> None:
     side = area.width()
     rows = [
         [(0.0, 0.34), (0.40, 0.22), (0.68, 0.32)],
@@ -130,14 +112,14 @@ def _draw_edit(painter: QPainter, area: QRectF, colour: str, playhead: str, smal
             clip = QRectF(
                 area.x() + x * side, area.y() + (0.16 + y * 0.26) * side, width * side, 0.18 * side
             )
-            painter.drawRoundedRect(clip, 2 if small else 3, 2 if small else 3)
+            painter.drawRoundedRect(clip, 3, 3)
     painter.setPen(QPen(QColor(playhead), max(1.5, side * 0.025)))
     x = area.x() + 0.62 * side
     painter.drawLine(QPointF(x, area.y() + 0.06 * side), QPointF(x, area.y() + 0.94 * side))
 
 
-def _draw_analog(painter: QPainter, area: QRectF, colour: str, grain: str, small: bool) -> None:
-    rows = 6 if small else 12
+def _draw_analog(painter: QPainter, area: QRectF, colour: str, grain: str) -> None:
+    rows = 12
     cell = area.width() / rows
     noise = random.Random(7)  # noqa: S311 - the same grain every time, not security
     painter.setPen(Qt.PenStyle.NoPen)
@@ -155,18 +137,16 @@ def _draw_analog(painter: QPainter, area: QRectF, colour: str, grain: str, small
             painter.drawEllipse(QPointF(x, y), radius, radius)
 
 
-def draw_module_art(
-    painter: QPainter, module: Module, area: QRectF, palette: Palette, small: bool = False
-) -> None:
+def draw_module_art(painter: QPainter, module: Module, area: QRectF, palette: Palette) -> None:
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     colour = module.colour(palette)
     if module is FLOWFLIGHT:
-        _draw_flow(painter, area, colour, small)
+        _draw_flow(painter, area, colour)
     elif module is FPVEDIT:
-        _draw_edit(painter, area, colour, palette.text, small)
+        _draw_edit(painter, area, colour, palette.text)
     else:
-        _draw_analog(painter, area, colour, palette.muted, small)
+        _draw_analog(painter, area, colour, palette.muted)
     painter.restore()
 
 
@@ -199,7 +179,7 @@ class ModulePanel(QPushButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(f"{module.label}. {module.text}")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.title = DotTitle(module.name, cell=4, accent_from=module.accent_from)
+        self.title = DotTitle(module.name, cell=4, accent_from=module.brand.accent_from)
         self._art = ModuleArt(module)
         heading = QLabel(module.heading)
         heading.setProperty("role", "heading")
@@ -310,7 +290,7 @@ class ModuleTab(QPushButton):
             painter.setOpacity(0.35)
         elif not on:
             painter.setOpacity(0.85)
-        draw_module_art(painter, self.module, area, self._palette, small=True)
+        draw_mark(painter, self.module.brand, area, self._palette)
         if self.shows_name:
             painter.setPen(QColor(self._palette.text if on else self._palette.muted))
             words = self.rect().adjusted(TAB_PAD + TAB_ICON + TAB_GAP, 0, 0, 0)

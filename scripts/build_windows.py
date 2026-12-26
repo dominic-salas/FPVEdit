@@ -18,7 +18,6 @@ import argparse
 import importlib.metadata
 import os
 import shutil
-import struct
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -38,30 +37,34 @@ APPS = {app.name: app for app in (App("FPVEdit", "main", "fpvedit"), App("okFPV"
 LICENSED_PACKAGES = ("PySide6-Essentials", "shiboken6", "numpy", "opencv-python-headless")
 
 
-def write_icon(path: Path) -> None:
-    """A multi-size .ico with PNG images (Windows Vista and later), drawn by the app."""
+def draw_installer(name: str, folder: Path) -> None:
+    """The installer's pictures, drawn from the app's logo."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtCore import QBuffer, QIODevice
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtGui import QGuiApplication
 
-    from fpvedit.app.look import SIZES, icon_pixmap
+    from fpvedit.app.brand import APPS as BRANDS
+    from fpvedit.app.brand import wizard_pictures
 
-    _ = QApplication.instance() or QApplication([])
-    images = []
-    for size in SIZES:
-        buffer = QBuffer()
-        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        icon_pixmap(size).save(buffer, "PNG")
-        images.append((size, bytes(buffer.data().data())))
-    header = struct.pack("<HHH", 0, 1, len(images))
-    offset = len(header) + 16 * len(images)
-    entries, blobs = b"", b""
-    for size, png in images:
-        side = 0 if size >= 256 else size  # 0 means 256 in the ICO format
-        entries += struct.pack("<BBBBHHII", side, side, 0, 0, 1, 32, len(png), offset)
-        blobs += png
-        offset += len(png)
-    path.write_bytes(header + entries + blobs)
+    _ = QGuiApplication.instance() or QGuiApplication([])
+    wizard_pictures(next(brand for brand in BRANDS if brand.label == name), folder)
+
+
+def version_file(name: str, version: str, path: Path) -> Path:
+    """What Windows shows for the program (Task Manager, Properties), as PyInstaller reads it."""
+    from fpvedit.app.ownexe import version_numbers, version_strings
+
+    numbers = version_numbers(version)
+    strings = ", ".join(
+        f"StringStruct({key!r}, {value!r})" for key, value in version_strings(name, version).items()
+    )
+    path.write_text(
+        f"VSVersionInfo(ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers}), kids=[\n"
+        f"    StringFileInfo([StringTable('040904B0', [{strings}])]),\n"
+        "    VarFileInfo([VarStruct('Translation', [1033, 1200])]),\n"
+        "])\n",
+        encoding="utf-8",
+    )
+    return path
 
 
 def copy_ffmpeg(source: Path, target: Path) -> str:
@@ -122,9 +125,18 @@ def copy_licences(name: str, target: Path, ffmpeg_licence: str | None) -> None:
 
 
 def pyinstaller(
-    build: Path, out: Path, name: str, module: str, start: str, icon: Path, *, windowed: bool
+    build: Path,
+    out: Path,
+    name: str,
+    module: str,
+    start: str,
+    looks: tuple[Path, Path],
+    *,
+    windowed: bool,
 ) -> Path:
-    """One PyInstaller folder build of ``module``'s ``start`` function; returns the folder."""
+    """One PyInstaller folder build of ``module``'s ``start`` function, with its icon
+    and version file; returns the folder."""
+    icon, version = looks
     launcher = build / f"{name.replace(' ', '_')}_main.py"
     launcher.write_text(
         f"import sys\n\nfrom {module} import {start}\n\nsys.exit({start}())\n", encoding="utf-8"
@@ -133,10 +145,10 @@ def pyinstaller(
         [
             *(sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean"),
             "--windowed" if windowed else "--console",
-            *("--name", name, "--icon", str(icon)),
+            *("--name", name, "--icon", str(icon), "--version-file", str(version)),
             *("--distpath", str(out), "--workpath", str(build / "work" / name)),
             *("--specpath", str(build), "--exclude-module", "tkinter"),
-            *("--collect-data", "fpvedit"),  # the app's fonts, read at run time
+            *("--collect-data", "fpvedit"),  # the app's fonts and icons, read at run time
             str(launcher),
         ],
         check=True,
@@ -155,15 +167,18 @@ def main() -> int:
     build = ROOT / "build" / "windows"
     shutil.rmtree(build, ignore_errors=True)
     build.mkdir(parents=True)
-    icon = build / "fpvedit.ico"
-    write_icon(icon)
+    from fpvedit.app.ownexe import VERSIONS, icon_file
+
+    version = version_file(chosen.name, VERSIONS[chosen.name], build / "version.txt")
+    looks = icon_file(chosen.name), version
+    draw_installer(chosen.name, build / "installer")
     app = pyinstaller(
-        build, args.out, chosen.name, "fpvedit.app", chosen.start, icon, windowed=True
+        build, args.out, chosen.name, "fpvedit.app", chosen.start, looks, windowed=True
     )
     if chosen.cli is not None:
         # The command-line tool, in the same folder: its own small exe, the app's libraries.
         cli = pyinstaller(
-            build, build / "cli", chosen.cli, "fpvedit.cli", "main", icon, windowed=False
+            build, build / "cli", chosen.cli, "fpvedit.cli", "main", looks, windowed=False
         )
         shutil.copy2(cli / f"{chosen.cli}.exe", app / f"{chosen.cli}.exe")
         shutil.copytree(cli / "_internal", app / "_internal", dirs_exist_ok=True)

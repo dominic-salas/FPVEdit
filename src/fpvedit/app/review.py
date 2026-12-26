@@ -164,7 +164,7 @@ class ModeTabs(QWidget):
 # How a line ended, tinted for the dark and the light theme.
 END_COLOURS = {
     LineEnd.CRASH: (theme.DARK.error, theme.LIGHT.error),
-    LineEnd.LANDED: (FPVEDIT.on_dark, FPVEDIT.on_light),
+    LineEnd.LANDED: (FPVEDIT.brand.on_dark, FPVEDIT.brand.on_light),
     LineEnd.LULL: ("#ffd166", "#a86500"),
     LineEnd.RECORDING_END: ("#9a9a9a", "#6e6e6e"),
 }

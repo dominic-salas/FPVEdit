@@ -29,13 +29,20 @@ AppId={#AppGuid}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=Dominic Salas
+AppPublisherURL=https://dvsalas.com
+AppSupportURL=https://github.com/dominic-salas/FPVEdit/issues
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
 OutputBaseFilename={#AppName}-{#AppVersion}-setup
-SetupIconFile=..\build\windows\fpvedit.ico
+SetupIconFile=..\src\fpvedit\app\icons\{#LowerCase(AppName)}.ico
+WizardImageFile=..\build\windows\installer\panel-*.bmp
+WizardSmallImageFile=..\build\windows\installer\corner-*.bmp
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName={#AppName}
+VersionInfoDescription={#AppName} setup
 UninstallDisplayIcon={app}\{#AppName}.exe
 UninstallDisplayName={#AppName}
 Compression=lzma2/max
@@ -64,9 +71,10 @@ Type: files; Name: "{autodesktop}\FPV Editor.lnk"
 #endif
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppName}.exe"
+; The app id is the one the window gives itself, so both share one taskbar button.
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppName}.exe"; AppUserModelID: "{#AppName}.App"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppName}.exe"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppName}.exe"; Tasks: desktopicon; AppUserModelID: "{#AppName}.App"
 
 [Run]
 Filename: "{app}\{#AppName}.exe"; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A logo for every app.** okFPV, FPVEdit, FlowFlight and AnaHD each have their own, drawn in
+  dots like their names, in the header, on the tabs, on the program and in the installer. FPVEdit
+  no longer shares okFPV's goggles, and its name is green like its tab.
+- **Windows shows the app, not Python.** Task Manager lists okFPV and FPVEdit by name with their
+  logo, from source too, and shortcuts, taskbar pins and the open window share one button.
 - **okFPV can be installed.** It has its own Windows installer and installs beside FPVEdit, with
   its own ratings, scores and settings. The first time it starts it copies what you already have
   in FPVEdit, whose own files are only read. Montages go to `Videos\okFPV`.

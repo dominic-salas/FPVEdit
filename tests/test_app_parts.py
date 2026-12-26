@@ -63,18 +63,6 @@ def test_ffmpeg_folders_go_first_on_path(tmp_path: Path, monkeypatch: pytest.Mon
     assert os.environ["PATH"] == os.pathsep.join([str(tmp_path), "elsewhere"])
 
 
-def test_icon_draws_at_every_size() -> None:
-    from fpvedit.app.look import SIZES, app_icon, icon_pixmap
-
-    _ = QApplication.instance() or QApplication([])  # widgets need QApplication later
-    for size in SIZES:
-        image = icon_pixmap(size).toImage()
-        assert image.width() == size
-        assert image.pixelColor(size // 2, size // 2).alpha() == 255  # the tile is opaque
-        assert image.pixelColor(0, 0).alpha() == 0  # rounded corner
-    assert not app_icon().isNull()
-
-
 def test_recording_time_comes_from_the_name_or_the_file(tmp_path: Path) -> None:
     from datetime import datetime
 

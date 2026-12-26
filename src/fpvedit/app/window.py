@@ -62,9 +62,10 @@ from PySide6.QtWidgets import (
 )
 
 from fpvedit import OKFPV_VERSION, __version__, scenery
-from fpvedit.app import theme, windowchrome
+from fpvedit.app import brand, theme, windowchrome
 from fpvedit.app.anahdpage import AnaHDPage
 from fpvedit.app.analyser import BackgroundAnalysis
+from fpvedit.app.brand import Brand, Mark, app_icon
 from fpvedit.app.carryover import bring_data, bring_settings
 from fpvedit.app.cliplist import (
     BASE_TIP,
@@ -96,7 +97,7 @@ from fpvedit.app.dialogs import (
 from fpvedit.app.homepage import FLOWFLIGHT, MODULES, HomePage, ModuleTab, SandwichButton
 from fpvedit.app.labelpage import LabelPage, turns_of
 from fpvedit.app.logs import start_logging
-from fpvedit.app.look import BRAND, DotTitle, StatusDot, app_icon, icon_pixmap
+from fpvedit.app.look import DotTitle, StatusDot
 from fpvedit.app.model import FlightImport, ShotList, lines_montage
 from fpvedit.app.myratings import RATINGS_FILE
 from fpvedit.app.pilotpage import PilotPage
@@ -104,6 +105,7 @@ from fpvedit.app.plain import failure, plain, reason
 from fpvedit.app.ratepage import RatePage
 from fpvedit.app.review import ReviewPage, describe_music
 from fpvedit.app.settings import AppSettings
+from fpvedit.app.taskbar import set_window_identity
 from fpvedit.app.widgets import button, plural, restyle, timecode
 from fpvedit.combo import score_combos
 from fpvedit.errors import CancelledError, FPVEditError
@@ -254,15 +256,18 @@ class Product:
     """What the window calls itself and whether it has the tabs of the combined app. Its
     name is also that of its own data folder, settings and folder of finished videos."""
 
-    name: str
+    brand: Brand
     version: str
-    accent_from: int  # the letters of its name in the app's colour start here
     app_id: str
     modes: bool
 
+    @property
+    def name(self) -> str:
+        return self.brand.label
 
-FPVEDIT = Product("FPVEdit", __version__, 3, "FPVEdit.App", modes=False)
-OKFPV = Product("okFPV", OKFPV_VERSION, 2, "okFPV.App", modes=True)
+
+FPVEDIT = Product(brand.FPVEDIT, __version__, "FPVEdit.App", modes=False)
+OKFPV = Product(brand.OKFPV, OKFPV_VERSION, "okFPV.App", modes=True)
 
 
 class Steps(QWidget):
@@ -345,7 +350,7 @@ class MainWindow(QMainWindow):
         self._order_moved.timeout.connect(self._ask_about_order)
         self._saved_music: tuple[AudioFile, ...] = ()  # as the montage was made or exported
         self.setWindowTitle(f"{self._product.name} {self._product.version}")
-        self.setWindowIcon(app_icon())
+        self.setWindowIcon(app_icon(self._product.brand))
         self.resize(1280, 820)
         self.setAcceptDrops(True)
         self._tools = tools
@@ -401,7 +406,7 @@ class MainWindow(QMainWindow):
 
     def _build(self) -> None:
         cell = 3 if self._product.modes else 4
-        logo = DotTitle(self._product.name, cell=cell, accent_from=self._product.accent_from)
+        logo = DotTitle(self._product.name, cell=cell, accent_from=self._product.brand.accent_from)
         self._logo = logo
         self._steps = Steps()
         self._steps.chosen.connect(self._go_to_step)
@@ -419,8 +424,8 @@ class MainWindow(QMainWindow):
         header.setFixedHeight(44 if self._product.modes else 56)
         row = QHBoxLayout(header)
         row.setContentsMargins(24, 0, 16, 0)
-        mark = QLabel()
-        mark.setPixmap(icon_pixmap(26 if self._product.modes else 34))
+        mark = Mark(self._product.brand, cell=3)
+        self._mark = mark
         if self._product.modes:
             self._home_button = self._home_link(mark, logo)
             row.addWidget(self._home_button)
@@ -946,8 +951,8 @@ class MainWindow(QMainWindow):
             self._navigating = False
         return self._pages.currentIndex() != before
 
-    def _home_link(self, mark: QLabel, logo: DotTitle) -> QPushButton:
-        """The icon and name, which lead back to Home."""
+    def _home_link(self, mark: Mark, logo: DotTitle) -> QPushButton:
+        """The logo and name, which lead back to Home."""
         link = QPushButton()
         link.setProperty("flat", True)
         link.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -961,7 +966,7 @@ class MainWindow(QMainWindow):
         inner.addWidget(logo)
         for child in (mark, logo):
             child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        link.setFixedSize(26 + 10 + logo.width(), 34)  # leaves room for its focus outline
+        link.setFixedSize(mark.width() + 10 + logo.width(), 34)  # leaves room for its focus outline
         return link
 
     def _build_modes(self) -> dict[int, ModuleTab]:
@@ -2073,7 +2078,8 @@ class MainWindow(QMainWindow):
         for clips in (self._clips, self._work_clips):
             clips.card.set_theme(palette, self._fonts)
             clips.viewport().update()
-        self._logo.set_colour(palette.text, BRAND[0 if palette is theme.DARK else 1])
+        self._mark.set_palette(palette)
+        self._logo.set_colour(palette.text, self._product.brand.colour(palette))
         self._home.set_palette(palette)
         for mode in self._modes.values():
             if isinstance(mode, ModuleTab):
@@ -2315,7 +2321,7 @@ def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
     app.setApplicationName(product.name)
     app.setApplicationDisplayName(product.name)
     app.setApplicationVersion(product.version)
-    app.setWindowIcon(app_icon())
+    app.setWindowIcon(app_icon(product.brand))
     carried = carry_over(product, QSettings())
     base = data_folder(product.name)
     log_file = start_logging(base / "logs") if base else None
@@ -2330,6 +2336,7 @@ def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
     window = MainWindow(tools, cache_folder(product.name), settings, log_file, product)
     label = LABEL_ARG in argv[1:]  # open straight on the label screen
     window.add_paths([Path(arg) for arg in argv[1:] if arg != LABEL_ARG])
+    set_window_identity(int(window.winId()), product.brand, product.app_id)
     window.show()
     if label:
         window.open_labeling(newest=True)
