@@ -1698,6 +1698,25 @@ def test_settings_keep_only_what_is_not_asked_elsewhere(make_window: Callable[..
     assert "Save in" in export and "Encoding" not in export
 
 
+def test_the_pilots_own_sounds_come_before_the_apps(
+    make_window: Callable[..., Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = make_window()
+    monkeypatch.setattr("fpvedit.app.window.data_folder", lambda _: tmp_path / "data")
+    built_in = window._streak_sounds()
+    assert len(built_in) == 8 and "built-in sounds" in str(built_in[0])
+    window._open_pilot()
+    assert "To use your own" in window._pilot._sounds.text()
+    own = tmp_path / "data" / "streak sounds" / "1.wav"
+    own.parent.mkdir()
+    own.write_bytes(b"mine")
+    assert window._streak_sounds() == (own,) and own.read_bytes() == b"mine"
+    window._settings.combo_sounds = False
+    assert window._streak_sounds() == ()
+    window._open_pilot()
+    assert "off" in window._pilot._sounds.text()
+
+
 def test_timeline_colours_are_chosen_beside_their_legend(
     make_window: Callable[..., Any], plan: MontagePlan
 ) -> None:

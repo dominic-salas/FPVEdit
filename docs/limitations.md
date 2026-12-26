@@ -35,8 +35,6 @@ but are less tested.
 
 ## Combo sounds
 
-- No sounds come with the app: until you add your own (see the README), replays, score clips and
-  montages have none.
 - A montage with music has no combo sounds, because music replaces all other sound.
 - A sound plays when the app thinks a trick has landed, so a missed trick is silent and a wrongly
   found one is heard.

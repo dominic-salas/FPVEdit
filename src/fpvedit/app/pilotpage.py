@@ -69,21 +69,18 @@ def _label(text: str = "", role: str = "eyebrow") -> QLabel:
     return widget
 
 
-def describe_sounds(count: int, folder: Path | None) -> str:
-    """What the combo sounds do in this pilot's videos, or how to add them (`streak.py`)."""
-    if count:
-        which = f"the next of your {count} sounds, then the last one repeats"
-        return (
-            f"Combo sounds are on: each trick in a combo lands with "
-            f"{which if count > 1 else 'your sound'}. "
-            "Hear them in Save replay and Save score clip."
-        )
-    if folder is None:
-        return ""
-    return (
-        "No combo sounds yet, so replays play only the recording's own sound. To hear each "
-        f"trick land a step higher, put sound files named 1, 2, 3 and so on in {folder}"
-    )
+def describe_sounds(on: bool, own: int, folder: Path | None) -> str:
+    """What the combo sounds do in this pilot's videos: the app's, or the pilot's ``own``
+    files in ``folder`` (`streak.py`)."""
+    if not on:
+        return "Combo sounds are off. Turn them on in Menu > Settings."
+    heard = "Combo sounds are on in Save replay and Save score clip: each trick in a combo lands"
+    if own == 1:
+        return f"{heard} with your sound."
+    if own:
+        return f"{heard} with the next of your {own} sounds, and the last one repeats."
+    where = f" To use your own, put sound files named 1, 2, 3 and so on in {folder}"
+    return f"{heard} a step higher, and the top sound repeats.{where if folder else ''}"
 
 
 VIEWS = (
@@ -251,7 +248,7 @@ class PilotPage(QWidget):
         self._sounds = _label("", "hero")
         self._sounds.setWordWrap(True)
         self._sounds.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.show_sounds(0, None)
+        self.show_sounds(True, 0, None)
 
         self._status = _label("", "muted")  # what is being read, or could not be
         self._status.setWordWrap(True)
@@ -419,11 +416,8 @@ class PilotPage(QWidget):
         else:
             self._tricks.show_flights(self._shown)
 
-    def show_sounds(self, count: int, folder: Path | None) -> None:
-        """Say that ``count`` combo sounds play in the videos made here, or where they go."""
-        text = describe_sounds(count, folder)
-        self._sounds.setText(text)
-        self._sounds.setVisible(bool(text))
+    def show_sounds(self, on: bool, own: int, folder: Path | None) -> None:
+        self._sounds.setText(describe_sounds(on, own, folder))
 
     def show_status(self, text: str, *, scoring: bool) -> None:
         """What is being read or could not be; with ``scoring`` off, that and a way back."""

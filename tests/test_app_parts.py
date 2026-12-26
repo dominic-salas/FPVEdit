@@ -478,7 +478,7 @@ def test_export_says_when_the_combo_score_will_have_no_sounds(tmp_path: Path) ->
     QApplication.instance() or QApplication([])
     parent = QWidget()
     settings = settings_in(tmp_path)
-    cases = ((8, False, ""), (0, False, "no combo sounds yet"), (8, True, "music replaces"))
+    cases = ((8, False, ""), (0, False, "off in Settings"), (8, True, "music replaces"))
     for sounds, music, said in cases:
         dialog = ExportDialog(
             tmp_path / "m.mp4", settings, "", parent, combo_sounds=sounds, has_music=music

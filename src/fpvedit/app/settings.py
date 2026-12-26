@@ -120,6 +120,15 @@ class AppSettings:
         self._store.setValue("review/colour_by_rating", "true" if value else "false")
 
     @property
+    def combo_sounds(self) -> bool:
+        """Play a sound as each trick of a combo lands, in every video with the combo score."""
+        return str(self._store.value("pilot/combo_sounds", "true")).lower() == "true"
+
+    @combo_sounds.setter
+    def combo_sounds(self, value: bool) -> None:
+        self._store.setValue("pilot/combo_sounds", "true" if value else "false")
+
+    @property
     def score_flights(self) -> bool:
         """Give each flight a Freestyle and Flow score and save it on the Pilot page."""
         return str(self._store.value("pilot/score_flights", "true")).lower() == "true"

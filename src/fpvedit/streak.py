@@ -2,8 +2,8 @@
 it, and once the top step is reached every further trick plays the top step again.
 
 The sounds are the user's own files in a folder (`streak_sounds`), played in the order of
-the number each file name starts with; none ship with the app. They are mixed over the
-recording's own sound, which stays as it is underneath.
+the number each file name starts with; without any, the app plays its own (`chiptune.py`).
+They are mixed over the recording's own sound, which stays as it is underneath.
 """
 
 from __future__ import annotations
@@ -16,7 +16,8 @@ from fpvedit.combo import ComboRun
 from fpvedit.media import Tools, run_tool
 from fpvedit.render import AUDIO_RATE
 
-STREAK_FOLDER = "streak sounds"  # in the app's data folder
+STREAK_FOLDER = "streak sounds"  # the user's own, in the app's data folder
+BUILT_IN_FOLDER = "built-in sounds"  # the app's, beside it
 SOUND_TYPES = (".wav", ".mp3", ".ogg", ".flac", ".m4a")
 CUE_GAIN = 0.9  # each sound's volume over the recording's
 

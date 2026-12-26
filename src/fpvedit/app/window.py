@@ -107,6 +107,7 @@ from fpvedit.app.review import ReviewPage, describe_music
 from fpvedit.app.settings import AppSettings
 from fpvedit.app.taskbar import set_window_identity
 from fpvedit.app.widgets import button, plural, restyle, timecode
+from fpvedit.chiptune import built_in_sounds
 from fpvedit.combo import score_combos
 from fpvedit.errors import CancelledError, FPVEditError
 from fpvedit.history import HISTORY_FILE, Flight, FlightHistory, summarise
@@ -137,7 +138,7 @@ from fpvedit.render import (
     with_fallback,
 )
 from fpvedit.scoring import score_flight
-from fpvedit.streak import STREAK_FOLDER, streak_sounds
+from fpvedit.streak import BUILT_IN_FOLDER, STREAK_FOLDER, streak_sounds
 
 VIDEO_SUFFIXES = (".ts", ".mp4")
 OUTPUT_MARKERS = (
@@ -1047,7 +1048,7 @@ class MainWindow(QMainWindow):
     def _open_pilot(self) -> None:
         if self._pilot is not None and not self._busy():
             self._pilot.refresh()
-            self._pilot.show_sounds(len(self._streak_sounds()), self._streak_folder())
+            self._show_sounds()
             self._show_page(self.PILOT)
             if self._import is not None:
                 self._analyse(self._import.waiting)  # again after a cancel
@@ -1151,9 +1152,21 @@ class MainWindow(QMainWindow):
         return base / STREAK_FOLDER if base else None
 
     def _streak_sounds(self) -> tuple[Path, ...]:
-        """The combo sounds the pilot put in the data folder's "streak sounds" folder,
-        lowest step first (`streak.py`); none when it is missing or empty."""
-        return streak_sounds(self._streak_folder())
+        """The combo sounds, lowest step first: the pilot's own in the data folder's "streak
+        sounds" folder (`streak.py`), or else the app's. None when Settings turned them off."""
+        folder = self._streak_folder()
+        if folder is None or not self._settings.combo_sounds:
+            return ()
+        try:
+            return streak_sounds(folder) or built_in_sounds(folder.with_name(BUILT_IN_FOLDER))
+        except OSError as error:
+            logging.getLogger("fpvedit.app").warning("no combo sounds: %s", error)
+            return ()
+
+    def _show_sounds(self) -> None:
+        if self._pilot is not None:
+            own = len(streak_sounds(self._streak_folder()))
+            self._pilot.show_sounds(self._settings.combo_sounds, own, self._streak_folder())
 
     def _make_replay(self, flight: Flight, *, clip: bool) -> None:
         """Save the flight's replay (the whole recording with its combo score over it), or
@@ -2214,6 +2227,7 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(self._settings, self._cache_dir, self, self._review.ratings)
         dialog.exec()  # ratings may have been cleared even if it was cancelled
         self._score_import()  # scoring may have been turned on or off
+        self._show_sounds()  # and so may the combo sounds
         self._review.refresh()  # the open shot shows its rating and name
 
     def _open_data(self) -> None:

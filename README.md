@@ -71,8 +71,8 @@ a skateboarding game. When you reach the top sound it repeats for as long as you
 going, and the next combo starts again from the bottom. The trick's name and points appear on
 the video at the same moment.
 
-**The sounds are your own files; none come with the app.** Until you add some, the videos have
-only the recording's own sound. Put WAV, MP3, OGG, FLAC or M4A files in
+Eight chiptune sounds are built in, made by the app's own code. To use yours instead, put WAV,
+MP3, OGG, FLAC or M4A files in
 `%LOCALAPPDATA%\okFPV\streak sounds` (in FPVEdit, `%LOCALAPPDATA%\FPVEdit\streak sounds`), named
 in the order they should play: `1.wav`, `2.wav`, `3.wav` and so on. Any number works.
 
@@ -82,7 +82,8 @@ You hear them in the videos the app makes:
 - **Save score clip**: a 15 to 30 second vertical video of the flight's best combo.
 - **Export a montage** with **Combo score** ticked and no music. Music replaces the combo sounds.
 
-The previews inside the app are silent, and the command line does not add combo sounds.
+To turn them off, open Settings and untick **Combo sounds** under FlowFlight. The previews inside
+the app are silent, and the command line does not add combo sounds.
 
 FlowFlight also gives each flight a Freestyle and a Flow score and tracks them over time.
 

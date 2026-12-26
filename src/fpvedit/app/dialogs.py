@@ -90,6 +90,10 @@ class SettingsDialog(QDialog):
         form.addRow(_heading("Export"))
         form.addRow("Video encoding", self._encoder)
         form.addRow(_heading("FlowFlight"))
+        self._sounds = QCheckBox("Play a rising sound for each trick in a combo")
+        self._sounds.setToolTip("In replays, score clips and montages with the combo score")
+        self._sounds.setChecked(settings.combo_sounds)
+        form.addRow("Combo sounds", self._sounds)
         self._score = QCheckBox("Score my flights and keep my history")
         self._score.setChecked(settings.score_flights)
         form.addRow("Scores", self._score)
@@ -163,6 +167,7 @@ class SettingsDialog(QDialog):
 
     def _save(self) -> None:
         self._settings.encoder = str(self._encoder.currentData())
+        self._settings.combo_sounds = self._sounds.isChecked()
         self._settings.score_flights = self._score.isChecked()
         self._settings.learn_taste = self._learn.isChecked()
         self._settings.min_stars = int(self._min_stars.currentData())
@@ -249,7 +254,8 @@ class ExportDialog(QDialog):
         has_music: bool = False,
     ) -> None:
         """``remember(folder)`` says whether the chosen folder becomes the next default.
-        ``combo_sounds`` is how many the pilot has; music takes their place (`streak.py`)."""
+        ``combo_sounds`` is how many will play (`streak.py`), none when turned off; music
+        takes their place."""
         super().__init__(parent)
         self._remember = remember
         self.setWindowTitle("Export montage")
@@ -281,7 +287,7 @@ class ExportDialog(QDialog):
         self._sound_note = QLabel(
             "Your music replaces the combo sounds; only names and points are added."
             if has_music
-            else "You have no combo sounds yet; the FlowFlight page says how to add them."
+            else "Combo sounds are off in Settings; only names and points are added."
         )
         self._sound_note.setWordWrap(True)
         self._no_sounds = has_music or not combo_sounds
