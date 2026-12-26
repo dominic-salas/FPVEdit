@@ -186,7 +186,9 @@ Windows' versions. The app only opens the page: nothing is sent until you submit
 
 ## Command line
 
-The installer includes the command-line tool `fpvedit.exe` (in the install folder):
+The installer includes the command-line tool `fpvedit-cli.exe` (in the install folder; in
+version 1.1.0 and earlier it was called `fpvedit.exe`). From the source code the same tool is
+`uv run fpvedit`, and the examples here call it `fpvedit`:
 
 ```
 fpvedit flight1.ts flight2.ts flight3.mp4

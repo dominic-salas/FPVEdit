@@ -157,6 +157,15 @@
   browser. A bug report has the app's and Windows' versions filled in; nothing is sent until you
   submit it there.
 
+## 1.1.1 (2026-12-26)
+
+- **FPVEdit opens again.** The installers of 1.0.0, 1.0.1 and 1.1.0 put the command-line tool in
+  the app's place, so starting FPVEdit flashed a black window and nothing opened. If you have
+  one of those, run this installer: it replaces the broken program and keeps your ratings and
+  settings. Nothing else in the app has changed.
+- The command-line tool is now called `fpvedit-cli.exe` instead of `fpvedit.exe`.
+- Every build must now open the app's window before it can become an installer.
+
 ## 1.1.0 (2026-10-22)
 
 - A new look, the same as dvsalas.com: amber accent, softer dark and warm light
