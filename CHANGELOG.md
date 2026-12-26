@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **okFPV can be installed.** It has its own Windows installer and installs beside FPVEdit, with
+  its own ratings, scores and settings. The first time it starts it copies what you already have
+  in FPVEdit, whose own files are only read. Montages go to `Videos\okFPV`.
 - **okFPV works as one app.** Add flights straight on the FlowFlight page: they are read and
   scored there, and it says which file could not be used. The app is called okFPV and its
   scores page FlowFlight everywhere; FPVEdit on its own keeps its name. The module tabs show

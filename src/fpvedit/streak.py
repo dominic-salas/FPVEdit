@@ -16,6 +16,7 @@ from fpvedit.combo import ComboRun
 from fpvedit.media import Tools, run_tool
 from fpvedit.render import AUDIO_RATE
 
+STREAK_FOLDER = "streak sounds"  # in the app's data folder
 SOUND_TYPES = (".wav", ".mp3", ".ogg", ".flac", ".m4a")
 CUE_GAIN = 0.9  # each sound's volume over the recording's
 

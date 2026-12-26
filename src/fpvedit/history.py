@@ -39,6 +39,7 @@ COLUMNS = (
     "crashes",
     "turns",
 )
+HISTORY_FILE = "flights.sqlite"  # in the app's data folder
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS flights (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

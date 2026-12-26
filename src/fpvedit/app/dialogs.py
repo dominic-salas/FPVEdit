@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fpvedit import __version__
 from fpvedit.app.myratings import MyRatings
 from fpvedit.app.settings import MOST_STARS, AppSettings
 from fpvedit.media import INSTALL_HINT
@@ -174,9 +173,9 @@ ABOUT_MONTAGE = "Turns FPV recordings into a montage of their best shots."
 ABOUT_ALL = "Scores your FPV flights, cuts their best shots and cleans analog footage."
 
 
-def about_text(ffmpeg_version: str, name: str, what: str) -> str:
+def about_text(ffmpeg_version: str, name: str, version: str, what: str) -> str:
     return (
-        f"<h3>{name} {__version__}</h3>"
+        f"<h3>{name} {version}</h3>"
         f"<p>{what} Everything runs on "
         "this computer; footage is never uploaded.</p>"
         "<p>MIT License. Uses Qt for Python (PySide6, LGPL-3.0), NumPy (BSD), OpenCV "

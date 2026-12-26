@@ -98,6 +98,10 @@ Your ratings, saved measurements and log are kept in `%LOCALAPPDATA%\FPVEdit`
 `HKEY_CURRENT_USER\Software\FPVEdit`. Settings > Saved measurements > Clear and
 Settings > Clear my ratings empty them. FlowFlight > Remove flight takes one flight out of your scores.
 
+okFPV, the combined app, keeps its own in `%LOCALAPPDATA%\okFPV` and
+`HKEY_CURRENT_USER\Software\okFPV`. Its first start copies your ratings, scores and settings
+from FPVEdit (saved measurements are made again); after that the two apps are separate.
+
 ## Troubleshooting
 
 - **A clip is left out**: recordings with no flying in them (a bench test, a quad on a desk)

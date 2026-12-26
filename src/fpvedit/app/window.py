@@ -19,7 +19,18 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QRect, QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QRect,
+    QSettings,
+    QStandardPaths,
+    Qt,
+    QThread,
+    QTimer,
+    QUrl,
+    Signal,
+)
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
@@ -50,10 +61,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fpvedit import __version__, scenery
+from fpvedit import OKFPV_VERSION, __version__, scenery
 from fpvedit.app import theme, windowchrome
 from fpvedit.app.anahdpage import AnaHDPage
 from fpvedit.app.analyser import BackgroundAnalysis
+from fpvedit.app.carryover import bring_data, bring_settings
 from fpvedit.app.cliplist import (
     BASE_TIP,
     CHOICE,
@@ -86,6 +98,7 @@ from fpvedit.app.labelpage import LabelPage, turns_of
 from fpvedit.app.logs import start_logging
 from fpvedit.app.look import BRAND, DotTitle, StatusDot, app_icon, icon_pixmap
 from fpvedit.app.model import FlightImport, ShotList, lines_montage
+from fpvedit.app.myratings import RATINGS_FILE
 from fpvedit.app.pilotpage import PilotPage
 from fpvedit.app.plain import failure, plain, reason
 from fpvedit.app.ratepage import RatePage
@@ -94,7 +107,7 @@ from fpvedit.app.settings import AppSettings
 from fpvedit.app.widgets import button, plural, restyle, timecode
 from fpvedit.combo import score_combos
 from fpvedit.errors import CancelledError, FPVEditError
-from fpvedit.history import Flight, FlightHistory, summarise
+from fpvedit.history import HISTORY_FILE, Flight, FlightHistory, summarise
 from fpvedit.learned import NAMES_FILE
 from fpvedit.lines import Line, no_lines_message
 from fpvedit.media import AudioFile, MediaInfo, Tools, find_tools, run_tool
@@ -122,7 +135,7 @@ from fpvedit.render import (
     with_fallback,
 )
 from fpvedit.scoring import score_flight
-from fpvedit.streak import streak_sounds
+from fpvedit.streak import STREAK_FOLDER, streak_sounds
 
 VIDEO_SUFFIXES = (".ts", ".mp4")
 OUTPUT_MARKERS = (
@@ -238,16 +251,18 @@ def eyebrow(text: str = "", role: str = "eyebrow") -> QLabel:
 
 @dataclass(frozen=True)
 class Product:
-    """What the window calls itself and whether it has the tabs of the combined app."""
+    """What the window calls itself and whether it has the tabs of the combined app. Its
+    name is also that of its own data folder, settings and folder of finished videos."""
 
     name: str
+    version: str
     accent_from: int  # the letters of its name in the app's colour start here
     app_id: str
     modes: bool
 
 
-FPVEDIT = Product("FPVEdit", 3, "FPVEdit.App", modes=False)
-OKFPV = Product("okFPV", 2, "okFPV.App", modes=True)
+FPVEDIT = Product("FPVEdit", __version__, 3, "FPVEdit.App", modes=False)
+OKFPV = Product("okFPV", OKFPV_VERSION, 2, "okFPV.App", modes=True)
 
 
 class Steps(QWidget):
@@ -329,7 +344,7 @@ class MainWindow(QMainWindow):
         self._order_moved.setInterval(0)
         self._order_moved.timeout.connect(self._ask_about_order)
         self._saved_music: tuple[AudioFile, ...] = ()  # as the montage was made or exported
-        self.setWindowTitle(f"{self._product.name} {__version__}")
+        self.setWindowTitle(f"{self._product.name} {self._product.version}")
         self.setWindowIcon(app_icon())
         self.resize(1280, 820)
         self.setAcceptDrops(True)
@@ -441,7 +456,7 @@ class MainWindow(QMainWindow):
         self._rate.back.connect(lambda: self._show_page(self.CLIPS))
         self._pages.addWidget(self._rate)
         self._rated_clips: set[Path] = set()  # clips whose shots went to the rating screen
-        self._history = open_history()
+        self._history = open_history(self._product.name)
         self._import: FlightImport | None = None  # flights added on the FlowFlight page
         self._pilot = (
             PilotPage(self._history, not self._product.modes, tools=self._tools)
@@ -622,8 +637,8 @@ class MainWindow(QMainWindow):
         return page
 
     def _build_review_page(self) -> QWidget:
-        base = data_folder()
-        mine = base / "my-ratings.jsonl" if base is not None else None
+        base = data_folder(self._product.name)
+        mine = base / RATINGS_FILE if base is not None else None
         self._review = ReviewPage(self._tools, self._settings, ratings_file=mine)
         self._review.changed.connect(self._review_changed)
         self._review.modeChosen.connect(self._choose_mode)
@@ -1128,7 +1143,7 @@ class MainWindow(QMainWindow):
     def _streak_sounds(self) -> tuple[Path, ...]:
         """The combo sounds the pilot put in the data folder's "streak sounds" folder,
         lowest step first (`streak.py`); none when it is missing or empty."""
-        base = data_folder()
+        base = data_folder(self._product.name)
         return streak_sounds(base / STREAK_FOLDER if base else None)
 
     def _make_replay(self, flight: Flight, *, clip: bool) -> None:
@@ -1926,7 +1941,8 @@ class MainWindow(QMainWindow):
             return None
         first = self._plan.infos[0].path
         sources = [info.path for info in self._plan.infos]
-        folder = default_output_folder(self._settings.output_folder, sources, videos_folder())
+        videos = videos_folder(self._product.name)
+        folder = default_output_folder(self._settings.output_folder, sources, videos)
         try:
             return default_output_path(folder / first.name, self._suffix())
         except FPVEditError:
@@ -2189,7 +2205,7 @@ class MainWindow(QMainWindow):
         self._review.refresh()  # the open shot shows its rating and name
 
     def _open_data(self) -> None:
-        base = data_folder()
+        base = data_folder(self._product.name)
         if base is not None:
             base.mkdir(parents=True, exist_ok=True)
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(base)))
@@ -2208,40 +2224,39 @@ class MainWindow(QMainWindow):
             first = ""
         name = self._product.name
         what = ABOUT_ALL if self._product.modes else ABOUT_MONTAGE
-        QMessageBox.about(self, f"About {name}", about_text(first, name, what))
+        QMessageBox.about(
+            self, f"About {name}", about_text(first, name, self._product.version, what)
+        )
 
 
-def videos_folder() -> Path:
-    """``FPVEdit`` in the user's Videos folder (made when it is first needed)."""
+def videos_folder(name: str) -> Path:
+    """The app's folder in the user's Videos folder (made when it is first needed)."""
     base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.MoviesLocation)
-    return (Path(base) if base else Path.home() / "Videos") / "FPVEdit"
+    return (Path(base) if base else Path.home() / "Videos") / name
 
 
-def open_history() -> FlightHistory | None:
+def open_history(name: str) -> FlightHistory | None:
     """The pilot's saved scores; without a usable data folder the Pilot page is left out."""
-    base = data_folder()
+    base = data_folder(name)
     if base is None:
         return None
     try:
         base.mkdir(parents=True, exist_ok=True)
-        return FlightHistory(base / "flights.sqlite", names_file=base / NAMES_FILE)
+        return FlightHistory(base / HISTORY_FILE, names_file=base / NAMES_FILE)
     except (OSError, sqlite3.Error) as error:
         logging.getLogger("fpvedit.app").warning("could not open flight scores: %s", error)
         return None
 
 
-STREAK_FOLDER = "streak sounds"  # in the data folder: the combo sounds, lowest step first
-
-
-def data_folder(name: str = "FPVEdit") -> Path | None:
-    r"""Where ratings, saved measurements and logs live: %LOCALAPPDATA%\FPVEdit on Windows,
-    ~/.local/share/FPVEdit on Linux."""
+def data_folder(name: str) -> Path | None:
+    r"""Where the app called ``name`` keeps ratings, saved measurements and logs:
+    %LOCALAPPDATA%\<name> on Windows, ~/.local/share/<name> on Linux."""
     base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
     return Path(base) / name if base else None
 
 
-def cache_folder() -> Path | None:
-    base = data_folder()
+def cache_folder(name: str) -> Path | None:
+    base = data_folder(name)
     return base / "measurements" if base else None
 
 
@@ -2274,7 +2289,18 @@ def locate_tools(settings: AppSettings, name: str) -> Tools | None:
             use_folders_first([folder])
 
 
-APP_NAME = "FPVEdit"
+def carry_over(product: Product, settings: QSettings) -> str:
+    """okFPV's first start copies what the pilot has in FPVEdit. Returns a line for the log."""
+    source, target = data_folder(FPVEDIT.name), data_folder(product.name)
+    if product == FPVEDIT or source is None or target is None:
+        return ""
+    try:
+        data = bring_data(source, target)
+    except (OSError, sqlite3.Error) as error:
+        return f"could not copy FPVEdit's ratings and scores: {error}"
+    if data:
+        bring_settings(QSettings(FPVEDIT.name, FPVEDIT.name), settings)
+    return "first start: copied FPVEdit's ratings, scores and settings" if data else ""
 
 
 def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
@@ -2283,21 +2309,24 @@ def run(argv: Sequence[str], product: Product = FPVEDIT) -> int:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(product.app_id)
     app = QApplication(list(argv))
     # Settings need an organisation name to be stored at all (without one, Qt keeps them
-    # only until the app closes): HKEY_CURRENT_USER\Software\FPVEdit on Windows.
-    app.setOrganizationName(APP_NAME)
-    app.setApplicationName(APP_NAME)
+    # only until the app closes): HKEY_CURRENT_USER\Software\<name> on Windows.
+    app.setOrganizationName(product.name)
+    app.setApplicationName(product.name)
     app.setApplicationDisplayName(product.name)
-    app.setApplicationVersion(__version__)
+    app.setApplicationVersion(product.version)
     app.setWindowIcon(app_icon())
-    base = data_folder()
+    carried = carry_over(product, QSettings())
+    base = data_folder(product.name)
     log_file = start_logging(base / "logs") if base else None
-    log.info("%s %s starting", product.name, __version__)
+    log.info("%s %s starting", product.name, product.version)
+    if carried:
+        log.info("%s", carried)
     settings = AppSettings()
     theme.apply(app, theme.THEMES.get(settings.theme, theme.DARK), theme.load_fonts())
     tools = locate_tools(settings, product.name)
     if tools is None:
         return 1
-    window = MainWindow(tools, cache_folder(), settings, log_file, product)
+    window = MainWindow(tools, cache_folder(product.name), settings, log_file, product)
     label = LABEL_ARG in argv[1:]  # open straight on the label screen
     window.add_paths([Path(arg) for arg in argv[1:] if arg != LABEL_ARG])
     window.show()
