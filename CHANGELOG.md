@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-- **The installed FPVEdit opens again.** The Windows installers of 1.0.0, 1.0.1 and 1.1.0 put the
-  command-line tool in place of the app, so FPVEdit flashed a console and closed. The tool is now
-  `fpvedit-cli.exe`, and every build must open the app's window before it can be packed.
 - **Combo sounds come first.** Home, the FlowFlight page, the export window and the README now lead
   with the sound each linked trick plays, one step higher every time. The export window says when
   music replaces them.
@@ -159,6 +156,15 @@
 - **Report a bug or request a feature from the menu.** Both open the right form on GitHub in your
   browser. A bug report has the app's and Windows' versions filled in; nothing is sent until you
   submit it there.
+
+## 1.1.1 (2026-12-26)
+
+- **FPVEdit opens again.** The installers of 1.0.0, 1.0.1 and 1.1.0 put the command-line tool in
+  the app's place, so starting FPVEdit flashed a black window and nothing opened. If you have
+  one of those, run this installer: it replaces the broken program and keeps your ratings and
+  settings. Nothing else in the app has changed.
+- The command-line tool is now called `fpvedit-cli.exe` instead of `fpvedit.exe`.
+- Every build must now open the app's window before it can become an installer.
 
 ## 1.1.0 (2026-10-22)
 
