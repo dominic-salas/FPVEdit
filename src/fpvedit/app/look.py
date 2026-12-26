@@ -1,82 +1,13 @@
-"""Things drawn in code, so no image has to ship: the app icon, the dot-matrix
-names of the app and its modules, and the status dot."""
+"""Things drawn in code: the dot-matrix names of the app and its modules, and the status dot.
+Their logos are in `brand.py`."""
 
 from __future__ import annotations
 
-import math
-
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import (
-    QColor,
-    QIcon,
-    QPainter,
-    QPainterPath,
-    QPaintEvent,
-    QPen,
-    QPixmap,
-)
+from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPaintEvent
 from PySide6.QtWidgets import QWidget
 
 from fpvedit.app.theme import DARK
-
-# The app's own colour, in its name and icon: on the dark and the light theme.
-BRAND = ("#f2a93b", "#b45309")
-SIZES = (16, 24, 32, 48, 64, 128, 256)
-
-
-def icon_pixmap(size: int) -> QPixmap:
-    """The app icon: FPV goggles with the horizon rolling over in the visor, as a flip looks
-    from inside them. Small sizes keep fewer, stronger trails, which would otherwise fade."""
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    s = float(size)
-    painter.setPen(QPen(QColor(DARK.border_strong), max(1.0, s / 64)))
-    painter.setBrush(QColor(DARK.bg))
-    edge = max(0.5, s / 128)
-    painter.drawRoundedRect(QRectF(edge, edge, s - 2 * edge, s - 2 * edge), 0.14 * s, 0.14 * s)
-    goggles = QPainterPath()
-    goggles.addRoundedRect(QRectF(0.1 * s, 0.26 * s, 0.8 * s, 0.5 * s), 0.14 * s, 0.14 * s)
-    nose = QPainterPath()
-    nose.addEllipse(QPointF(0.5 * s, 0.8 * s), 0.11 * s, 0.14 * s)
-    goggles = goggles.subtracted(nose)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor("#1f1f1f"))
-    painter.drawPath(goggles)
-    painter.save()
-    painter.setClipPath(goggles)
-    small = size < 64
-    trails = (
-        ((-34, 120, 0.05), (-12, 190, 0.05))
-        if small
-        else (
-            (-58, 50, 0.03),
-            (-36, 95, 0.03),
-            (-14, 155, 0.03),
-        )
-    )
-    centre = QPointF(s / 2, 0.5 * s)
-    for angle, alpha, width in (*trails, (10, 255, 0.08 if small else 0.05)):
-        colour = QColor(BRAND[0])
-        colour.setAlpha(alpha)
-        painter.setPen(QPen(colour, width * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
-        dx, dy = math.cos(math.radians(angle)) * s, math.sin(math.radians(angle)) * s
-        painter.drawLine(centre - QPointF(dx, dy), centre + QPointF(dx, dy))
-    painter.restore()
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.setPen(QPen(QColor(DARK.text), max(1.0, (0.05 if small else 0.035) * s)))
-    painter.drawPath(goggles)
-    painter.end()
-    return pixmap
-
-
-def app_icon() -> QIcon:
-    icon = QIcon()
-    for size in SIZES:
-        icon.addPixmap(icon_pixmap(size))
-    return icon
-
 
 # A 5-dot-wide dot-matrix face, kept for the names of the app and its modules only; all
 # other text is in the theme's fonts. Drawn as dots, so it needs no font file. Rows 0-1 hold
@@ -106,6 +37,32 @@ GLYPHS: dict[str, tuple[str, ...]] = {
 SOLID_CELL = 4
 
 
+def name_columns(text: str) -> int:
+    """How many dots wide a name is."""
+    return 6 * len(text) - 1
+
+
+def draw_name(
+    painter: QPainter, text: str, cell: int, colour: QColor, accent: QColor, accent_from: int
+) -> None:
+    solid = cell <= SOLID_CELL  # separate dots this small read as an optical illusion
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, not solid)
+    painter.setPen(Qt.PenStyle.NoPen)
+    radius = cell * 0.36
+    for index, letter in enumerate(text):
+        painter.setBrush(accent if index >= accent_from else colour)
+        for y, row in enumerate(GLYPHS.get(letter, ())):
+            for x, bit in enumerate(row):
+                if bit != "#":
+                    continue
+                left = (index * 6 + x) * cell
+                if solid:
+                    painter.drawRect(left, y * cell, cell, cell)
+                else:
+                    centre = QPointF(left + 0.5 * cell, (y + 0.5) * cell)
+                    painter.drawEllipse(centre, radius, radius)
+
+
 class DotTitle(QWidget):
     """Lowercase text drawn as a grid of dots, in the accent colour from ``accent_from`` on."""
 
@@ -122,13 +79,12 @@ class DotTitle(QWidget):
         self._colour = QColor(DARK.text)
         self._accent = self._colour
         self._accent_from = len(self._text) if accent_from is None else accent_from
-        columns = sum(6 for _ in self._text) - 1
-        self.setFixedSize(columns * cell, ROWS * cell)
+        self.setFixedSize(name_columns(self._text) * cell, ROWS * cell)
 
     def set_cell(self, cell: int) -> None:
         if cell != self._cell:
             self._cell = cell
-            self.setFixedSize((sum(6 for _ in self._text) - 1) * cell, ROWS * cell)
+            self.setFixedSize(name_columns(self._text) * cell, ROWS * cell)
             self.update()
 
     def set_colour(self, colour: str, accent: str | None = None) -> None:
@@ -140,23 +96,7 @@ class DotTitle(QWidget):
         painter = QPainter(self)
         if not self.isEnabled():
             painter.setOpacity(0.35)
-        solid = self._cell <= SOLID_CELL  # separate dots this small read as an optical illusion
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, not solid)
-        painter.setPen(Qt.PenStyle.NoPen)
-        radius = self._cell * 0.36
-        for index, letter in enumerate(self._text):
-            rows = GLYPHS.get(letter)
-            if rows is None:
-                continue
-            painter.setBrush(self._accent if index >= self._accent_from else self._colour)
-            for y, row in enumerate(rows):
-                for x, bit in enumerate(row):
-                    if bit == "#" and solid:
-                        left = (index * 6 + x) * self._cell
-                        painter.drawRect(left, y * self._cell, self._cell, self._cell)
-                    elif bit == "#":
-                        centre = QPointF((index * 6 + x + 0.5) * self._cell, (y + 0.5) * self._cell)
-                        painter.drawEllipse(centre, radius, radius)
+        draw_name(painter, self._text, self._cell, self._colour, self._accent, self._accent_from)
         painter.end()
 
 

@@ -6,6 +6,7 @@ import dataclasses
 import itertools
 import math
 import re
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
@@ -36,6 +37,7 @@ from fpvedit.combo import (
     trick_points,
     word_for,
 )
+from fpvedit.media import find_tools
 from fpvedit.overlay import (
     OverlayConfig,
     _time,
@@ -366,13 +368,29 @@ def test_overlay_of_an_empty_run_still_shows_the_score() -> None:
     assert _scores(ass_script(ComboRun(COMBO_VERSION), start=0.0, end=10.0)) == [0]
 
 
-def test_filter_escapes_windows_paths(tmp_path: Path) -> None:
-    script = tmp_path / "it's.ass"
-    text = ass_filter(script)
-    assert text.startswith("ass=filename='")
-    assert r"\'" in text
-    assert ":fontsdir='" in text
-    assert "\\:" in text or ":" not in script.resolve().as_posix()
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg/ffprobe not on PATH")
+def test_filter_reads_a_script_whose_path_has_quotes_and_graph_characters(
+    tmp_path: Path,
+) -> None:
+    # A Windows user folder like C:\Users\O'Brien, plus every character the filter graph
+    # treats specially, must still reach the ass filter as one file name.
+    folder = tmp_path / "O'Brien [x], y; z"
+    folder.mkdir()
+    script = folder / "it's.ass"
+    script.write_text(ass_script(ComboRun(COMBO_VERSION), start=0.0, end=1.0), encoding="utf-8")
+    graph = folder / "graph.txt"
+    graph.write_text(f"[0:v]{ass_filter(script)}[v]", encoding="utf-8")
+    result = subprocess.run(
+        [
+            *("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=320x240:d=1"),
+            *(find_tools().filter_script_option, str(graph), "-map", "[v]"),
+            *("-frames:v", "1", "-f", "null", "-"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_combos_survive_a_round_trip_as_text() -> None:

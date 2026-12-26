@@ -1,10 +1,13 @@
-"""Build the standalone Windows app: one folder with FPVEdit.exe, FFmpeg and licences.
+"""Build a standalone Windows app: one folder with its program, FFmpeg and licences.
 
-    uv sync --group build
+    uv sync --group build --extra app
     uv run python scripts/build_windows.py --ffmpeg C:/path/to/ffmpeg/bin
+    uv run python scripts/build_windows.py --app okFPV --ffmpeg C:/path/to/ffmpeg/bin
+    iscc /DAppName=okFPV /DAppVersion=0.1.0 packaging/installer.iss
 
 The folder runs without Python, uv or the project. `packaging/installer.iss` (Inno Setup)
-turns it into an installer; the release workflow does both on GitHub's runners.
+turns it into an installer. FPVEdit also has its command-line tool; okFPV, the combined app,
+is only a window.
 ``--ffmpeg`` is a folder with ffmpeg.exe and ffprobe.exe (and their DLLs for a shared
 build); without it the app uses the FFmpeg on PATH.
 """
@@ -15,41 +18,53 @@ import argparse
 import importlib.metadata
 import os
 import shutil
-import struct
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-APP_NAME = "FPVEdit"
-CLI_NAME = "fpvedit"
+
+
+@dataclass(frozen=True)
+class App:
+    name: str
+    start: str  # the function in fpvedit.app that runs it
+    cli: str | None  # the command-line tool that comes with it
+
+
+APPS = {app.name: app for app in (App("FPVEdit", "main", "fpvedit"), App("okFPV", "okfpv", None))}
 LICENSED_PACKAGES = ("PySide6-Essentials", "shiboken6", "numpy", "opencv-python-headless")
 
 
-def write_icon(path: Path) -> None:
-    """A multi-size .ico with PNG images (Windows Vista and later), drawn by the app."""
+def draw_installer(name: str, folder: Path) -> None:
+    """The installer's pictures, drawn from the app's logo."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtCore import QBuffer, QIODevice
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtGui import QGuiApplication
 
-    from fpvedit.app.look import SIZES, icon_pixmap
+    from fpvedit.app.brand import APPS as BRANDS
+    from fpvedit.app.brand import wizard_pictures
 
-    _ = QApplication.instance() or QApplication([])
-    images = []
-    for size in SIZES:
-        buffer = QBuffer()
-        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        icon_pixmap(size).save(buffer, "PNG")
-        images.append((size, bytes(buffer.data().data())))
-    header = struct.pack("<HHH", 0, 1, len(images))
-    offset = len(header) + 16 * len(images)
-    entries, blobs = b"", b""
-    for size, png in images:
-        side = 0 if size >= 256 else size  # 0 means 256 in the ICO format
-        entries += struct.pack("<BBBBHHII", side, side, 0, 0, 1, 32, len(png), offset)
-        blobs += png
-        offset += len(png)
-    path.write_bytes(header + entries + blobs)
+    _ = QGuiApplication.instance() or QGuiApplication([])
+    wizard_pictures(next(brand for brand in BRANDS if brand.label == name), folder)
+
+
+def version_file(name: str, version: str, path: Path) -> Path:
+    """What Windows shows for the program (Task Manager, Properties), as PyInstaller reads it."""
+    from fpvedit.app.ownexe import version_numbers, version_strings
+
+    numbers = version_numbers(version)
+    strings = ", ".join(
+        f"StringStruct({key!r}, {value!r})" for key, value in version_strings(name, version).items()
+    )
+    path.write_text(
+        f"VSVersionInfo(ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers}), kids=[\n"
+        f"    StringFileInfo([StringTable('040904B0', [{strings}])]),\n"
+        "    VarFileInfo([VarStruct('Translation', [1033, 1200])]),\n"
+        "])\n",
+        encoding="utf-8",
+    )
+    return path
 
 
 def copy_ffmpeg(source: Path, target: Path) -> str:
@@ -75,16 +90,16 @@ def copy_ffmpeg(source: Path, target: Path) -> str:
     return "GPL" if "--enable-gpl" in version else "LGPL"
 
 
-def copy_licences(target: Path, ffmpeg_licence: str | None) -> None:
+def copy_licences(name: str, target: Path, ffmpeg_licence: str | None) -> None:
     target.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "LICENSE", target / "FPVEdit-LICENSE.txt")
+    shutil.copy2(ROOT / "LICENSE", target / f"{name}-LICENSE.txt")
     for font_licence in (ROOT / "src" / "fpvedit" / "app" / "fonts").glob("*-OFL.txt"):
         shutil.copy2(font_licence, target / font_licence.name)
     for package in LICENSED_PACKAGES:
         distribution = importlib.metadata.distribution(package)
         for file in distribution.files or []:
-            name = file.name.upper()
-            if "LICEN" in name or "COPYING" in name:
+            upper = file.name.upper()
+            if "LICEN" in upper or "COPYING" in upper:
                 source = Path(str(file.locate()))
                 if source.is_file():
                     shutil.copy2(source, target / f"{package}-{file.name}")
@@ -96,7 +111,7 @@ def copy_licences(target: Path, ffmpeg_licence: str | None) -> None:
         else "FFmpeg is not included; the FFmpeg installed on this computer is used."
     )
     (target / "THIRD-PARTY-NOTICES.txt").write_text(
-        "FPVEdit is MIT licensed (FPVEdit-LICENSE.txt). It includes:\n"
+        f"{name} is MIT licensed ({name}-LICENSE.txt). It includes:\n"
         "- Python (PSF License) and the PyInstaller bootloader (GPL-2.0 with an exception "
         "that allows distribution with any program)\n"
         "- Qt for Python: PySide6 and shiboken6 (LGPL-3.0), used unmodified as shared "
@@ -110,21 +125,30 @@ def copy_licences(target: Path, ffmpeg_licence: str | None) -> None:
 
 
 def pyinstaller(
-    build: Path, out: Path, name: str, module: str, icon: Path, *, windowed: bool
+    build: Path,
+    out: Path,
+    name: str,
+    module: str,
+    start: str,
+    looks: tuple[Path, Path],
+    *,
+    windowed: bool,
 ) -> Path:
-    """One PyInstaller folder build of ``module``'s main(); returns the folder."""
+    """One PyInstaller folder build of ``module``'s ``start`` function, with its icon
+    and version file; returns the folder."""
+    icon, version = looks
     launcher = build / f"{name.replace(' ', '_')}_main.py"
     launcher.write_text(
-        f"import sys\n\nfrom {module} import main\n\nsys.exit(main())\n", encoding="utf-8"
+        f"import sys\n\nfrom {module} import {start}\n\nsys.exit({start}())\n", encoding="utf-8"
     )
     subprocess.run(
         [
             *(sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean"),
             "--windowed" if windowed else "--console",
-            *("--name", name, "--icon", str(icon)),
+            *("--name", name, "--icon", str(icon), "--version-file", str(version)),
             *("--distpath", str(out), "--workpath", str(build / "work" / name)),
             *("--specpath", str(build), "--exclude-module", "tkinter"),
-            *("--collect-data", "fpvedit"),  # the app's fonts, read at run time
+            *("--collect-data", "fpvedit"),  # the app's fonts and icons, read at run time
             str(launcher),
         ],
         check=True,
@@ -137,22 +161,32 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--ffmpeg", type=Path, help="folder with ffmpeg.exe and ffprobe.exe")
     parser.add_argument("--out", type=Path, default=ROOT / "dist", help="output folder")
+    parser.add_argument("--app", choices=APPS, default="FPVEdit", help="which app to build")
     args = parser.parse_args()
+    chosen = APPS[args.app]
     build = ROOT / "build" / "windows"
     shutil.rmtree(build, ignore_errors=True)
     build.mkdir(parents=True)
-    icon = build / "fpvedit.ico"
-    write_icon(icon)
-    app = pyinstaller(build, args.out, APP_NAME, "fpvedit.app", icon, windowed=True)
-    # The command-line tool, in the same folder: its own small exe, the app's libraries.
-    cli = pyinstaller(build, build / "cli", CLI_NAME, "fpvedit.cli", icon, windowed=False)
-    shutil.copy2(cli / f"{CLI_NAME}.exe", app / f"{CLI_NAME}.exe")
-    shutil.copytree(cli / "_internal", app / "_internal", dirs_exist_ok=True)
+    from fpvedit.app.ownexe import VERSIONS, icon_file
+
+    version = version_file(chosen.name, VERSIONS[chosen.name], build / "version.txt")
+    looks = icon_file(chosen.name), version
+    draw_installer(chosen.name, build / "installer")
+    app = pyinstaller(
+        build, args.out, chosen.name, "fpvedit.app", chosen.start, looks, windowed=True
+    )
+    if chosen.cli is not None:
+        # The command-line tool, in the same folder: its own small exe, the app's libraries.
+        cli = pyinstaller(
+            build, build / "cli", chosen.cli, "fpvedit.cli", "main", looks, windowed=False
+        )
+        shutil.copy2(cli / f"{chosen.cli}.exe", app / f"{chosen.cli}.exe")
+        shutil.copytree(cli / "_internal", app / "_internal", dirs_exist_ok=True)
     # OpenCV's own video I/O (an FFmpeg build of ~30 MB) is never used: FFmpeg does that.
     for unused in (app / "_internal" / "cv2").glob("opencv_videoio_ffmpeg*.dll"):
         unused.unlink()
     licence = copy_ffmpeg(args.ffmpeg, app / "ffmpeg") if args.ffmpeg else None
-    copy_licences(app / "licenses", licence)
+    copy_licences(chosen.name, app / "licenses", licence)
     size = sum(p.stat().st_size for p in app.rglob("*") if p.is_file()) / 1e6
     print(f"Built {app} ({size:.0f} MB, FFmpeg: {licence or 'not included'})")
     return 0

@@ -26,7 +26,9 @@ from fpvedit.media import MediaInfo, Tools, VideoStream
 # answers differ no more than with another seed for the random samples (`stretches`).
 # Version 4 measures through each recording's own lens (`lens`), version 11 told from five times
 # as many moments of it.
-PINNED = {11: "136bd9dcda352f1e8bcd15e303284b21ac1913fc6d2baf5c40e1a34016ad8bbc"}
+# And again when playlists and files whose clock starts over were refused: only those inputs
+# change (they are now refused), and every recording still accepted measures the same.
+PINNED = {11: "93b3b1f53aae2051539289134dd38b01d94fd9ba0b093811b9e4d9776a2f21fe"}
 
 
 def test_measuring_code_matches_its_measurement_version() -> None:

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import wave
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from fpvedit.chiptune import built_in_sounds
 from fpvedit.combo import COMBO_VERSION, Combo, ComboRun, Trick
 from fpvedit.media import find_tools
 from fpvedit.streak import cue_graph, cue_times, mix_cues, streak_sounds
@@ -73,3 +75,53 @@ def test_mixing_adds_the_sound_where_the_trick_lands(tmp_path: Path) -> None:
     assert loud[:rate].max() < 100  # silent before the cue
     assert loud[round(1.55 * rate) : round(1.65 * rate)].max() > 5000
     assert mix_cues(tools, base, [], [step], tmp_path / "none.wav") == base
+
+
+def test_the_flowflight_page_says_whose_sounds_play() -> None:
+    pytest.importorskip("PySide6")
+    from fpvedit.app.pilotpage import describe_sounds
+
+    folder = Path("data") / "streak sounds"
+    assert describe_sounds(True, 0, folder).endswith(str(folder))  # the app's; yours go here
+    some = describe_sounds(True, 8, folder)
+    assert "the next of your 8 sounds, and the last one repeats" in some
+    assert "with your sound." in describe_sounds(True, 1, folder)
+    assert describe_sounds(False, 8, folder).startswith("Combo sounds are off.")
+
+
+def test_the_built_in_sounds_climb_a_semitone_a_step(tmp_path: Path) -> None:
+    files = built_in_sounds(tmp_path)
+    assert files == streak_sounds(files[0].parent) and len(files) == 8
+    sounds = [_read(file) for file in files]
+    for sound in sounds:
+        assert 0.3 < np.abs(sound).max() < 0.5  # loud, never clipped
+    rings = [_strongest(sound, 2600, 4100) for sound in sounds[:6]]
+    for low, high in pairwise(rings):
+        assert 12 * np.log2(high / low) == pytest.approx(1, abs=0.1)
+    # The last two are runs of three and five hits.
+    assert len(sounds[7]) > len(sounds[6]) > len(sounds[0])
+
+
+def test_the_built_in_sounds_are_made_once_and_repaired(tmp_path: Path) -> None:
+    files = built_in_sounds(tmp_path)
+    before = [file.read_bytes() for file in files]
+    written = files[0].stat().st_mtime_ns
+    assert built_in_sounds(tmp_path) == files and files[0].stat().st_mtime_ns == written
+    files[3].unlink()
+    assert [file.read_bytes() for file in built_in_sounds(tmp_path)] == before
+    assert [p.name for p in tmp_path.iterdir()] == [files[0].parent.name]  # nothing left over
+
+
+def _read(path: Path) -> np.ndarray:
+    with wave.open(str(path)) as file:
+        both = np.frombuffer(file.readframes(file.getnframes()), dtype=np.int16).reshape(-1, 2)
+    assert (both[:, 0] == both[:, 1]).all()
+    return both[:, 0] / 32768
+
+
+def _strongest(sound: np.ndarray, low: float, high: float) -> float:
+    """The loudest pitch between ``low`` and ``high`` Hz while the sound rings."""
+    part = sound[4000:7000] * np.hanning(3000)
+    pitches = np.fft.rfftfreq(1 << 16, 1 / 48000)
+    loud = np.abs(np.fft.rfft(part, 1 << 16)) * ((pitches > low) & (pitches < high))
+    return float(pitches[loud.argmax()])
