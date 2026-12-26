@@ -34,7 +34,7 @@ def _private_data_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     except ImportError:  # Qt is optional: nothing to protect without the app
         return
 
-    monkeypatch.setattr(window, "data_folder", lambda name: tmp_path / name)
+    monkeypatch.setattr(window, "installed_data_folder", lambda name: tmp_path / name)
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:

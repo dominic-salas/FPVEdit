@@ -7,6 +7,12 @@
   music replaces them.
 - **Eight combo sounds are built in**, made by the app itself with 8-bit console waves. Your own
   files in the `streak sounds` folder still come first, and Settings can turn the sounds off.
+- **okFPV is ready to be packed for the Microsoft Store.** There it keeps everything in its own
+  folder, copies your ratings and scores from an okFPV or FPVEdit you already have, and sends you
+  to AnaHD's page instead of installing it.
+- **Every included part is listed with its licence** in THIRD_PARTY_LICENSES.md, with the exact
+  FFmpeg build and how to get its source, and there is a privacy policy.
+- **An update leaves no old files behind** in the program's folder.
 - **A logo for every app.** okFPV, FPVEdit, FlowFlight and AnaHD each have their own, drawn in
   dots like their names, in the header, on the tabs, on the program and in the installer. FPVEdit
   no longer shares okFPV's goggles, and its name is green like its tab.

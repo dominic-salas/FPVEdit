@@ -242,17 +242,22 @@ def name_picture(brand: Brand, cell: int) -> QImage:
     return image
 
 
+LOCKUP_GAP = 5  # columns between the logo and the name
+
+
+def _lockup_columns(brand: Brand) -> int:
+    return COLUMNS + LOCKUP_GAP + name_columns(brand.name)
+
+
 def lockup(brand: Brand, palette: Palette, cell: int = 8) -> QImage:
     """The logo and the name side by side on nothing, for a page."""
-    gap = 5
     height = ROWS + 2  # a row free above and below the name
-    columns = COLUMNS + gap + name_columns(brand.name)
-    image = QImage(columns * cell, height * cell, QImage.Format.Format_ARGB32)
+    image = QImage(_lockup_columns(brand) * cell, height * cell, QImage.Format.Format_ARGB32)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
     mark = QRectF(0, 0, COLUMNS * cell, height * cell)
     draw_mark(painter, brand, mark, palette, square=False)
-    painter.translate((COLUMNS + gap) * cell, cell)
+    painter.translate((COLUMNS + LOCKUP_GAP) * cell, cell)
     colours = QColor(palette.text), QColor(brand.colour(palette))
     draw_name(painter, brand.name, cell, *colours, brand.accent_from)
     painter.end()
@@ -280,6 +285,58 @@ def wizard_pictures(brand: Brand, folder: Path) -> None:
         painter.drawImage((width - name.width()) // 2, int(mark.bottom() + height * 0.06), name)
         painter.end()
         panel.save(str(folder / f"panel-{scale}.bmp"))
+
+
+STORE_SCALES = (100, 125, 150, 200, 400)
+STORE_SQUARES = {  # the picture and its side at 100%
+    "StoreLogo": 50,
+    "Square44x44Logo": 44,
+    "Square71x71Logo": 71,
+    "Square150x150Logo": 150,
+    "Square310x310Logo": 310,
+}
+STORE_ICON_SIZES = (16, 24, 32, 48, 256)
+
+
+def store_pictures(brand: Brand, folder: Path) -> None:
+    """A Microsoft Store package's pictures. The tiles are the logo on nothing, for Windows to
+    put on the package's dark background; the icons Windows shows without a plate (taskbar,
+    Start) have their own."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for scale in STORE_SCALES:
+        for name, side in STORE_SQUARES.items():
+            size = round(side * scale / 100)
+            share = 0.7 if side <= 50 else 0.5  # small ones need the room
+            _on_nothing(brand, size, size, size * share).save(
+                str(folder / f"{name}.scale-{scale}.png")
+            )
+        width, height = round(310 * scale / 100), round(150 * scale / 100)
+        wide = _on_nothing(brand, width, height, 0)
+        name_and_mark = lockup(brand, DARK, max(1, int(width * 0.7 / _lockup_columns(brand))))
+        painter = QPainter(wide)
+        painter.drawImage(
+            (width - name_and_mark.width()) // 2,
+            (height - name_and_mark.height()) // 2,
+            name_and_mark,
+        )
+        painter.end()
+        wide.save(str(folder / f"Wide310x150Logo.scale-{scale}.png"))
+    for size in STORE_ICON_SIZES:
+        icon = tile(brand, size)
+        for form in ("", "_altform-unplated", "_altform-lightunplated"):
+            icon.save(str(folder / f"Square44x44Logo.targetsize-{size}{form}.png"))
+
+
+def _on_nothing(brand: Brand, width: int, height: int, room: float) -> QImage:
+    """The logo, ``room`` pixels wide at most, in the middle of a transparent picture."""
+    image = QImage(width, height, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    if room:
+        painter = QPainter(image)
+        area = QRectF((width - room) / 2, (height - room) / 2, room, room)
+        draw_mark(painter, brand, area, DARK, square=room < SQUARE_DOTS_BELOW)
+        painter.end()
+    return image
 
 
 def write_files(icons: Path, pictures: Path) -> None:

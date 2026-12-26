@@ -60,8 +60,12 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Files]
 Source: "..\dist\{#AppName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
-#if AppName == "FPVEdit"
 [InstallDelete]
+; The program's own folders, so that an update leaves no old library or FFmpeg behind.
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\ffmpeg"
+Type: filesandordirs; Name: "{app}\licenses"
+#if AppName == "FPVEdit"
 ; Left over from versions called "FPV Editor" (an upgrade installs into the same folder).
 Type: files; Name: "{app}\FPV Editor.exe"
 Type: files; Name: "{app}\fpv-editor.exe"
