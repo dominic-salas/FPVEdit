@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QSettings
 
+OUTPUT_FOLDER = "render/output_folder"
 ENCODERS = ("auto", "cpu")  # the GPU when it works, or always the CPU
 MOST_STARS = 4  # the highest limit for leaving shots out: below 5 would drop nearly all
 
@@ -33,11 +34,11 @@ class AppSettings:
     @property
     def output_folder(self) -> Path | None:
         """Where montages go; None writes them beside the first clip."""
-        return self._path("render/output_folder")
+        return self._path(OUTPUT_FOLDER)
 
     @output_folder.setter
     def output_folder(self, folder: Path | None) -> None:
-        self._set_path("render/output_folder", folder)
+        self._set_path(OUTPUT_FOLDER, folder)
 
     @property
     def clip_folder(self) -> Path | None:

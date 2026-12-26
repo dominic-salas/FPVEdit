@@ -17,6 +17,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 
 from fpvedit.app.myratings import EDITS_FILE, RATINGS_FILE
+from fpvedit.app.settings import OUTPUT_FOLDER
 from fpvedit.history import HISTORY_FILE
 from fpvedit.learned import NAMES_FILE
 from fpvedit.streak import STREAK_FOLDER
@@ -57,11 +58,16 @@ def _copy_database(source: Path, target: Path) -> None:
         old.backup(new)
 
 
-def bring_settings(source: QSettings, target: QSettings) -> bool:
-    """Copy every setting in ``source``, unless ``target`` has some already."""
+def bring_settings(source: QSettings, target: QSettings, videos: Path) -> bool:
+    """Copy every setting in ``source``, unless ``target`` has some already. The montage
+    folder is copied only if the pilot chose one: ``videos``, where FPVEdit saves by default,
+    is left out, so that okFPV uses its own."""
     source.setFallbacksEnabled(False)
     if target.allKeys() or not source.allKeys():
         return False
     for key in source.allKeys():
-        target.setValue(key, source.value(key))
+        value = source.value(key)
+        if key == OUTPUT_FOLDER and value and Path(str(value)) == videos:
+            continue
+        target.setValue(key, value)
     return True

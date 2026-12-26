@@ -2299,7 +2299,8 @@ def carry_over(product: Product, settings: QSettings) -> str:
     except (OSError, sqlite3.Error) as error:
         return f"could not copy FPVEdit's ratings and scores: {error}"
     if data:
-        bring_settings(QSettings(FPVEDIT.name, FPVEDIT.name), settings)
+        theirs = QSettings(FPVEDIT.name, FPVEDIT.name)
+        bring_settings(theirs, settings, videos_folder(FPVEDIT.name))
     return "first start: copied FPVEdit's ratings, scores and settings" if data else ""
 
 

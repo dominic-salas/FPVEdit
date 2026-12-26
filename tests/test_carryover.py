@@ -15,6 +15,7 @@ from PySide6.QtCore import QSettings
 
 from fpvedit.app import window
 from fpvedit.app.carryover import bring_data, bring_settings
+from fpvedit.app.settings import AppSettings
 
 
 def fpvedit_data(folder: Path) -> Path:
@@ -83,11 +84,24 @@ def test_settings_are_copied_once(tmp_path: Path) -> None:
     old, new = ini(tmp_path / "old.ini"), ini(tmp_path / "new.ini")
     old.setValue("window/theme", "light")
     old.setValue("review/min_stars", 4)
-    assert bring_settings(old, new)
+    assert bring_settings(old, new, tmp_path)
     assert new.value("window/theme") == "light" and int(str(new.value("review/min_stars"))) == 4
     new.setValue("window/theme", "dark")
-    assert not bring_settings(old, new)
+    assert not bring_settings(old, new, tmp_path)
     assert new.value("window/theme") == "dark" and old.value("window/theme") == "light"
+
+
+def test_montages_go_to_okfpvs_own_folder_unless_the_pilot_chose_one(tmp_path: Path) -> None:
+    videos = tmp_path / "Videos" / "FPVEdit"
+    for number, (chosen, kept) in enumerate(
+        ((videos, None), (tmp_path / "mine", tmp_path / "mine"))
+    ):
+        old, new = ini(tmp_path / f"old{number}.ini"), ini(tmp_path / f"new{number}.ini")
+        AppSettings(old).output_folder = chosen
+        AppSettings(old).theme = "light"
+        assert bring_settings(old, new, videos)
+        assert AppSettings(new).output_folder == kept and AppSettings(new).theme == "light"
+        assert AppSettings(old).output_folder == chosen
 
 
 def test_okfpv_and_fpvedit_keep_separate_data(tmp_path: Path) -> None:
