@@ -23,7 +23,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from third_party import PACKAGES, notices
+from third_party import LICENCE_TEXTS, PACKAGES, notices
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -97,6 +97,8 @@ def copy_licences(name: str, target: Path, ffmpeg: tuple[str, bool] | None) -> N
     shutil.copy2(ROOT / "LICENSE", target / f"{name}-LICENSE.txt")
     for font_licence in (ROOT / "src" / "fpvedit" / "app" / "fonts").glob("*-OFL.txt"):
         shutil.copy2(font_licence, target / font_licence.name)
+    for text in LICENCE_TEXTS.glob("*.txt"):
+        shutil.copy2(text, target / text.name)
     for package in PACKAGES:
         distribution = importlib.metadata.distribution(package)
         for file in distribution.files or []:

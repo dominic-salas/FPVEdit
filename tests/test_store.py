@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import build_store  # noqa: E402
+import build_windows  # noqa: E402
 import third_party  # noqa: E402
 
 FAMILY = "dvsalas.okFPV_xwnhpd4n0a6b0"
@@ -185,3 +186,16 @@ def test_every_bundled_font_has_its_licence() -> None:
     texts = [path.name.removesuffix("-OFL.txt") for path in third_party.FONTS.glob("*-OFL.txt")]
     for font in third_party.FONTS.glob("*.ttf"):
         assert any(font.stem.split("-")[0] == text for text in texts), font.name
+
+
+def test_a_build_carries_the_texts_of_the_licences_it_names(tmp_path: Path) -> None:
+    build_windows.copy_licences("okFPV", tmp_path, ("n9.1", True))
+    named = (tmp_path / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8")
+    for name, title in (
+        ("LGPL-3.0.txt", "GNU LESSER GENERAL PUBLIC LICENSE"),
+        ("GPL-3.0.txt", "GNU GENERAL PUBLIC LICENSE"),
+        ("Python-LICENSE.txt", "PYTHON SOFTWARE FOUNDATION LICENSE"),
+        ("Python-bundled-software-LICENSES.txt", "OpenSSL"),
+    ):
+        assert title in (tmp_path / name).read_text(encoding="utf-8"), name
+        assert name in named, name
