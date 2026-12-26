@@ -225,18 +225,22 @@ so a roll the pilot finishes after a pause is one roll.
   A banner in the streak's colour carries the streak word, which climbs as
   each trick lands: GOOD, GREAT (600), AWESOME (1,500), PERFECT (4,000), INSANE (10,000)
   and UNREAL (25,000). Under it, on glass tinted the same colour, are the combo's points
-  and multiplier and its last four tricks with what each added, newest on top. Until a
+  and multiplier, a bar that empties as the time to chain the next trick (2.5 s) runs out,
+  the newest trick, which slams in big, and the three before it with what each added. Until a
   combo has two different tricks there is no banner, and when it ends it says JUST ONE or
   SAME TRICK, in grey.
 - **Effects grow with the streak.** Each kind of trick lands with its own burst (an arc
   for flips, a spinning ring for rolls, side streaks for yaw spins, a loop, a tick-tock, a
   spiral for trippy spins and tornado dives, an S for split-Ss), bigger at higher tiers.
-  A new tier washes the picture with its colour, and from PERFECT the picture's edges
-  burn with a shimmering heat glow (made by FFmpeg from moving noise), hotter at INSANE
-  and UNREAL. The tier colours sweep from cyan through blue, violet and magenta to
+  A new tier washes the picture with lines of its colour, and from PERFECT the picture's
+  edges burn in blocks of flat colour, like fire in an 8-bit game (made by FFmpeg from moving
+  waves on a tiny copy of the frame, never over the OSD), hotter at INSANE and UNREAL. The tier colours sweep from cyan through blue, violet and magenta to
   orange and gold, so the streak visibly heats up.
-- **The words** use the squared, extended lettering of popular HD goggle OSD fonts,
-  leaning forward (Saira at its widest, ExtraBold italic), with a dark outline.
+- **It looks like an 8-bit game.** Everything is drawn from square pixels on one grid, two
+  of a 720p picture's pixels or three of a 1080p one's to each, in flat colours with a dark
+  outline. Nothing is blurred or fades, and things move in steps. The words are in Jersey 10
+  (SIL Open Font License); `scripts/pixel_font.py` makes the two font files from it, the
+  letters and their outline.
 
 ## Teaching the names
 

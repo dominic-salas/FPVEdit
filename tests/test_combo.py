@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+import math
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -322,13 +324,21 @@ def test_ass_times_are_centiseconds() -> None:
     assert _time(-3.0) == "0:00:00.00"
 
 
+def _scores(script: str) -> list[int]:
+    """The flight scores a script shows, in order: "SCORE 001370"."""
+    shown = [
+        (line.split(",")[1], int(line[-6:])) for line in script.splitlines() if ",Score," in line
+    ]
+    return [value for _, value in sorted(shown)]
+
+
 def test_overlay_shows_tricks_chain_word_and_total() -> None:
     run = scored(flight(flips=(5.0, 6.5)))
     script = ass_script(run)
     assert script.startswith("[Script Info]")
     assert "BACK FLIP" in script or "FLIP" in script
     assert run.combos[0].word in script
-    assert f"SCORE {run.total:,}" in script
+    assert _scores(script)[-1] == run.total
     events = [line for line in script.splitlines() if line.startswith("Dialogue:")]
     assert events
 
@@ -346,14 +356,14 @@ def test_overlay_skips_combos_outside_the_cut_but_counts_their_points() -> None:
     run = scored(flight(seconds=60.0, flips=(5.0, 40.0)))
     cut = ass_script(run, start=35.0, end=50.0)
     first = run.combos[0]
-    assert f"SCORE {first.points:,}" in cut
+    assert _scores(cut)[0] == first.points
     whole = ass_script(run)
     assert cut.count("Dialogue:") < whole.count("Dialogue:")
     assert run.combos[1].word in cut
 
 
 def test_overlay_of_an_empty_run_still_shows_the_score() -> None:
-    assert "SCORE 0" in ass_script(ComboRun(COMBO_VERSION), start=0.0, end=10.0)
+    assert _scores(ass_script(ComboRun(COMBO_VERSION), start=0.0, end=10.0)) == [0]
 
 
 def test_filter_escapes_windows_paths(tmp_path: Path) -> None:
@@ -408,29 +418,30 @@ def test_the_panel_lists_the_last_tricks_newest_first() -> None:
     rows = [
         line
         for line in script.splitlines()
-        if line.startswith("Dialogue:")
-        and ",Row," in line
-        and "\\p1" not in line  # the glass and banner behind them
-        and line.split(",")[1] == _time(last)
+        if line.startswith("Dialogue:") and ",Row," in line and line.split(",")[1] == _time(last)
     ]
     names = [re.sub(r"{[^}]*}", "", line.split(",,0,0,0,,")[1]).split("  +")[0] for line in rows]
-    names = [n for n in names if n]
+    names = [n for n in names if not n.startswith("+")]  # what the newest added
     expected = [t.name.upper() for t in run.combos[0].tricks[-PANEL_ROWS:]][::-1]
     assert names == expected
 
 
 def test_everything_is_drawn_inside_a_4_3_picture() -> None:
+    from fpvedit.overlay import PAD
+
     run = scored(flight(flips=(5.0, 6.5)))
     config = OverlayConfig(width=1920, height=1080, area=(240, 0, 1440, 1080))
     script = ass_script(run, config=config)
     xs = [int(x) for x in re.findall(r"\\pos\((\d+),", script)]
-    xs += [int(x) for x in re.findall(r"\\move\(-?\d+,\d+,(\d+),", script)]
-    assert xs and all(240 <= x <= 240 + 1440 for x in xs)
-    assert any(x == 240 + 40 for x in xs)  # the panel hugs the picture's left edge
+    assert xs and max(xs) <= 240 + 1440
+    assert any(x == 240 + PAD for x in xs)  # the panel hugs the picture's left edge
     # Whatever slides in from outside the picture is clipped to it.
-    assert all(
-        r"\clip(240,0,1680,1080)" in line for line in script.splitlines() if "\\move(" in line
-    )
+    outside = [
+        line
+        for line in script.splitlines()
+        if any(int(x) < 240 for x in re.findall(r"\\pos\((-?\d+),", line))
+    ]
+    assert outside and all(r"\clip(240,0,1680,1080)" in line for line in outside)
 
 
 def _run(*combos: tuple[str, ...], gap: float = 10.0) -> ComboRun:
@@ -567,17 +578,22 @@ def test_the_heat_glow_renders_warm_edges_only_while_it_lasts(tmp_path: Path) ->
 
 
 def test_each_kind_of_trick_lands_with_its_own_effect() -> None:
-    from fpvedit.overlay import Event, _landing
+    from fpvedit.overlay import _sparks
 
     def shape(name: str) -> tuple[object, ...]:
-        """What the burst does, not where its random embers fall: which kinds of motion
-        it uses, how far its embers turn, and how its start is staggered."""
-        events: list[Event] = _landing(5.0, name, 2, (960, 800), "FF9A1F", OverlayConfig())
-        tags = " ".join(e.text.split("}")[0] for e in events)
-        kinds = tuple(t for t in ("org", "move", "fry180", "an4", "an5") if "\\" + t in tags)
-        turns = tuple(sorted(set(re.findall(r"\\frz(-?[\d.]+)", tags))))
-        starts = len({round(e.start, 2) for e in events})
-        return kinds, turns, starts
+        """What the burst does, not where its random sparks fall: whether they circle the
+        name, stream sideways, stand still or start one after another."""
+        sparks = _sparks(name, 2, (960, 800), "FF9A1F", "seed")
+
+        def reach(path: Callable[[float], tuple[float, float]], u: float) -> float:
+            x, y = path(u)
+            return math.hypot(x - 960, y - 800)
+
+        circles = all(0.9 < reach(s.path, 1.0) / reach(s.path, 0.0) < 1.5 for s in sparks)
+        level = all(abs(s.path(1.0)[1] - s.path(0.0)[1]) < 1 for s in sparks)
+        still = all(math.dist(s.path(0.0), s.path(1.0)) < 60 for s in sparks)
+        starts = len({round(s.delay_s, 3) for s in sparks})
+        return circles, level, still, starts
 
     names = ("back flip", "roll", "yaw spin", "power loop", "tic-toc", "trippy spin")
     shapes = {shape(name) for name in names}
@@ -594,7 +610,7 @@ def test_bigger_streaks_land_with_bigger_bursts() -> None:
 
 def test_the_overlay_uses_one_palette_and_no_diamonds() -> None:
     from fpvedit.combo import BAIL_COLOUR, LONE_COLOUR, TIER_COLOURS
-    from fpvedit.overlay import GOLD, INK, PANEL, TINT, _colour, _mix
+    from fpvedit.overlay import GOLD, INK, PANEL, TINT, WHITE, _colour, _mix
 
     script = ass_script(_run(("roll",), ("back flip", "roll"), BIGGER))
     allowed = {
@@ -604,11 +620,24 @@ def test_the_overlay_uses_one_palette_and_no_diamonds() -> None:
     allowed |= {
         _colour(_mix(PANEL, c, TINT)).upper() for c in (*TIER_COLOURS, LONE_COLOUR, BAIL_COLOUR)
     }
+    # The banner is lit along its top and shaded along its bottom (white as it blinks), and
+    # the chain bar's spent blocks are lighter glass.
+    lit = (*TIER_COLOURS, LONE_COLOUR, WHITE)
+    allowed |= {_colour(_mix(c, WHITE, 0.45)).upper() for c in lit}
+    allowed |= {_colour(_mix(c, INK, 0.35)).upper() for c in lit}
+    allowed.add(_colour(_mix(PANEL, WHITE, 0.2)).upper())
     used = {f"&H00{m.upper()}" for m in re.findall(r"\\[13]c&H00([0-9A-Fa-f]{6})", script)}
     used |= {m.upper() for m in re.findall(r"\\[13]c(&H[0-9A-Fa-f]{8})", script)}
     assert used <= allowed
-    # The old diamond sparks were a four-point drawing: m 0 0 l s s/2 l 0 s l -s s/2.
-    assert not re.search(r"\\p1}m 0 0 l \d+ \d+ l 0 \d+ l -\d+ \d+", script)
+    # Square pixels only: no curves, slanted edges, blur or fades.
+    assert not re.search(r"\\(blur|fad|frz|fax|move|t\()", script)
+    for drawing in re.findall(r"\\p1}(.*)", script):
+        for corners in drawing.split("m ")[1:]:
+            values = [float(v) for v in corners.replace("l", " ").split()]
+            points = list(zip(values[::2], values[1::2], strict=True))
+            assert all(
+                a[0] == b[0] or a[1] == b[1] for a, b in itertools.pairwise([*points, points[0]])
+            )
 
 
 @pytest.mark.parametrize("version", [2, 3, 4])
@@ -699,11 +728,10 @@ def test_a_slow_lens_spin_is_named_only_from_where_gravity_saw_the_camera_look(
 
 
 def _panel_rect(config: OverlayConfig) -> tuple[float, float, float, float]:
-    from fpvedit.overlay import BANNER_H, PANEL_ROWS, POINTS_H, ROW_H, _panel_at
+    from fpvedit.overlay import PANEL_H, _panel_at
 
     panel = _panel_at(config)
-    bottom = panel.banner + BANNER_H + 10 + POINTS_H + ROW_H * PANEL_ROWS + 12
-    return panel.left, panel.banner, panel.left + panel.width, bottom
+    return panel.left, panel.banner, panel.left + panel.width, panel.banner + PANEL_H
 
 
 def _hits(rect: tuple[float, ...], config: OverlayConfig) -> bool:
@@ -748,13 +776,12 @@ def test_the_panel_goes_to_the_right_when_the_left_is_taken() -> None:
     left = OverlayConfig(osd=LAYOUTS["left side"])
     assert _panel_at(left).right
     assert not _panel_at(OverlayConfig(osd=LAYOUTS["right side"])).right
-    # Drawn on the right, everything stays inside the picture and slides in from its edge.
+    # Drawn on the right, it slides in from the right edge.
     script = ass_script(_run(BIGGER), config=left)
     panel = [line for line in script.splitlines() if re.search(r",(Row|Banner|Points),", line)]
-    xs = [int(x) for line in panel for x in re.findall(r"\\(?:pos|move)\((\d+),", line)]
-    assert xs and all(1920 - 600 <= x <= 1920 + 600 for x in xs)
-    ends = [int(x) for line in panel for x in re.findall(r"\\move\(-?\d+,\d+,(\d+),", line)]
-    assert ends and all(1920 - 600 <= x <= 1920 for x in ends)
+    xs = [int(x) for line in panel for x in re.findall(r"\\pos\((\d+),", line)]
+    assert len(xs) == len(panel) and all(1920 - 600 <= x <= 1920 + 600 for x in xs)
+    assert max(xs) - min(xs) > 300  # its first step is most of the way out
 
 
 def test_a_crowded_osd_gets_a_near_solid_panel_as_a_last_resort() -> None:
@@ -778,8 +805,8 @@ def test_washes_and_bursts_leave_the_osd_alone(tmp_path: Path) -> None:
     from fpvedit.overlay import Event, _flash
 
     config = OverlayConfig(width=320, height=240, osd=((0.1, 0.1, 0.25, 0.1),))
-    flash = _flash(0.0, "38D9FF", 5, config)
-    long = Event(flash.layer, 0.0, 2.0, flash.style, flash.text.replace(r"\t(0,220,\1a&HFF&)", ""))
+    flash = _flash(0.0, "38D9FF", 5, config)[0]
+    long = Event(flash.layer, 0.0, 2.0, flash.style, flash.text)
     header = ass_script(ComboRun(COMBO_VERSION), end=0.0, total=False, config=config)
     script = tmp_path / "wash.ass"
     script.write_text(
@@ -800,3 +827,92 @@ def test_washes_and_bursts_leave_the_osd_alone(tmp_path: Path) -> None:
     outside = frame[150:200, 150:250]
     assert np.abs(item - grey).max() <= 8  # the OSD item is untouched
     assert np.abs(outside - grey).max() > 20  # the rest of the picture is washed
+
+
+def _boxes_in(line: str) -> list[tuple[float, float, float, float]]:
+    """The boxes (left, top, right, bottom) a line of the script draws, on its canvas."""
+    x, y = (int(v) for v in re.findall(r"\\pos\((-?\d+),(-?\d+)\)", line)[0])
+    boxes = []
+    for part in line.split("\\p1}")[1].split("m ")[1:]:
+        values = [float(v) for v in part.replace("l", " ").split()]
+        xs, ys = values[::2], values[1::2]
+        boxes.append((x + min(xs), y + min(ys), x + max(xs), y + max(ys)))
+    return boxes
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_no_spark_touches_the_osd_or_leaves_the_picture(layout: str) -> None:
+    from fpvedit.overlay import _landing
+
+    config = OverlayConfig(width=1920, height=1080, area=(240, 0, 1440, 1080), osd=LAYOUTS[layout])
+    for name in ("back flip", "roll", "yaw spin", "power loop", "tic-toc", "split-S"):
+        boxes = [
+            box
+            for event in _landing(5.0, name, 5, (540, 700), "FF6B2C", config)
+            for box in _boxes_in(event.text)
+        ]
+        assert boxes
+        assert not any(_hits(box, config) for box in boxes)
+        assert all(a >= 240 and b >= 0 and c <= 1680 and d <= 1080 for a, b, c, d in boxes)
+
+
+def test_everything_lands_on_whole_pixels_of_a_720p_and_a_1080p_picture() -> None:
+    from fpvedit.overlay import PX, canvas_for
+
+    assert (PX * 720 / 1080).is_integer()
+    script = ass_script(_run(BIGGER, ("roll",)), config=canvas_for(1280, 720))
+    places = [int(v) for at in re.findall(r"\\pos\((-?\d+),(-?\d+)\)", script) for v in at]
+    assert places and all(place % PX == 0 for place in places)
+    sizes = [int(size) for size in re.findall(r"\\fs(\d+)", script)]
+    assert sizes and all(size % (20 * PX) == 0 for size in sizes)
+
+
+def test_the_chain_bar_empties_when_the_time_to_link_runs_out() -> None:
+    from fpvedit.overlay import BAR_BLOCKS, _chain_bar
+
+    events = [e for e in _chain_bar(10.0, (10.0, 20.0), (0, 0), 528, "38D9FF", "") if e.layer == 6]
+    blocks = [len(_boxes_in(e.text)) for e in events]
+    assert blocks == list(range(BAR_BLOCKS, 0, -1))
+    assert events[-1].end == pytest.approx(10.0 + ComboConfig().link_gap_s)
+    # A trick that lands sooner fills it again.
+    cut = _chain_bar(10.0, (10.0, 11.0), (0, 0), 528, "38D9FF", "")
+    assert max(e.end for e in cut) == 11.0
+
+
+@pytest.mark.parametrize("name", sorted(TRICK_FACTORS))
+def test_every_trick_name_fits_the_panel(name: str) -> None:
+    from fpvedit.overlay import PAD, PANEL_W, _lines_of, text_width
+
+    inner = PANEL_W - 2 * PAD
+    size, lines = _lines_of(name.upper(), inner)
+    assert " ".join(lines) == name.upper()  # nothing is cut off
+    assert max(text_width(line) for line in lines) * size <= inner
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="needs ffmpeg")
+def test_the_words_are_drawn_in_the_pixel_font(tmp_path: Path) -> None:
+    """The score burned into a grey 720p picture is hard pixels: nearly every one is the
+    grey, the outline's dark or a word's own colour (libass places letters to an eighth of a
+    pixel, so a few edges mix). A missing font falls back to a smooth one and fails."""
+    import subprocess
+
+    from fpvedit.overlay import canvas_for
+
+    script = tmp_path / "score.ass"
+    script.write_text(ass_script(ComboRun(COMBO_VERSION), config=canvas_for(1280, 720)))
+    video = tmp_path / "score.mkv"
+    subprocess.run(
+        [
+            *("ffmpeg", "-nostdin", "-v", "error", "-y"),
+            *("-f", "lavfi", "-i", "color=c=gray:s=1280x720:r=10:d=1,format=gbrp"),
+            *("-vf", ass_filter(script), "-c:v", "ffv1", str(video)),
+        ],
+        check=True,
+    )
+    corner = _frame(video, 5, (1280, 720))[:60, :300].reshape(-1, 3)
+    grey = corner[0]
+    drawn = corner[np.abs(corner - grey).max(axis=1) > 12]
+    wanted = np.array([(0x16,) * 3, (0xFF,) * 3, (0xB9, 0xB7, 0xCC)])
+    off = np.abs(drawn[:, None] - wanted[None]).max(axis=2).min(axis=1)
+    assert len(drawn) > 2000
+    assert (off <= 12).mean() > 0.85

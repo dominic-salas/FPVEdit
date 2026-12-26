@@ -331,7 +331,9 @@ def test_the_bundled_fonts_are_the_ones_used() -> None:
     from fpvedit.app.theme import Fonts, load_fonts
 
     _ = QApplication.instance() or QApplication([])
-    assert load_fonts() == Fonts("Sofia Sans", "Sofia Sans Condensed", "Martian Mono")
+    assert load_fonts() == Fonts(
+        "Sofia Sans", "Sofia Sans Condensed", "Martian Mono", "FlowFlight Pixel"
+    )
     assert [s.lower() for s in QFont.substitutes("Sofia Sans")] == ["segoe ui symbol"]
 
 

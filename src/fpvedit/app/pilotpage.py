@@ -60,6 +60,7 @@ PARTS = (  # of a score: its field, its name and what it says
 )
 SCORED_IN = {"difficulty": "Freestyle", "variety": "Freestyle", "linking": "Freestyle"}
 LABEL_WIDTH = 96
+BLOCKS = 20  # in a score part's bar
 LIST_HEIGHT = 240  # its own, so the list scrolls inside the page that scrolls
 
 
@@ -175,12 +176,14 @@ class PartBar(QWidget):
         )
         right = self.width() - 34
         width = max(0, right - LABEL_WIDTH)
-        track = QRectF(LABEL_WIDTH, height / 2 - 2, width, 4)
-        painter.fillRect(track, palette.color(QPalette.ColorRole.AlternateBase))
-        painter.fillRect(
-            QRectF(track.left(), track.top(), width * self._value / 100, 4),
-            QColor(FLOWFLIGHT.colour(self._theme)),
-        )
+        # Blocks, like the bars of an 8-bit game: one for each five points.
+        step = width // BLOCKS
+        empty = palette.color(QPalette.ColorRole.AlternateBase)
+        accent = QColor(FLOWFLIGHT.colour(self._theme))
+        for block in range(BLOCKS):
+            full = self._value >= (block + 0.5) * 100 / BLOCKS
+            left = LABEL_WIDTH + block * step
+            painter.fillRect(left, height // 2 - 4, step - 2, 8, accent if full else empty)
         painter.drawText(
             QRectF(right, 0, 34, height),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,

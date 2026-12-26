@@ -149,11 +149,12 @@
   placed where it covers none of the recording's OSD (found on each recording, so any OSD
   layout works): a banner with the streak word (GOOD, GREAT, AWESOME, PERFECT, INSANE,
   UNREAL) that changes as each trick lands, the combo's points and multiplier, and its
-  last tricks with what each added; a lone trick says JUST ONE. Each kind of trick lands
-  with its own burst, bursts grow with the streak, the picture's edges burn with a
-  shimmering heat glow from PERFECT up, and the tier colours sweep from cyan to gold. The
-  words use a squared, extended italic like HD goggle OSD fonts (Saira, widest and
-  ExtraBold). A turn too blurred to name is scored as its strongest axis (back or front
+  last tricks with what each added; a lone trick says JUST ONE. It looks like an 8-bit
+  game, all square pixels and flat colours: trick names slam in big, a bar shows the time
+  left to chain the next one, each kind of trick lands with its own burst of sparks, bigger
+  with the streak, the picture's edges burn in blocks from PERFECT up (never over the OSD),
+  and the tier colours sweep from cyan to gold. The FlowFlight page's scores and bars match.
+  A turn too blurred to name is scored as its strongest axis (back or front
   flip, roll or yaw spin) instead of a bare "flip". Flights already scored are scored
   again by the new rules when they load.
 - **Analog, HDZero and action-camera recordings.** FPVEdit now tells which kind each recording
