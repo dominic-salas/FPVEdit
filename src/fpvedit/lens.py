@@ -22,7 +22,9 @@ import contextlib
 import hashlib
 import json
 import math
+from collections import deque
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import astuple, dataclass, replace
 from pathlib import Path
@@ -40,19 +42,25 @@ from fpvedit.picture import Area
 FloatArray = NDArray[np.float64]
 GrayFrame = NDArray[np.uint8]
 
+WORKERS = 4  # threads that follow the details of a pair
 STEEPEST = 80.0  # deg: a straight-line lens draws what is further off out of any picture
 
 
 @dataclass(frozen=True)
 class LensConfig:
     # The pairs of pictures looked at: one of them every so many seconds, at most so many;
-    # the two so far apart in time, for the quad to turn between them.
-    every_s: float = 0.5
-    most: int = 360
+    # the two so far apart in time, for the quad to turn between them. With one in 0.5 s the
+    # lens differed by 3% with the moments that happened to be picked, now by 1%.
+    every_s: float = 0.1
+    most: int = 1800
     apart_s: float = 1 / 30
+    least_s: float = 20.0  # a shorter recording does not tell
     width: int = 480
     details: int = 250
     fewest_details: int = 40
+    kept: int = (
+        80  # details of a pair the lens is fitted to: more pairs tell more than more details
+    )
     back_px: float = 0.7  # followed there and back, a detail ends this near where it began
     still_px: float = 0.5  # what does not move while the rest does was drawn on the picture
     # Of those, the ones that turn at least this far tell, the furthest turned first: the way
@@ -60,7 +68,7 @@ class LensConfig:
     # share of details that go along with the turn is at least this.
     least_deg: float = 1.5
     share: float = 0.4
-    used: int = 60
+    used: int = 120
     fewest: int = 20
     near_px: float = 3.0  # a detail further off than this is not a part of the turn
     widths: tuple[float, float, float] = (70.0, 200.0, 10.0)  # deg across: from, to, steps
@@ -227,8 +235,11 @@ def follow(before: GrayFrame, after: GrayFrame, config: LensConfig | None = None
     good &= np.linalg.norm(end - start, axis=1) > config.still_px
     if good.sum() < config.fewest_details:
         return None
+    which = np.flatnonzero(good)
+    if len(which) > config.kept:
+        which = which[np.linspace(0, len(which) - 1, config.kept).astype(np.int64)]
     middle = np.array([(width - 1) / 2, (height - 1) / 2])
-    return (start[good] - middle) / (width / 2), (end[good] - middle) / (width / 2)
+    return (start[which] - middle) / (width / 2), (end[which] - middle) / (width / 2)
 
 
 def telling(pairs: Sequence[Pair], config: LensConfig | None = None) -> list[Pair]:
@@ -265,7 +276,7 @@ def lens_of(
     later = max(1, round(config.apart_s * fps))
     step = max(later + 1, round(config.every_s * fps), math.ceil(total / config.most))
     count = total // step
-    if count < 2 * config.fewest:
+    if total < config.least_s * fps or count < 2 * config.fewest:
         return None
     across, down = analysis_frame_size(info, area, 360)
     size = config.width, 2 * round(config.width * down / across / 2)
@@ -273,17 +284,29 @@ def lens_of(
     # One run through the whole recording: opening it anew for every pair took longer than
     # everything else on a 4K one.
     pairs: list[Pair] = []
+    waiting: deque[Future[Pair | None]] = deque()
     before: GrayFrame | None = None
-    with closing(decode_frames(tools, info, area, size, fps, DecodeReport(), which)) as frames:
-        for seen, frame in enumerate(frames, 1):
-            if seen % 2:
-                before = frame
-                continue
-            pair = follow(before, frame, config) if before is not None else None
+
+    def collect(room: int) -> None:
+        while len(waiting) > room:
+            pair = waiting.popleft().result()
             if pair is not None:
                 pairs.append(pair)
-            if progress is not None and seen % 16 == 0:
+
+    with (
+        ThreadPoolExecutor(WORKERS) as pool,
+        closing(decode_frames(tools, info, area, size, fps, DecodeReport(), which)) as frames,
+    ):
+        for seen, frame in enumerate(frames, 1):
+            if before is None:
+                before = frame
+                continue
+            waiting.append(pool.submit(follow, before, frame, config))
+            before = None
+            collect(4 * WORKERS)  # so that only a few pictures are kept
+            if progress is not None and seen % 32 == 0:
                 progress(min(1.0, seen / (2 * count)))
+        collect(0)
     return fit(telling(pairs, config), config)
 
 

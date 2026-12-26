@@ -171,5 +171,5 @@ def test_a_recording_tells_its_lens_in_one_run_through_it(
     assert found is not None
     reach = np.array([0.5, 1.0])
     assert found.angle(reach) == pytest.approx(lens.angle(reach), rel=0.05)
-    assert decoded == [Pairs(step=5, start=2, later=1)], "the recording is opened once"
+    assert decoded == [Pairs(step=2, start=0, later=1)], "the recording is opened once"
     assert shares == sorted(shares) and shares[-1] <= 1.0

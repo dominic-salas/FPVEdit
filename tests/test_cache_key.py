@@ -24,8 +24,9 @@ from fpvedit.media import MediaInfo, Tools, VideoStream
 # Version 2 also keeps how the middle of the picture moves, which shows an orbit.
 # Version 10 kept its number when the motion was measured in stretches, by several processes:
 # answers differ no more than with another seed for the random samples (`stretches`).
-# Version 4 measures through each recording's own lens (`lens`).
-PINNED = {10: "6468040fe0f746d2711e3827d07b47e2d3676e709ca56193d25bf13c4fb3a953"}
+# Version 4 measures through each recording's own lens (`lens`), version 11 told from five times
+# as many moments of it.
+PINNED = {11: "136bd9dcda352f1e8bcd15e303284b21ac1913fc6d2baf5c40e1a34016ad8bbc"}
 
 
 def test_measuring_code_matches_its_measurement_version() -> None:
