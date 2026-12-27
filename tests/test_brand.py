@@ -50,6 +50,13 @@ def test_the_icon_shows_the_logo_in_its_colour_at_every_size(which: brand.Brand,
     assert seen.count(accent) >= dots  # no dot of the logo is lost or washed out
 
 
+def test_okfpv_has_the_red_of_the_theme_and_no_module_shares_it() -> None:
+    for palette in (DARK, LIGHT):
+        assert brand.OKFPV.colour(palette) == palette.accent
+        others = {which.colour(palette).lower() for which in BRANDS if which != brand.OKFPV}
+        assert palette.accent not in others
+
+
 def test_the_logos_differ_even_at_16_pixels() -> None:
     images = [brand.tile(which, 16) for which in BRANDS]
     for index, image in enumerate(images):

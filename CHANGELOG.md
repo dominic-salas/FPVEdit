@@ -1,5 +1,18 @@
 # Changelog
 
+## okFPV 0.1.2 (2026-12-27)
+
+- **FlowFlight looks like an 8-bit game.** The score on replays, score clips and montages is drawn
+  in square pixels and flat colours, in a panel down one side. Trick names slam in big, a bar shows
+  the time left to link the next one, every kind of trick lands with its own burst of sparks, and
+  the picture's edges burn from AWESOME! up. The FlowFlight page's numbers and bars match. Points
+  and rating words are worked out as before.
+- **The score stays off your OSD.** FlowFlight finds the OSD in each recording and puts the panel,
+  the flight score and the effects where they cover none of it, in vertical clips too. A message
+  that shows only for a moment, such as a low battery warning, can still be covered.
+- **New colours.** okFPV's logo and name are the red of the theme and FlowFlight's are blue; both
+  were amber.
+
 ## okFPV 0.1.1 (2026-12-26)
 
 - **Eight combo sounds are built in**: full, in tune, and a step higher with every trick you link.

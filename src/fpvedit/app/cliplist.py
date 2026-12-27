@@ -255,7 +255,7 @@ class ClipCard(QStyledItemDelegate):
         self.height = COMPACT_HEIGHT if compact else CARD_HEIGHT
         self.thumb = COMPACT_THUMB if compact else THUMB_SIZE
         self.palette = theme.DARK
-        self.fonts = theme.Fonts("Segoe UI", "Segoe UI", "Consolas")
+        self.fonts = theme.Fonts("Segoe UI", "Segoe UI", "Consolas", "Consolas")
 
     def set_theme(self, palette: theme.Palette, fonts: theme.Fonts) -> None:
         self.palette, self.fonts = palette, fonts

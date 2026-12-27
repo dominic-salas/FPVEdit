@@ -153,6 +153,30 @@ times the number of tricks, up to 10. Close passes are not tricks here. A turn t
 and carries on the same way (within 0.35 s, or a part turn finished within 0.8 s) counts
 as one trick, so a roll the pilot finishes after a pause is one roll.
 
+How the score is drawn on a video:
+
+- **A panel down one side**, placed where it covers none of the recording's OSD. The OSD items
+  (text and icons that stay put) are found in each recording, so any layout works. The panel
+  tries the left and right edges at every height, preferring the middle of the left, and the
+  flight score takes the clearest corner. Only when the OSD leaves no clear spot does the panel
+  cover some of it, on near-solid glass. Vertical clips cut off the sides; there it keeps clear
+  of the OSD items that are left. A message that shows only for a moment ("low battery",
+  "armed") isn't found, so it can be covered.
+- **What it shows.** A banner carries the rating word, which climbs as each trick lands: OK!,
+  NICE! (500 points), GREAT! (1,500), AWESOME! (4,000) and INSANE!! (10,000). Under it are the
+  combo's points and multiplier, a bar that empties as the time to link the next trick (2.5 s)
+  runs out, the newest trick, which slams in big, and the three before it with their points. A
+  trick on its own stays grey and gets its word when the combo ends.
+- **Effects grow with the combo.** Each kind of trick lands with its own burst (an arc for
+  flips, a spinning ring for rolls, side streaks for yaw spins, a loop, a spiral for trippy
+  spins), bigger with each word. A new word washes the picture with lines of its colour, and
+  from AWESOME! the picture's edges burn in blocks of flat colour, never over the OSD.
+- **It looks like an 8-bit game.** Everything is drawn from square pixels on one grid, two of a
+  720p picture's pixels or three of a 1080p one's to each, in flat colours with a dark outline.
+  Nothing is blurred or fades, and things move in steps. The words are in Jersey 10 (SIL Open
+  Font License); `scripts/pixel_font.py` makes the two font files from it, the letters and
+  their outline.
+
 ## Teaching the names
 
 The rules above were tuned on a trick dictionary flown by other pilots, and each pilot's

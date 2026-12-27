@@ -90,7 +90,7 @@ class Timeline(QWidget):
         self._position = 0.0
         self._selected: int | None = None
         self._palette = theme.DARK
-        self._fonts = theme.Fonts("Segoe UI", "Segoe UI", "Consolas")
+        self._fonts = theme.Fonts("Segoe UI", "Segoe UI", "Consolas", "Consolas")
         self._press: tuple[int, float] | None = None  # block under the press, x
         self._drag_x: float | None = None
         self._hover: int | None = None

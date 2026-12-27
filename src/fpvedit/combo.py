@@ -65,15 +65,18 @@ STYLE_BONUS = {
     "inverted yaw spin": 1.6,
     "corkscrew": 1.3,
 }
-# The rating word under a combo, by its points: (below this, word, colour as RRGGBB).
+# The rating word of a combo, by its points: (below this, word, colour as RRGGBB). The
+# colours are one sweep round the colour wheel, from cool to hot, so neighbours go together.
 WORDS = (
-    (500, "OK!", "7CF2FF"),
-    (1_500, "NICE!", "57FF6B"),
-    (4_000, "GREAT!", "FFE135"),
-    (10_000, "AWESOME!", "FF7A1A"),
-    (None, "INSANE!!", "FF2D95"),
+    (500, "OK!", "38D9FF"),
+    (1_500, "NICE!", "4F8BFF"),
+    (4_000, "GREAT!", "9B5CFF"),
+    (10_000, "AWESOME!", "FF3FA4"),
+    (None, "INSANE!!", "FF6B2C"),
 )
 BAIL = "BAIL!"
+BAIL_COLOUR = "8A8799"
+LONE_COLOUR = "B9B7CC"  # a trick on its own, until its combo ends
 MAX_MULTIPLIER = 10  # a combo's points are its tricks' sum times at most this
 
 
@@ -142,7 +145,7 @@ class Combo:
 
     @property
     def multiplier(self) -> int:
-        return min(len(self.tricks), MAX_MULTIPLIER)
+        return multiplier_of(self.tricks)
 
 
 @dataclass(frozen=True)
@@ -189,6 +192,19 @@ def word_for(points: int) -> tuple[str, str]:
         if below is None or points < below:
             return word, colour
     raise AssertionError("WORDS ends with an open bound")
+
+
+def multiplier_of(tricks: Sequence[Trick]) -> int:
+    """How many tricks there are, up to `MAX_MULTIPLIER`."""
+    return min(len(tricks), MAX_MULTIPLIER)
+
+
+def tier_of(points: int, tricks: Sequence[Trick]) -> int:
+    """How far a combo of ``tricks`` worth ``points`` has climbed: -1 for a lone trick, else
+    its word's place in `WORDS`."""
+    if len(tricks) < 2:
+        return -1
+    return next(k for k, (below, *_) in enumerate(WORDS) if below is None or points < below)
 
 
 def is_clean(rate: FloatArray, config: ComboConfig) -> bool:
@@ -350,9 +366,8 @@ def _reset_between(
 
 def _combo_of(tricks: Sequence[Trick], bailed: bool) -> Combo:
     """A combo of ``tricks``: their points added up, times how many there are."""
-    multiplier = min(len(tricks), MAX_MULTIPLIER)
-    points = 0 if bailed else sum(t.points for t in tricks) * multiplier
-    word, colour = (BAIL, "FF3B3B") if bailed else word_for(points)
+    points = 0 if bailed else sum(t.points for t in tricks) * multiplier_of(tricks)
+    word, colour = (BAIL, BAIL_COLOUR) if bailed else word_for(points)
     return Combo(tuple(tricks), points, word, colour, bailed)
 
 
@@ -419,7 +434,8 @@ def _trick(data: dict[str, Any]) -> Trick:
 
 
 def run_from_json(text: str) -> ComboRun | None:
-    """The combos `run_to_json` wrote; None when they were written by another version."""
+    """The combos `run_to_json` wrote, their words in today's colours; None when they were
+    written by another version."""
     try:
         data = json.loads(text)
         if data.get("version") != COMBO_VERSION:
@@ -429,7 +445,7 @@ def run_from_json(text: str) -> ComboRun | None:
                 tricks=tuple(_trick(trick) for trick in combo["tricks"]),
                 points=int(combo["points"]),
                 word=str(combo["word"]),
-                colour=str(combo["colour"]),
+                colour=BAIL_COLOUR if combo["bailed"] else word_for(int(combo["points"]))[1],
                 bailed=bool(combo["bailed"]),
             )
             for combo in data["combos"]

@@ -49,8 +49,8 @@ class Brand:
 OKFPV = Brand(  # FPV goggles with the horizon tilting in the visor
     "okFPV",
     2,
-    "#f2a93b",
-    "#b45309",
+    DARK.accent,  # the red of the theme
+    LIGHT.accent,
     (
         ".ttttttttt.",
         "t.........t",
@@ -65,8 +65,8 @@ OKFPV = Brand(  # FPV goggles with the horizon tilting in the visor
 FLOWFLIGHT = Brand(  # a score climbing over its bars
     "FlowFlight",
     4,
-    "#F5A524",
-    "#A86500",
+    "#4AA8FF",
+    "#1762B8",
     (
         "..........a",
         ".........aa",

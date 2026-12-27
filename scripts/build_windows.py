@@ -3,7 +3,7 @@
     uv sync --group build --extra app
     uv run python scripts/build_windows.py --ffmpeg C:/path/to/ffmpeg/bin
     uv run python scripts/build_windows.py --app okFPV --ffmpeg C:/path/to/ffmpeg/bin
-    iscc /DAppName=okFPV /DAppVersion=0.1.1 packaging/installer.iss
+    iscc /DAppName=okFPV /DAppVersion=0.1.2 packaging/installer.iss
 
 The folder runs without Python, uv or the project. `packaging/installer.iss` (Inno Setup)
 turns it into an installer. FPVEdit also has its command-line tool, fpvedit-cli.exe; okFPV,
@@ -129,7 +129,7 @@ def copy_licences(name: str, target: Path, ffmpeg_licence: str | None) -> None:
         "GPL-3.0.txt), used unmodified as shared "
         "libraries; you may replace them with your own build of the same version\n"
         "- NumPy (BSD-3-Clause), OpenCV (Apache-2.0)\n"
-        "- The fonts Sofia Sans, Martian Mono and Bungee (SIL Open Font License 1.1)\n"
+        "- The fonts Sofia Sans, Martian Mono and Jersey 10 (SIL Open Font License 1.1)\n"
         f"- {ffmpeg}\n"
         "The licence texts of these packages are in this folder.\n",
         encoding="utf-8",

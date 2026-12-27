@@ -21,7 +21,9 @@ from fpvedit.media import MediaInfo, Tools, VideoStream
 # that say 180) took the average: those recordings were refused before, so none is cached.
 # And again when playlists and files whose clock starts over were refused: only those inputs
 # change (they are now refused), and every recording still accepted measures the same.
-PINNED = {1: "58ab5a5e36255e3630694724135fb6f15b32df8cef237101b7a5dc94503c495d"}
+# And again when picture.py gained osd_items, which places the score overlay: measuring does
+# not call it.
+PINNED = {1: "a263f4fc8b0ee747c5e14a5f166366d3e975b22eadcf95c7f71ab9f7c2434526"}
 
 
 def test_measuring_code_matches_its_measurement_version() -> None:

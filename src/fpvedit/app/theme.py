@@ -86,6 +86,7 @@ class Fonts:
     sans: str
     display: str  # headings
     mono: str  # data
+    pixel: str  # FlowFlight's scores, as in its videos; sharp at multiples of 20 pixels
 
 
 def load_fonts() -> Fonts:
@@ -102,6 +103,7 @@ def load_fonts() -> Fonts:
         sans=first("Sofia Sans", "Segoe UI", "Arial"),
         display=first("Sofia Sans Condensed", "Bahnschrift", "Segoe UI", "Arial"),
         mono=first("Martian Mono", "Cascadia Mono", "Consolas", "Courier New"),
+        pixel=first("FlowFlight Pixel", "Consolas", "Courier New"),
     )
     for family in (fonts.sans, fonts.display, fonts.mono):
         # Left to itself, Windows takes the signs from a font with jagged small sizes.
@@ -165,8 +167,7 @@ def stylesheet(p: Palette, fonts: Fonts) -> str:
     QLabel[role="hero"] {{ color: {p.body}; font-size: 13pt; }}
     QLabel[role="heading"] {{ color: {p.text}; font-family: {display}; font-size: 28pt;
         font-weight: 800; }}
-    QLabel[role="stat"] {{ color: {p.text}; font-family: {display}; font-size: 22pt;
-        font-weight: 800; }}
+    QLabel[role="stat"] {{ color: {p.text}; font-family: "{fonts.pixel}"; font-size: 40px; }}
     QLabel[role="big-number"] {{ color: {p.text}; font-family: {display}; font-size: 72pt;
         font-weight: 800; }}
     QPushButton[role="step"] {{ border: none; background: transparent; padding: 6px 4px;

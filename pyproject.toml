@@ -121,6 +121,10 @@ files = ["src", "tests", "scripts"]
 module = ["torch", "torch.*", "transformers", "transformers.*", "geocalib", "geocalib.*"]
 ignore_missing_imports = true  # the optional ml extra
 
+[[tool.mypy.overrides]]
+module = ["fontTools.*"]
+ignore_missing_imports = true  # only scripts/pixel_font.py uses it, run on its own
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "-m", "not model"]

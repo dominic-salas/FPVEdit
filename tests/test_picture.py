@@ -13,6 +13,7 @@ from fpvedit.picture import (
     detect_active_area,
     detect_overlay,
     fit_frames,
+    osd_items,
     sample_frames,
     sample_size,
     scale_area,
@@ -177,3 +178,45 @@ def test_samples_found_by_seeking_are_spread_over_the_recording(tmp_path: Path) 
         round(float(np.mean(np.abs(f.astype(int) - frames[0].astype(int))))) for f in frames
     }
     assert len(distinct) >= 4
+
+
+def test_osd_items_are_boxes_round_each_item_as_shares_of_the_picture() -> None:
+    frames = [with_osd(scene(i), seed=i) for i in range(12)]
+    items = osd_items(frames, Area(0, 0, WIDTH, HEIGHT))
+    for x, y in ((60, 10), (200, 10), (60, 150), (190, 150)):
+        centre = ((x + 20) / WIDTH, (y + 7) / HEIGHT)
+        assert any(a <= centre[0] <= a + w and b <= centre[1] <= b + h for a, b, w, h in items), (
+            centre
+        )
+    # Each box is about one item's size, not a slab of the picture, and little else is
+    # taken for OSD.
+    assert all(w < 0.25 and h < 0.2 for _, _, w, h in items)
+    assert sum(w * h for _, _, w, h in items) < 4 * (44 / WIDTH) * (18 / HEIGHT) + 0.01
+
+
+def test_a_number_is_one_osd_item_with_its_decimal_point() -> None:
+    # "4.88" at the right edge: three digits, and a point too faint to be found by itself,
+    # so it isn't drawn here: its place must be kept clear all the same.
+    digits, point = ((258, 150), (282, 150), (294, 150)), (273, 159)
+    frames = []
+    for seed in range(12):
+        frame = scene(seed)
+        for x, y in digits:
+            frame[y : y + 11, x : x + 9] = 0
+            frame[y + 2 : y + 9, x + 2 : x + 7] = 255
+        frames.append(frame)
+    items = osd_items(frames, Area(0, 0, WIDTH, HEIGHT))
+    over = [
+        (a * WIDTH, (a + w) * WIDTH)
+        for a, b, w, h in items
+        if a * WIDTH <= point[0] <= (a + w) * WIDTH and b * HEIGHT <= point[1] <= (b + h) * HEIGHT
+    ]
+    assert len(over) == 1
+    left, right = over[0]
+    assert left <= 260 and 301 <= right <= 308  # the whole number, not on to the edge
+
+
+def test_no_osd_items_without_an_osd_or_enough_frames() -> None:
+    plain = osd_items([scene(i) for i in range(12)], Area(0, 0, WIDTH, HEIGHT))
+    assert sum(w * h for _, _, w, h in plain) < 0.01  # at most a few specks of texture
+    assert osd_items([with_osd(scene(0), 0)], Area(0, 0, WIDTH, HEIGHT)) == ()

@@ -280,3 +280,32 @@ def fit_frames(frames: list[GrayFrame], area: Area, size: tuple[int, int]) -> li
         )
         for frame in frames
     ]
+
+
+OSD_HEIGHT = 270  # the OSD items are found on samples this high
+OSD_GAP = 22  # and gaps in a row up to this wide are part of the item: one character's place
+
+
+def osd_items(
+    frames: list[GrayFrame], area: Area, config: PictureConfig | None = None
+) -> tuple[tuple[float, float, float, float], ...]:
+    """The burned-in OSD items (`detect_overlay`) inside ``area`` of the sampled
+    ``frames``, each as (left, top, width, height) shares of that area; none when there
+    are too few frames to tell. The characters of a row are one item, so what is small or
+    faint between them (a decimal point) is in it. The score overlay keeps clear of these."""
+    if not frames or area.width <= 0 or area.height <= 0:
+        return ()
+    size = (max(2, round(OSD_HEIGHT * area.width / area.height)), OSD_HEIGHT)
+    mask = detect_overlay(fit_frames(frames, area, size), config)
+    if mask is None or not mask.any():
+        return ()
+    # The empty border keeps an item near the picture's edge from being drawn out to it.
+    padded = np.pad(mask.astype(np.uint8), ((0, 0), (OSD_GAP, OSD_GAP)))
+    closed = cv2.morphologyEx(padded, cv2.MORPH_CLOSE, np.ones((1, OSD_GAP + 1), np.uint8))
+    rows = closed[:, OSD_GAP:-OSD_GAP]
+    count, _, stats, _ = cv2.connectedComponentsWithStats(rows, connectivity=8)
+    width, height = size
+    return tuple(
+        (x / width, y / height, w / width, h / height)
+        for x, y, w, h, _ in (tuple(int(v) for v in stats[k]) for k in range(1, count))
+    )
