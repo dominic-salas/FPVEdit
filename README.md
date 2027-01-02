@@ -16,8 +16,6 @@ FPVEdit turns raw FPV freestyle recordings (`.ts` or `.mp4` from your goggles' D
 montage of their best shots: flips, rolls, spins and close passes, with the crashes, menus,
 static and dull cruising left out. It runs entirely on your computer; nothing is uploaded.
 
-![The montage page: the picked shots on a timeline coloured by rating, with background music](docs/images/montage.png)
-
 ## Download (Windows)
 
 1. Download `FPVEdit-<version>-setup.exe` from the
@@ -109,8 +107,7 @@ predicts you would rate low; you can always add them back. Ratings never change 
 you are editing. **Label tricks** teaches it the tricks' names. Both are under Menu > Teach the app.
 
 <p>
-  <img src="docs/images/clips.png" width="49%" alt="Clips being analysed in the background as soon as they are added">
-  <img src="docs/images/rate-shots.png" width="49%" alt="The Rate shots screen: one shot at a time, 1 to 5 stars">
+  <img src="docs/images/rate-shots.png" width="100%" alt="The Rate shots screen: one shot at a time, 1 to 5 stars">
 </p>
 
 ### How it decides
